@@ -48,6 +48,10 @@ _Avoid_ Suggestion, observation
 A judgment about a reported problem or opportunity, its impact and the evidence for it.\
 _Avoid_ Priority, implementation status
 
+**Recommendation**\
+Advice in an **Assessment** about how to handle a **Primary record** or one part of it. A **Decision** can follow that advice or choose a different course.\
+_Avoid_ Decision, approval
+
 **Delivery**\
 The relationship between a proposed or delivered change and the part of a **Primary record** it addresses. One change can serve several records in different ways.\
 _Avoid_ Mention, resolution

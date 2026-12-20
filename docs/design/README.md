@@ -4,7 +4,7 @@ Kiroku is a proposed local desktop reader for engineering records and skills. Wh
 
 ## What is left before a first build?
 
-Start with a read-only macOS workflow. Open a local folder, review import diagnostics, select a project and follow a record to its evidence. The first design uses [Electron, React and TypeScript](desktop-stack.md). A plain folder works offline. GitHub access and an agent are optional.
+Start with a read-only macOS workflow. Open a local Records v1 folder, review import diagnostics, select a project and follow a record to its evidence. The first design uses [Electron, React and TypeScript](desktop-stack.md). A plain folder works offline. GitHub access and an agent are optional.
 
 | Question | Design reference |
 | --- | --- |
@@ -12,7 +12,7 @@ Start with a read-only macOS workflow. Open a local folder, review import diagno
 | Which fields must agree across tools? | [Records v1](../standards/records/v1/README.md), [writing a record](../standards/records/v1/record-template.md) and [integration](../standards/records/v1/repositories.md) |
 | How does the reader reconstruct progress? | [Records](records.md), [acceptance](acceptance.md) and [new revisions](revisions.md) |
 | How does a delivery change the display? | [Synchronization](sync.md) |
-| How should a reader handle an older source? | [Migration and recovery](../standards/records/v1/migration.md) |
+| What happens if a folder lacks a valid Records v1 declaration? | [Import diagnostics](workspace.md#import-in-two-passes) |
 | How do other desktop apps open local data? | [Desktop examples](desktop-examples.md) |
 
 Use the [glossary](../../GLOSSARY.md) and [naming guide](naming.md) for terminology. The decisions on [local workspaces](../adr/0001-keep-workspaces-local.md), [update checks](../adr/0002-separate-release-checks-from-github-access.md), [judgments](../adr/0004-scope-judgments-to-the-action.md) and [format ownership](../adr/0005-keep-the-records-standard-in-kiroku.md) are accepted. [Shared delivery snapshots](../adr/0003-rebuild-overviews-offline.md) remain a proposal.

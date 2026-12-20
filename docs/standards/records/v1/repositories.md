@@ -1,6 +1,6 @@
 # Integration
 
-[Records v1](README.md) · [Authoring](record-template.md) · [Migration](migration.md)
+[Records v1](README.md) · [Authoring](record-template.md)
 
 The format works with handwritten Markdown, independent writers and read-only tools. No particular repository name, hosting service or automation is required.
 
@@ -10,7 +10,9 @@ A recording skill follows the same authoring rules as a person. Resolve the exis
 
 ## Validation
 
-Resolve references and validate the complete candidate before replacing a working view. Check for duplicate identities, links that resolve to the wrong item, incompatible scopes and conflicting evidence. Preserve the last usable view on a failed refresh. Validate the [fictional example](record-template.md#fictional-example) and deliberately invalid variants locally.
+Resolve references and validate the complete candidate before replacing a working view. Check for duplicate identities, links that resolve to the wrong item, incompatible scopes and conflicting evidence. Preserve the last usable view on a failed refresh.
+
+Repositories that generate [overviews](README.md#optional-overviews) can require them to be current when saving. Their own tools generate and check those files. Kiroku imports records without running those tools or comparing the generated tables with the source.
 
 ## Readers
 

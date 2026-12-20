@@ -10,7 +10,7 @@ Offer an empty workspace, an existing workspace and a fictional demo. All three 
 
 | Source | Minimum to enable this view | Useful without the other sources |
 | --- | --- | --- |
-| Records | A recognized records root or a validated legacy layout | Projects, problems, evidence, delivery history and next actions |
+| Records | A folder with a valid [Records v1 declaration](../standards/records/v1/README.md#source-and-identity) | Projects, problems, evidence, delivery history and next actions |
 | Skills | A skill directory or collection with readable `SKILL.md` entries | Search, descriptions, references and declared dependencies |
 | Skill Evolution | A supported history manifest with resolvable entries | Situations, decisions, adoption, validation and limitations |
 
@@ -26,13 +26,13 @@ First, validate the proposed root and build an isolated inventory. Then compare 
 | --- | --- | --- |
 | Access | Missing directory, file supplied as a root or denied read access | Keep the previous connection. Let the owner locate the root again. |
 | Containment | An absolute path, parent traversal or a symlink escapes the selected source | Do not follow it. Identify the referring file and field. A separate root needs separate consent. |
-| Kind and version | A skill collection was selected as records, or the format is newer than supported | Explain which format was detected. Offer a suitable reader or a read-only preview. Disable writeback. |
-| Root | A project below the selected records repository was picked instead | Explain why it looks like a project. Ask for the repository root without scanning unrelated parents. |
-| Empty input | An empty folder has no declaration | Distinguish it from a valid manifest declaring zero projects. Never interpret an empty scan as a successful replacement. |
-| Structure | Two current summaries, malformed fields, duplicate identifiers, an unsupported enum | Identify the path and field. Keep readable text and mark the affected derivation unknown. |
-| Inventory | An index links twice to the same valid record and omits another | Compare target identities, paths and occurrence counts in both directions. Equal totals do not establish identity. |
-| Meaning | A row for one item points to a different valid file, or a relationship targets a missing case | Compare the displayed identity and scope with the actual target. Flag unresolved references and cycles. |
-| Consistency | Counts, categories or archive states disagree | Explain each competing source. Preserve the originals and prevent lossy regeneration. |
+| Records root | A project folder, a Markdown folder or an empty folder lacks `records.json` | Name the missing file and ask the user to select the folder that contains it. Do not search parent folders. |
+| Declaration | Unreadable or malformed JSON, a different source type or an unsupported version | Stop the import. Identify the file and the problem. For an unsupported version, show the declared version and the supported version. |
+| Empty collection | A valid declaration lists zero projects | Open an empty collection. A failed scan must never replace a working view with an empty one. |
+| Structure | Two current summaries, malformed fields, duplicate identifiers, an unsupported enum | Apply the [field diagnostics](../standards/records/v1/README.md#validation). Identify the file, line, field and reason. Keep the text readable and mark the affected conclusion unknown. |
+| Inventory | The candidate index contains the same record twice and omits another | Compare identities, paths and occurrence counts against the files discovered in each declared project. Equal totals do not establish identity. |
+| Meaning | An index entry points to a different valid file or a relationship targets a missing case | Check the target identity and scope. Flag unresolved references and cycles. |
+| Consistency | A primary record in the archive lacks its archive statement | Report the conflict between the path and the record. Leave the outcome unknown. |
 | Freshness | A pull, rename or partial save changes files during import | Retry the affected scan. Keep the last consistent view until replacement succeeds. |
 
 An import report lists the detected type and version, roots, project and record counts by category, duplicates, missing files, unknown items and ignored paths with reasons. Link every diagnostic to the file and location. Distinguish a broken required input from an optional missing attachment. Connections with unresolved identity conflicts stay read-only. Successful parsing establishes structural consistency only. It cannot prove that an observation was true.
@@ -41,7 +41,9 @@ An import report lists the detected type and version, roots, project and record 
 
 ### Records
 
-The [records contract](records.md) proposes one version declaration per repository, relative project paths and a stable identity for each new primary record. A recognized legacy root can open without a manifest. A future adapter can translate a different layout into the same concepts. A model can suggest a mapping. An unconfirmed guess cannot merge identities or declare work complete.
+Kiroku supports only Records v1. Check `records.json` in the selected folder before [reading records](records.md). If the declaration fails validation, keep any previous connection and its last valid view. Otherwise, build the index from the declared projects and their primary records, independently of [generated overviews](../standards/records/v1/README.md#optional-overviews). Kiroku does not detect partial migrations, open older formats or convert a source.
+
+For example, a dated paragraph can start with **Decision** and `paused` but lack a list marker. Point to the line and flag the unconfirmed hold. Never infer permission to proceed, turn prose into a decision or repair the file on import. Ignore examples inside quotes and code blocks.
 
 ### Skills
 
