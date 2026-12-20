@@ -2,6 +2,12 @@
 
 Kiroku is a proposed local desktop reader for engineering records and skills. When someone returns to a project, the reader should help them identify the agreed change, inspect the evidence for a particular version and find the next useful action.
 
+## Phase 0
+
+The [Records v1 standard](../standards/records/v1/README.md) is final. It covers the file format, the meaning of each field and [backward compatibility](../standards/records/v1/README.md#backward-compatibility). The [Calendar collection](../../examples/records-v1/README.md) and [expected results](../../examples/records-v1/expectations.md) give writers, validators and readers a common reference.
+
+Desktop development and automated tests are outside Phase 0.
+
 ## What is left before a first build?
 
 Start with a read-only macOS workflow. Open a local Records v1 folder, review import diagnostics, select a project and follow a record to its evidence. The first design uses [Electron, React and TypeScript](desktop-stack.md). A plain folder works offline. GitHub access and an agent are optional.

@@ -14,4 +14,4 @@ Only the responsible authority can waive a requirement, accept new risk or expan
 
 A change to the target, evidence, decision or governing rule can end the judgment's applicability. A reader preserves the failure and reports uncertainty until there is an applicable comparison, ruling or new check.
 
-The Markdown spelling and the [rules for using earlier evidence](../design/revisions.md) remain proposals. See [how a disposition applies](../design/acceptance.md#how-a-disposition-applies).
+[Records v1](../standards/records/v1/README.md#dispositions) defines the Markdown syntax. The reader design describes [how a disposition applies](../design/acceptance.md#how-a-disposition-applies) and [when earlier evidence still applies](../design/revisions.md#applying-earlier-evidence).

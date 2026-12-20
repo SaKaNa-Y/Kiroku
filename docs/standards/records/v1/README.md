@@ -2,9 +2,17 @@
 
 [Design overview](../../../design/README.md) · [Record template](record-template.md) · [Integration](repositories.md)
 
-**Draft for review.** [ADR 0005](../../../adr/0005-keep-the-records-standard-in-kiroku.md) assigns this standard to Kiroku. The [names](../../../design/naming.md), required fields and verification format apply to v1. The desktop reader remains a proposal.
+Records v1 is final. [ADR 0005](../../../adr/0005-keep-the-records-standard-in-kiroku.md) assigns the standard to Kiroku. It defines the [collection names](../../../design/naming.md), file layout, fields and rules for interpreting evidence. The [desktop design](../../../design/README.md) describes future work.
 
-A recording skill should be able to save a record, close the conversation and let another reader recover the same decision, evidence and limits offline. People may also write a compatible record by hand. The standard describes the data. The [shared procedure](repositories.md#skills) describes when to write it.
+After a conversation ends, another reader can recover the decision, evidence and limits from the local files. People and [recording skills](repositories.md#skills) use the same format. See the [Calendar example and expected results](../../../../examples/records-v1/expectations.md) for complete inputs.
+
+## Backward compatibility
+
+Later v1 tools must accept existing valid v1 collections without edits or migration. The same data must retain its meaning. The `schemaVersion` in `records.json` identifies the data format. Kiroku, recording skills and validators can release independently.
+
+Clarifications, examples and optional additions can stay in v1 when they preserve the validity and meaning of existing collections. Older tools can require an update to understand a new optional field. A change that rejects previously valid data or changes its meaning requires a new format version.
+
+For example, a tool can help an author link a commit. A mandatory commit for every Check breaks the [local preview example](../../../../examples/records-v1/records/calendar/findings/001-duplicate-reminder/record.md). Treating an unidentified build as the latest revision changes the meaning of the [travel date attempts](../../../../examples/records-v1/records/calendar/findings/003-travel-date/record.md). Both changes require a new format version.
 
 ## Source and identity
 

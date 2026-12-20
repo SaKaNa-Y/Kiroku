@@ -14,6 +14,8 @@ Resolve references and validate the complete candidate before replacing a workin
 
 Use the [Calendar collection and expected results](../../../../examples/records-v1/expectations.md) as a shared reference for recording skills, validators and readers. Check the valid collection and each invalid collection separately. A conflict between well-formed attempts is a valid record of what happened.
 
+When reviewing a [v1 change](README.md#backward-compatibility), check previously valid inputs unchanged. Compare both acceptance and interpretation. For example, Calendar 002 must keep its two compact attempts and the review hold. A reader that silently replaces the failure with the passing retry changes the outcome even if both versions accept the file.
+
 Repositories that generate [overviews](README.md#optional-overviews) can require them to be current when saving. Their own tools generate and check those files. Kiroku imports records without running those tools or comparing the generated tables with the source.
 
 ## Readers

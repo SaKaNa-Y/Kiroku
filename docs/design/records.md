@@ -1,6 +1,6 @@
 # Reading records
 
-The [Records v1 draft](../standards/records/v1/README.md) defines the stored data. Kiroku can open compatible collections from different authors. The [import report](workspace.md#import-in-two-passes) identifies unknown formats, missing inputs and conflicts before the reader trusts an index.
+The [Records v1 standard](../standards/records/v1/README.md) defines the stored data. The planned reader accepts compatible collections from different authors. The [import report](workspace.md#import-in-two-passes) identifies unknown formats, missing inputs and conflicts before the reader trusts an index.
 
 ## Where each fact lives
 
