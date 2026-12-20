@@ -6,7 +6,13 @@ A workspace remembers where its owner keeps data. Two people can use identical r
 
 ## First launch
 
-Offer an empty workspace, an existing workspace and a fictional demo. All three source types are optional. With none connected, show the welcome screen and setup guidance. Creating a new records repository from a template is a separate, explicit operation.
+On first launch without an existing source, create a personal copy of the [Calendar example](../../examples/records-v1/README.md) and open its first record. Label the project as an example. Let the owner edit, keep or delete it, change the storage location or open an existing collection. Opening an existing collection leaves its files unchanged.
+
+Create the copy only once. Preserve personal edits across updates and never recreate a deleted example automatically. Removing a connection keeps the files. Before deleting example files, list the affected files and protect work the owner added. With no sources connected, show setup guidance.
+
+Phase 0 supplies the example data. The [desktop design](starter-content.md#one-flow-to-test-in-kiroku) still needs a default location and an editing workflow.
+
+## Sources
 
 | Source | Minimum to enable this view | Useful without the other sources |
 | --- | --- | --- |

@@ -10,6 +10,6 @@ Kiroku owns the public [Records standard](../standards/records/v1/README.md). Wr
 
 ## Consequences
 
-A collection owner can [prepare a private copy](../standards/records/v1/migration.md) outside Kiroku. Kiroku opens only Records v1 collections. Opening an existing collection leaves its files unchanged.
+A collection owner can [prepare a private copy](../standards/records/v1/migration.md) outside Kiroku. Kiroku opens only Records v1 collections. Opening an existing collection leaves its files unchanged. The [first-launch design](../design/workspace.md#first-launch) gives the owner a separate, editable copy of the fictional example.
 
 The [collection and manifest names](../design/naming.md) are settled. The [record fields](../standards/records/v1/README.md#record-fields) define the data contract. The [integration rules](../standards/records/v1/repositories.md) describe how tools use it.

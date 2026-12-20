@@ -14,9 +14,12 @@ Start with a read-only macOS workflow. Open a local Records v1 folder, review im
 | How does a delivery change the display? | [Synchronization](sync.md) |
 | What happens if a folder lacks a valid Records v1 declaration? | [Import diagnostics](workspace.md#import-in-two-passes) |
 | How do other desktop apps open local data? | [Desktop examples](desktop-examples.md) |
+| How do Notion and Obsidian introduce editable examples? | [Starter content and storage](starter-content.md) |
 
 Use the [glossary](../../GLOSSARY.md) and [naming guide](naming.md) for terminology. The decisions on [local workspaces](../adr/0001-keep-workspaces-local.md), [update checks](../adr/0002-separate-release-checks-from-github-access.md), [judgments](../adr/0004-scope-judgments-to-the-action.md) and [format ownership](../adr/0005-keep-the-records-standard-in-kiroku.md) are accepted. [Shared delivery snapshots](../adr/0003-rebuild-overviews-offline.md) remain a proposal.
 
 ## Public examples
+
+The [first-launch design](workspace.md#first-launch) uses only the [valid Calendar collection](../../examples/records-v1/records/). The [invalid collections](../../examples/records-v1/invalid/README.md) stay separate so that each error can be tested on its own.
 
 Use fictional projects, identifiers and evidence created for documentation. Keep personal records, excerpts, migration inventories, screenshots and local bindings outside the public repository. A public issue or pull request does not grant permission to share the private notes around it.
