@@ -12,6 +12,8 @@ A recording skill follows the same authoring rules as a person. Resolve the exis
 
 Resolve references and validate the complete candidate before replacing a working view. Check for duplicate identities, links that resolve to the wrong item, incompatible scopes and conflicting evidence. Preserve the last usable view on a failed refresh.
 
+Use the [Calendar collection and expected results](../../../../examples/records-v1/expectations.md) as a shared reference for recording skills, validators and readers. Check the valid collection and each invalid collection separately. A conflict between well-formed attempts is a valid record of what happened.
+
 Repositories that generate [overviews](README.md#optional-overviews) can require them to be current when saving. Their own tools generate and check those files. Kiroku imports records without running those tools or comparing the generated tables with the source.
 
 ## Readers

@@ -1,0 +1,6 @@
+{
+  "type": "records",
+  "schemaVersion": 1,
+  "id": "example-duplicate-id",
+  "projects": [{ "id": "example-calendar", "path": "calendar" }]
+}

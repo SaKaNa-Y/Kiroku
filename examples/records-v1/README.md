@@ -26,3 +26,7 @@ In your copy, try rewriting the title to describe what the traveler sees. Keep t
 The project has three active findings, two active improvements, one exploration and two archived records. The [travel notes](records/calendar/evidence/travel/README.md) support several records. The [scroll replay](records/calendar/findings/002-lost-scroll-position/attachments/scroll-replay.md) belongs to one finding.
 
 To write your own record, start with the [authoring guide](../../docs/standards/records/v1/record-template.md).
+
+## Check a writer or reader
+
+Compare the [expected results](expectations.md) with what a tool preserves, accepts or displays. The [invalid examples](invalid/README.md) live outside the starter collection so each error can be checked separately.

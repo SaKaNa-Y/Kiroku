@@ -1,0 +1,6 @@
+{
+  "type": "records",
+  "schemaVersion": 1,
+  "id": "example-scope-without-advice",
+  "projects": [{ "id": "example-calendar", "path": "calendar" }]
+}

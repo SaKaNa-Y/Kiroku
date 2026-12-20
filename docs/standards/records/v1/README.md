@@ -175,4 +175,4 @@ This rule applies only to the overviews. A linked `README.md` in an evidence dir
 | Missing, unreadable or invalid `records.json`, or a version other than 1 | Reject the collection and report the reason | Stop [import](../../../design/workspace.md#import-in-two-passes) before reading records. Keep the last valid view on refresh. |
 | Ambiguous spelling or an evidence path outside the source | Refuse unsafe interpretation | Flag the affected field or link. Never follow an escaping path or run project code. |
 
-Check that writers, validators and readers agree on the [fictional example](record-template.md#fictional-example). A well-formed record can describe a failed check. Successful validation grants no product approval.
+Compare writers, validators and readers against the [expected results for the Calendar examples](../../../../examples/records-v1/expectations.md). A well-formed record can describe a failed check. Successful validation grants no product approval.

@@ -1,0 +1,6 @@
+{
+  "type": "records",
+  "schemaVersion": 2,
+  "id": "example-unsupported-version",
+  "projects": []
+}
