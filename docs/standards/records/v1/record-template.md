@@ -16,14 +16,16 @@ An imaginary calendar displays a reminder twice after someone changes the start 
 - **ID** `a5a702cc-55ed-4476-8764-b583f466637c`
 - **Assessment** `confirmed` Changing the first day of the week duplicates a reminder in the month view.
 
-## Agreed behavior
+## 2001-03-10
 
 - **Decision** `selected` `id=calendar` Keep one visible reminder for each event.
   - **Case** `single` A reminder appears once after the week start changes.
 
-## Preview
+## 2001-03-11
 
-- **Check** `patch` `for=calendar` [Calendar preview A](#calendar-preview-a)
+### `patch` `for=calendar`
+
+- **Check** [Calendar preview A](#calendar-preview-a)
   - `passed` `covers=single`
 
 ## Calendar preview A
@@ -48,4 +50,4 @@ Use `Work` with `for=<decision-id>` for an active handoff. Identify who did what
 | Archive | Retain the ID. Record the original kind, outcome, reason and known date. |
 | No new fact | Leave the record unchanged. |
 
-A structured report may provide the results when its reference uniquely identifies the relevant attempt, scope and target. A prose report can carry details while the record keeps a short result. Without a report, link the check to the tested target or an evidence section.
+Use [event headings](README.md#event-headings) for decisions and attempts. A Check with a pinned group needs no separate report. Otherwise, link its target or an evidence section as in the example. Keep original reports as optional attachments. Cite the relevant entry when a file covers several runs. Record the outcome once under the Check.
