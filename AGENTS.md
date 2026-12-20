@@ -1,5 +1,9 @@
 # Kiroku
 
+## Project language
+
+Use English for project documentation, examples and user-facing text.
+
 ## Agent skills
 
 ### Issue tracker
