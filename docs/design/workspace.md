@@ -39,6 +39,10 @@ An import report lists the detected type and version, roots, project and record 
 
 ## Formats
 
+### Records
+
+The [records contract](records.md) proposes one version declaration per repository, relative project paths and a stable identity for each new primary record. A recognized legacy root can open without a manifest. A future adapter can translate a different layout into the same concepts. A model can suggest a mapping. An unconfirmed guess cannot merge identities or declare work complete.
+
 ### Skills
 
 Use the [Agent Skills specification](https://agentskills.io/specification) for the portable directory and frontmatter rules. Accept a collection of skill directories and a repository with a `skills/` subdirectory. Detect each definition once. Report duplicate names across roots and keep source identities separate.
@@ -54,3 +58,14 @@ Treat a history source as a separate optional connection. Check its version, rel
 Use a local, rebuildable search index. Reconcile changes on launch, on explicit refresh and after file notifications. Re-read after a Git checkout or pull, account for removals and renames, and coalesce bursts of writes. A watcher can miss events while asleep. Rebuilding or removing the index must leave original files untouched.
 
 Do not send record text, absolute paths, private histories or credential material to an update service. Keep credentials with their existing provider. Use only fictional data in public examples and demonstrations. Never run scripts from a newly opened source to discover its format.
+
+## Four different kinds of update
+
+| Operation | Trigger and boundary |
+| --- | --- |
+| Refresh local files | Read the selected roots. No network or Git fetch is necessary. |
+| Check the application version | Provide automatic checks by default, a manual check and release notes. A user can separately choose download and installation behavior. Offline failures leave local browsing usable. |
+| Compare a skill or source with a remote | Optional, per source. Report a newer version separately from installing it or changing the user's checkout. |
+| Refresh delivery facts | Optional GitHub access. [Synchronization](sync.md) describes what a live read and an authorized local write each do. |
+
+A public update feed can use the [latest public release](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) independently of the repository connection. The app must remain usable if no GitHub CLI is installed. A remote-only repository reader is an option for a future source. It cannot reproduce uncommitted work or a private archive that was never published.

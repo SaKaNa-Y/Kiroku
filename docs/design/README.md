@@ -7,6 +7,12 @@ Kiroku is a proposed local desktop reader for engineering records and skills. Wh
 | Question | Design reference |
 | --- | --- |
 | What can a user connect? | [Workspaces, import and privacy](workspace.md) |
+| Which fields must agree across tools? | [Records v1](../standards/records/v1/README.md), [writing a record](../standards/records/v1/record-template.md) and [integration](../standards/records/v1/repositories.md) |
+| How does the reader reconstruct progress? | [Records](records.md), [acceptance](acceptance.md) and [new revisions](revisions.md) |
+| How does a delivery change the display? | [Synchronization](sync.md) |
+| How should a reader handle an older source? | [Migration and recovery](../standards/records/v1/migration.md) |
+
+Use the [glossary](../../GLOSSARY.md) and [naming guide](naming.md) for terminology. The decisions on [local workspaces](../adr/0001-keep-workspaces-local.md), [update checks](../adr/0002-separate-release-checks-from-github-access.md), [judgments](../adr/0004-scope-judgments-to-the-action.md) and [format ownership](../adr/0005-keep-the-records-standard-in-kiroku.md) are accepted. [Shared delivery snapshots](../adr/0003-rebuild-overviews-offline.md) remain a proposal.
 
 ## Public examples
 
