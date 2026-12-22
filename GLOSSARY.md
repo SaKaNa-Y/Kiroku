@@ -7,16 +7,64 @@ Kiroku helps people follow engineering work and see how that work shapes their s
 ### Sources
 
 **Workspace**\
-A person's choice of sources to explore together. A workspace can include several projects and can start empty.\
+A person's selection of sources, including those kept for later use. A workspace can start empty and span several projects.\
 _Avoid_ Account, records repository
 
 **Records**\
 A collection of primary records and supporting evidence grouped by project. Its identity survives a change of folder or repository name.\
 _Avoid_ Workspace, activity feed
 
+**Active collection**\
+The **Records** collection currently in use in a **Workspace**. It can contain both active and archived records.\
+_Avoid_ Active records, default folder
+
+**Example collection**\
+A person's own copy of fictional **Records**, kept separate from the collection they use for their work.\
+_Avoid_ Sample project in a personal collection, temporary preview
+
+**Personal collection**\
+A **Records** collection someone starts in Kiroku for their own projects. It can grow as the owner or a **Recording skill** adds to it.\
+_Avoid_ Workspace, example collection
+
+**External collection**\
+An existing **Records** collection someone brings to Kiroku from elsewhere. It may belong to the same person as a **Personal collection**.\
+_Avoid_ Remote repository, shared collection
+
 **Skill**\
 A named method for doing a kind of work. A **Skill** can change between uses.\
 _Avoid_ Run, workflow step
+
+**Skills source**\
+A local directory or repository that supplies one or more **Skill definitions** for browsing in a **Workspace**. A single search can find several sources.\
+_Avoid_ Skill use, installation
+
+**Skill definition**\
+The instructions and supporting material that describe a **Skill**. Independent definitions can share the same name.\
+_Avoid_ Skill name, skill use
+
+**Installed copy**\
+A separate set of files made from a **Skill definition** for one or more agents. It can change independently of the original.\
+_Avoid_ Agent access path, skill use
+
+**Agent access path**\
+A location where an agent can find a **Skill definition** directly or reach an **Installed copy**. Several paths can lead to the same files.\
+_Avoid_ Installed copy, skill use
+
+**Skill dependency**\
+A documented relationship in which one **Skill** requires or optionally calls on another, sometimes only under a stated condition. A direct dependency connects the two skills in one step, while an indirect dependency passes through another skill.\
+_Avoid_ Mention, shared reference, package dependency, skill use
+
+**Dependency provider**\
+The specific **Skill definition** that a **Skill dependency** calls for. The instructions can identify a provider even when its files are unavailable.\
+_Avoid_ Author, installer, agent
+
+**Dependency candidate**\
+A **Skill definition** or **Installed copy** that might satisfy a **Skill dependency** but lacks evidence connecting it to the intended **Dependency provider**.\
+_Avoid_ Confirmed match, preferred version
+
+**Dependency path**\
+A sequence of **Skill dependencies** from a skill to one it relies on. Each step has its own conditions and evidence. The same path can be read in reverse to find the skills that rely on a provider.\
+_Avoid_ Reading path, execution trace
 
 **Recording skill**\
 A **Skill** that creates or updates a **Primary record** or its supporting evidence as part of authorized work. Several recording skills can contribute to the same account.\
@@ -32,9 +80,41 @@ _Avoid_ Invocation history, release list
 
 ### Work
 
+**Project**\
+An engineering effort, with or without a code repository, whose **Primary records** belong together in a **Records** collection. Independent projects can share a name, a repository or both.\
+_Avoid_ Repository, checkout
+
+**Record folder**\
+A place to browse **Primary records** in a **Project**, such as Findings or Archive. Each folder has its own search, filters and position in the list.\
+_Avoid_ Project directory, collection
+
+**Reading path**\
+The sequence of visits a reader makes while following links between **Primary records** in one reading session. Each visit has its own place to return to.\
+_Avoid_ Work history, record relationship, original goal
+
+**Context recovery**\
+The process of regaining enough understanding of a **Project** after a break to explain the work, judge earlier **Decisions** and choose a **Next action**. The original goal and the unfinished work can span several **Primary records**.\
+_Avoid_ Session restore, agent memory
+
+**Record draft**\
+The proposed content of a new **Primary record** before its author has confirmation that it was saved.\
+_Avoid_ Unassessed record, pending decision
+
 **Primary record**\
 The continuing account of one problem or opportunity. Its identity survives a move, a new category and a change of owner.\
 _Avoid_ Report, ticket, audit batch
+
+**Current summary**\
+The section of a **Primary record** where the author describes the situation and maintains the **Assessment** and any recorded **Next actions**.\
+_Avoid_ Verification history, current status
+
+**Current status**\
+A brief account of where the work stands and what can happen next. It draws on the **Current summary**, applicable **Decisions**, **Checks** and their evidence.\
+_Avoid_ Assessment alone, last check result
+
+**Last dated entry**\
+The most recent dated section in a **Primary record**. It can describe a **Decision**, a **Check** or other work, even when the summary has changed since then.\
+_Avoid_ Last modified, creation date, last verified
 
 **Case**\
 One scenario within a **Primary record** with its own observable acceptance conditions. Several cases can share one promised outcome.\
@@ -66,9 +146,29 @@ _Avoid_ Outcome, percentage complete
 
 ### Evidence and progress
 
+**Implementation progress**\
+What has changed so far for the agreed scope, as documented in **Local work** and **Deliveries**.\
+_Avoid_ Acceptance progress, pull request count
+
+**Remote status**\
+The state a host reported for a specific pull request or issue at a particular time. The same observation can inform several **Primary records**, each with its own reason for tracking that change.\
+_Avoid_ Verification result, review permission, resolution
+
+**Acceptance progress**\
+How many agreed **Cases** have a confirmed pass on a particular target and what remains unresolved for the others. The total is unknown until the cases are agreed.\
+_Avoid_ Implementation progress, number of checks, overall completion
+
+**Current verification target**\
+The build or revision the recorded task calls for checking. It can be known before the first **Check** runs or remain unknown even when earlier checks identify their builds.\
+_Avoid_ Latest version, last tested build, baseline
+
 **Check**\
 An observation from one attempt to verify behavior or a project requirement on a particular target. A check can cover several **Cases**.\
 _Avoid_ Acceptance condition, approval
+
+**Supporting evidence**\
+Material that helps a reader verify a claim or understand a **Decision**. One report can support several **Checks**, each with its own recorded result.\
+_Avoid_ Check result, proof of acceptance
 
 **Baseline**\
 The specified comparison target for a **Check**. A newer revision of the same branch can give a different result.\
@@ -77,6 +177,10 @@ _Avoid_ Latest version, previous run
 **Applicability judgment**\
 A judgment about which claims an earlier **Check** can still support on a specified target or in a different environment.\
 _Avoid_ Rerun, new result
+
+**Reused result**\
+An earlier **Check** result that a documented comparison or **Applicability judgment** supports using for a particular **Case** on another target. The original execution stays attached to the build that was tested.\
+_Avoid_ New execution, retest, latest result
 
 **Disposition**\
 A judgment about whether a particular **Check** result lets a specific action proceed, together with the reason. The result itself stays unchanged.\
@@ -95,5 +199,9 @@ The current state of work on a **Primary record**, including what is pending and
 _Avoid_ Lifecycle, outcome
 
 **Next action**\
-The next concrete step for the current scope, or the condition that must change before work can continue.\
-_Avoid_ Last action, status label
+A recorded instruction for the current scope, including any condition that must hold before the step can proceed.\
+_Avoid_ Suggested follow-up, last action, status label
+
+**Suggested follow-up**\
+A step Kiroku proposes to help a reader resolve a specific gap in the evidence for their goal. The recorded plan stays unchanged.\
+_Avoid_ Next action, recommendation, decision
