@@ -51,7 +51,7 @@ A location where an agent can find a **Skill definition** directly or reach an *
 _Avoid_ Installed copy, skill use
 
 **Skill dependency**\
-A documented relationship in which one **Skill** requires or optionally calls on another, sometimes only under a stated condition. A direct dependency connects the two skills in one step, while an indirect dependency passes through another skill.\
+A relationship documented in a **Skill**’s `SKILL.md` or the Markdown instructions it references. One skill requires or optionally uses another skill or its method, sometimes only under a stated condition. A direct dependency connects the two skills in one step, while an indirect dependency passes through another skill.\
 _Avoid_ Mention, shared reference, package dependency, skill use
 
 **Dependency provider**\
@@ -59,7 +59,7 @@ The specific **Skill definition** that a **Skill dependency** calls for. The ins
 _Avoid_ Author, installer, agent
 
 **Dependency candidate**\
-A **Skill definition** or **Installed copy** that might satisfy a **Skill dependency** but lacks evidence connecting it to the intended **Dependency provider**.\
+A possible relationship or provider that needs more evidence. The instructions may leave the need for another **Skill** unclear, or a known requirement may match a **Skill definition** or **Installed copy** without identifying the intended **Dependency provider**.\
 _Avoid_ Confirmed match, preferred version
 
 **Dependency path**\
