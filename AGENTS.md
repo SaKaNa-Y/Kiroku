@@ -7,7 +7,7 @@ Use English for project documentation, examples and user-facing text.
 ## Roadmap
 
 Before starting or resuming a Kiroku planning or design discussion, read the
-[roadmap](docs/design/roadmap.md) and the design notes linked from the topic.
+local roadmap at `docs/design/roadmap.md` and the design notes linked from the topic.
 
 Before asking the next question or ending the discussion, update the roadmap
 and affected design notes with each decision, change of scope, future idea

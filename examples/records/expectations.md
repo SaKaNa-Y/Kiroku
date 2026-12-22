@@ -1,6 +1,6 @@
 # Expected results for the Calendar examples
 
-Use these examples to compare a recording skill, a Records v1 validator and a Kiroku reader against the [same rules](../../docs/standards/records/v1/README.md#validation). All data is fictional. The reader column describes expected behavior for a future implementation.
+Use these examples to compare a recording skill, a Records v1 validator and a Kiroku reader against the same inputs. All data is fictional. The reader column describes expected behavior for a future implementation.
 
 ## Valid collection
 
@@ -19,7 +19,7 @@ A reader must find three active findings, two active improvements, one explorati
 | [007 · Last day of the week](records/calendar/archive/007-last-day/record.md) | A baseline failure, an integrated pass and one named margin diagnostic. | Show an archived, resolved finding. The only agreed case passed on print build C. The baseline failure stays with its original build. Count the diagnostic once. |
 | [008 · Live platform numbers](records/calendar/archive/008-live-platforms/record.md) | An unresolved improvement with a decision to stop and an archive date. | Show the missing platform feed as the reason work ended. The request remains unresolved. |
 
-The distinction between 002 and 003 depends on [comparable targets](../../docs/design/revisions.md#comparing-attempts). The [scroll replay](records/calendar/findings/002-lost-scroll-position/attachments/scroll-replay.md#calendar-preview-b) explicitly confirms the same build, window size and event list for the compact attempts. The [booking replay](records/calendar/evidence/travel/README.md#booking-replay) cannot identify either build. A shared report link alone never establishes a common target.
+The distinction between 002 and 003 depends on comparable targets. The [scroll replay](records/calendar/findings/002-lost-scroll-position/attachments/scroll-replay.md#calendar-preview-b) explicitly confirms the same build, window size and event list for the compact attempts. The [booking replay](records/calendar/evidence/travel/README.md#booking-replay) cannot identify either build. A shared report link alone never establishes a common target.
 
 ## Project details
 
@@ -31,7 +31,7 @@ Each linked folder below is an independent input. Select one folder at a time. A
 
 ### Stop import
 
-For a declaration error, [keep the last working view](../../docs/design/workspace.md#import-in-two-passes) and report the problem with `records.json` before reading any project files.
+For a declaration error, keep the last working view and report the problem with `records.json` before reading any project files.
 
 | Collection | Reason to reject | Expected reader behavior |
 | --- | --- | --- |

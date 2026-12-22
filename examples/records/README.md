@@ -2,7 +2,7 @@
 
 Follow a fictional calendar team as it fixes reminders, tests a travel itinerary and decides what to ship. The people, builds, dates and observations in this example are invented. All of the evidence is available offline.
 
-The [`records/` folder](records/) is a complete [Records v1](../../docs/standards/records/v1/README.md) collection. Its [declaration](records/records.json) lists one project. Copy that folder to a new location if you want to edit the example. Keep the file layout intact so the evidence links travel with the records.
+The [`records/` folder](records/) is a complete Records v1 collection. Its [declaration](records/records.json) lists one project. Copy that folder to a new location if you want to edit the example. Keep the file layout intact so the evidence links travel with the records.
 
 ## Start with a reminder
 
@@ -25,7 +25,7 @@ In your copy, try rewriting the title to describe what the traveler sees. Keep t
 
 The project has three active findings, two active improvements, one exploration and two archived records. The [travel notes](records/calendar/evidence/travel/README.md) support several records. The [scroll replay](records/calendar/findings/002-lost-scroll-position/attachments/scroll-replay.md) belongs to one finding.
 
-To write your own record, start with the [authoring guide](../../docs/standards/records/v1/record-template.md).
+To write your own record, follow the [reminder example](records/calendar/findings/001-duplicate-reminder/record.md). Start with a title, `## Current summary`, a new lowercase UUID in `ID` and an `Assessment`. Keep the exact list and code span formatting. Add decisions and results only when you have them.
 
 ## Check a writer or reader
 

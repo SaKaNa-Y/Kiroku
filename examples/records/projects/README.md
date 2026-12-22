@@ -40,7 +40,7 @@ Resolve the project offline in this order.
 
 1. Continue an identified record in its own project. Honor an explicit project choice. Resolve any conflict before writing.
 2. Compare valid addresses using known host rules. For GitHub, the SSH example above and `https://github.com/example-transit/planner` identify the same repository. Keep forks distinct. On unknown hosts, preserve the path and port. Keep uncertain matches as candidates.
-3. Only when the field is absent and the collection has an established convention, also compare the full legacy host, owner and repository ID. An explicit address supersedes that convention.
+3. Only for an absent field, also compare the full legacy host, owner and repository ID. Treat a matching ID as tentative unless the collection has an established convention. An explicit address supersedes that convention.
 4. Consider all matches together. Use only a unique, unambiguous match. Show the reasons for competing matches. Resolve uncertainty before assigning a number, registering or writing.
 
 A name, directory, host prefix, branch or worktree alone cannot resolve a repository. Several projects can have the same name and repository.
