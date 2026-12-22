@@ -84,6 +84,46 @@ _Avoid_ Invocation history, release list
 An engineering effort, with or without a code repository, whose **Primary records** belong together in a **Records** collection. Independent projects can share a name, a repository or both.\
 _Avoid_ Repository, checkout
 
+**Project ID**\
+The stable identifier of a **Project** within a **Records** collection. It stays with the project when its name, directory or repository changes.\
+_Avoid_ Repository address, project name, record number
+
+**Project directory**\
+The place in a **Records** collection for a **Project**'s **Primary records**, evidence, **Project introduction** and **Project documents**. Two projects with the same name have separate directories.\
+_Avoid_ Record folder, code checkout, project name
+
+**Project introduction**\
+The owner's account of a **Project**'s purpose and scope. It can explain what belongs in the project before anyone creates a **Primary record**.\
+_Avoid_ Project overview, record summary, agent instructions
+
+**Project document**\
+An optional reference for a **Project** that the owner can reuse across tasks, such as a release checklist. A **Primary record** can link to it when explaining a specific change.\
+_Avoid_ Project introduction, primary record, verification result
+
+**Project template**\
+A reusable starting point for new **Projects**. It can provide an outline for the **Project introduction**, initial folders and **Project documents**.\
+_Avoid_ Record template, example collection, copy of a project
+
+**Project setup**\
+The choices an owner makes about the initial contents of one **Project**. A **Project template** can supply defaults for those choices.\
+_Avoid_ Workspace settings, repository setup, project template
+
+**Portable project details**\
+The name and repository address that travel with a **Project** when someone copies the **Records** collection. A missing detail is absent, while an invalid detail is present but unusable.\
+_Avoid_ Project ID, local preferences
+
+**Repository address**\
+The location of a code repository associated with a **Project**. A link to an issue, pull request or commit can identify the repository while referring to one item within it.\
+_Avoid_ Project ID, local checkout path, delivery target
+
+**Repository match**\
+An established connection between a **Project** and the repository in question. Several projects can match the same repository through their recorded addresses or an established convention for older **Project IDs**.\
+_Avoid_ Project selection, matching project names
+
+**Project candidate**\
+A **Project** that might belong to the work at hand. A candidate can remain uncertain even when it is the only one found.\
+_Avoid_ Selected project, confirmed destination
+
 **Record folder**\
 A place to browse **Primary records** in a **Project**, such as Findings or Archive. Each folder has its own search, filters and position in the list.\
 _Avoid_ Project directory, collection
@@ -96,6 +136,10 @@ _Avoid_ Work history, record relationship, original goal
 The process of regaining enough understanding of a **Project** after a break to explain the work, judge earlier **Decisions** and choose a **Next action**. The original goal and the unfinished work can span several **Primary records**.\
 _Avoid_ Session restore, agent memory
 
+**Personal note**\
+A reader's own reminder attached to a **Primary record**. A reader can keep several independent reminders on the same record while leaving the recorded account of the work intact.\
+_Avoid_ Current summary, next action, record draft
+
 **Record draft**\
 The proposed content of a new **Primary record** before its author has confirmation that it was saved.\
 _Avoid_ Unassessed record, pending decision
@@ -103,6 +147,10 @@ _Avoid_ Unassessed record, pending decision
 **Primary record**\
 The continuing account of one problem or opportunity. Its identity survives a move, a new category and a change of owner.\
 _Avoid_ Report, ticket, audit batch
+
+**Record description**\
+The author's account of the observation, idea or question behind a **Primary record**. Examples in the description illustrate the situation without establishing **Decisions**, **Next actions** or verification results.\
+_Avoid_ Current summary, assessment, personal note
 
 **Current summary**\
 The section of a **Primary record** where the author describes the situation and maintains the **Assessment** and any recorded **Next actions**.\
