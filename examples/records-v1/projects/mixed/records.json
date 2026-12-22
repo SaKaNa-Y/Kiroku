@@ -1,0 +1,23 @@
+{
+  "type": "records",
+  "schemaVersion": 1,
+  "id": "example-transit",
+  "projects": [
+    {
+      "id": "github.com/example-transit/planner",
+      "path": "rail",
+      "extra": {"edition": 2}
+    },
+    {
+      "id": "github.com:79ebea66-1101-4d51-b5cd-bb1e11b23cee",
+      "path": "transit/mobile",
+      "name": "Journey Planner",
+      "repositoryUrl": "git@github.com:example-transit/planner.git"
+    },
+    {
+      "id": "local:040b6b60-2925-45c0-9205-b19a520fa686",
+      "path": "通勤",
+      "name": "Journey Planner"
+    }
+  ]
+}

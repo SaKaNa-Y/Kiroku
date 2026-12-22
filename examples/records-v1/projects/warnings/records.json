@@ -1,0 +1,19 @@
+{
+  "type": "records",
+  "schemaVersion": 1,
+  "id": "example-warnings",
+  "projects": [
+    {
+      "id": "github.com/example-transit/planner",
+      "path": "rail",
+      "name": "Journey Planner",
+      "repositoryUrl": "https://example-user:example-only@code.example/team/planner"
+    },
+    {
+      "id": "notebook",
+      "path": "notes",
+      "name": false,
+      "repositoryUrl": "ssh://git@code.example:2222/team/apps/notes.git"
+    }
+  ]
+}

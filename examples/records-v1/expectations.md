@@ -21,6 +21,10 @@ A reader must find three active findings, two active improvements, one explorati
 
 The distinction between 002 and 003 depends on [comparable targets](../../docs/design/revisions.md#comparing-attempts). The [scroll replay](records/calendar/findings/002-lost-scroll-position/attachments/scroll-replay.md#calendar-preview-b) explicitly confirms the same build, window size and event list for the compact attempts. The [booking replay](records/calendar/evidence/travel/README.md#booking-replay) cannot identify either build. A shared report link alone never establishes a common target.
 
+## Project details
+
+Run the [three project collections](projects/README.md#expected-results) separately. A malformed optional field on an existing entry produces a warning. The structural errors below still fail validation.
+
 ## Invalid collections
 
 Each linked folder below is an independent input. Select one folder at a time. A writer must report the problem, keep any pending work and leave the source unchanged. The validator must reject each input for the reason given. Diagnostic wording can vary.
