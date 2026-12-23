@@ -129,12 +129,60 @@ A place to browse **Primary records** in a **Project**, such as Findings or Arch
 _Avoid_ Project directory, collection
 
 **Reading path**\
-The sequence of visits a reader makes while following links between **Primary records** in one reading session. Each visit has its own place to return to.\
-_Avoid_ Work history, record relationship, original goal
+The current sequence of visits to **Primary records** that a reader can retrace in either direction. Following a different link after going back changes this path.\
+_Avoid_ Reading history, record relationship, original goal
+
+**Reading history**\
+All visits to **Primary records** during one reading session, including visits outside the current **Reading path**. Each visit keeps its own reading position, even when the same record appears more than once.\
+_Avoid_ Reading path, work history, list of unique records
+
+**Inbox**\
+One place to open the **Records Inbox** and the **GitHub Inbox**. Each view keeps its own notices and reading state.\
+_Avoid_ Combined feed, Home
+
+**Records Inbox**\
+A reader's view of important changes in the **Active collection**, such as a **Next action** becoming possible after a wait. Reading a notice leaves the work on the **Primary record** unchanged.\
+_Avoid_ GitHub notifications, current task list
+
+**Records notice**\
+An entry in the **Records Inbox** about a change in the **Active collection**. Its read state belongs to that entry, independent of the work on the **Primary record** and any related thread in the **GitHub Inbox**.\
+_Avoid_ Task status, GitHub notification, system alert
+
+**Notice group**\
+Two or more **Records notices** about the same **Primary record** that appeared in one refresh. Each notice keeps its own read state and actions.\
+_Avoid_ Combined notice, GitHub thread
+
+**Related notices**\
+Separate **Records notices** for confirmed repetitions of the same change to the same item on a **Primary record**. Each keeps its own time, read state and dismissal.\
+_Avoid_ Notice group, duplicate notification
+
+**Records Inbox history**\
+The **Records notices** a reader has kept for one collection, including their links, read states, snooze times and dismissal dates. Each device keeps its own history by default.\
+_Avoid_ Reading history, GitHub notifications, record history
+
+**Snoozed notice**\
+A **Records notice** set aside in **Snoozed** until a chosen time. It keeps its read state whether it returns on schedule or the reader brings it back early.\
+_Avoid_ Dismissed notice, review hold, muted record
+
+**Due reminder**\
+A prompt to revisit a **Records notice** when its snooze ends. A reader can clear the reminder without reading or dismissing the notice.\
+_Avoid_ New notice, overdue task, system alert
+
+**Dismissed notice**\
+A **Records notice** in **Dismissed**. It keeps its read state and returns to its original chronological position when restored.\
+_Avoid_ Archived record, completed action, dismissed system alert, GitHub Done
+
+**GitHub Inbox**\
+A reader's view of the connected GitHub account's notifications and conversations, including those outside the **Active collection**. One notification can cover several updates to an issue or pull request, and a linked **Primary record** can explain why the change matters.\
+_Avoid_ Project activity, personal reminders, remote status
 
 **Context recovery**\
 The process of regaining enough understanding of a **Project** after a break to explain the work, judge earlier **Decisions** and choose a **Next action**. The original goal and the unfinished work can span several **Primary records**.\
 _Avoid_ Session restore, agent memory
+
+**Record pin**\
+A reader's choice to keep a **Primary record** visible under its **Project** in All projects, even after the record is archived. The choice belongs to that reader on that device.\
+_Avoid_ Priority, review hold, personal note
 
 **Personal note**\
 A reader's own reminder attached to a **Primary record**. A reader can keep several independent reminders on the same record while leaving the recorded account of the work intact.\
@@ -201,6 +249,14 @@ _Avoid_ Acceptance progress, pull request count
 **Remote status**\
 The state a host reported for a specific pull request or issue at a particular time. The same observation can inform several **Primary records**, each with its own reason for tracking that change.\
 _Avoid_ Verification result, review permission, resolution
+
+**Status tracking**\
+Repeated checks of **Remote status** for the **Records Inbox**. A **Next action** that awaits a merge and a reader's choice to follow a pull request or issue are independent reasons to track it.\
+_Avoid_ One-time lookup, GitHub notification subscription, record pin
+
+**Live PR updates**\
+An option to check a tracked pull request's **Remote status** sooner when its state changes. Turning it off leaves **Status tracking** in place.\
+_Avoid_ Following a pull request, instant delivery, GitHub notifications
 
 **Acceptance progress**\
 How many agreed **Cases** have a confirmed pass on a particular target and what remains unresolved for the others. The total is unknown until the cases are agreed.\
