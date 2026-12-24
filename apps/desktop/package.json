@@ -6,22 +6,25 @@
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "install-electron",
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "preview": "electron-vite preview",
+    "build:native": "node native/build.mjs",
+    "dev": "pnpm build:native && electron-vite dev",
+    "build": "pnpm build:native && electron-vite build",
+    "preview": "pnpm build:native && electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test:e2e": "node --test test/launch.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "catalog:frontend",
     "i18next": "catalog:frontend",
+    "jsonc-parser": "catalog:records",
     "mdast-util-definitions": "catalog:records",
     "mdast-util-to-string": "catalog:records",
     "react": "catalog:frontend",
     "react-dom": "catalog:frontend",
     "react-i18next": "catalog:frontend",
     "remark-parse": "catalog:records",
-    "unified": "catalog:records"
+    "unified": "catalog:records",
+    "zod": "catalog:desktop"
   },
   "devDependencies": {
     "@iconify-json/lucide": "catalog:frontend",
@@ -33,6 +36,7 @@
     "@vitejs/plugin-react": "catalog:frontend",
     "electron": "catalog:desktop",
     "electron-vite": "catalog:desktop",
+    "node-addon-api": "catalog:desktop",
     "playwright-core": "catalog:testing",
     "typescript": "catalog:types",
     "unocss": "catalog:frontend",

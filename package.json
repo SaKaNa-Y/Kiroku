@@ -15,7 +15,7 @@
     "staged": "vp staged",
     "typecheck": "tsc --noEmit && pnpm --recursive typecheck",
     "knip": "knip",
-    "test": "pnpm --filter @kiroku/github-sync test && vp test run apps/desktop/src",
+    "test": "pnpm --filter @kiroku/github-sync test && pnpm --filter @kiroku/desktop build:native && vp test run apps/desktop/src",
     "test:e2e": "pnpm --filter @kiroku/desktop test:e2e",
     "ci": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:i18n && pnpm knip && pnpm test && pnpm build"
   },

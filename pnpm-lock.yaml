@@ -179,9 +179,15 @@ catalogs:
     electron-vite:
       specifier: 6.0.0
       version: 6.0.0
+    node-addon-api:
+      specifier: 8.9.2
+      version: 8.9.2
     vite:
       specifier: 8.4.5
       version: 8.4.5
+    zod:
+      specifier: 4.6.7
+      version: 4.6.7
   frontend:
     '@base-ui/react':
       specifier: 1.10.0
@@ -211,6 +217,9 @@ catalogs:
       specifier: 66.14.0
       version: 66.14.0
   records:
+    jsonc-parser:
+      specifier: 3.3.1
+      version: 3.3.1
     mdast-util-definitions:
       specifier: 6.0.0
       version: 6.0.0
@@ -297,6 +306,9 @@ importers:
       i18next:
         specifier: catalog:frontend
         version: 27.2.16(typescript@6.0.3)
+      jsonc-parser:
+        specifier: catalog:records
+        version: 3.3.1
       mdast-util-definitions:
         specifier: catalog:records
         version: 6.0.0
@@ -318,6 +330,9 @@ importers:
       unified:
         specifier: catalog:records
         version: 11.0.5
+      zod:
+        specifier: catalog:desktop
+        version: 4.6.7
     devDependencies:
       '@iconify-json/lucide':
         specifier: catalog:frontend
@@ -346,6 +361,9 @@ importers:
       electron-vite:
         specifier: catalog:desktop
         version: 6.0.0(vite@8.4.5(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.1))
+      node-addon-api:
+        specifier: catalog:desktop
+        version: 8.9.2
       playwright-core:
         specifier: catalog:testing
         version: 1.66.1
@@ -2740,6 +2758,10 @@ packages:
 
   natural-compare@1.4.0:
     resolution: {integrity: sha512-OWND8ei3VtNC9h7V60qff3SVobHr996CTwgxubgyQYEpg290h9J0buyECNNJexkFm5sOajh5G116RYA1c8ZMSw==}
+
+  node-addon-api@8.9.2:
+    resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
+    engines: {node: ^18 || ^20 || >= 21}
 
   node-fetch-native@1.6.7:
     resolution: {integrity: sha512-g9yhqoedzIUm0nTnTqAQvueMPVOuIY16bqgAJJC8XOOubYFNwz6IER9qs0Gq2Xd0+CecCKFjtdDTMA4u4xG06Q==}
@@ -5358,6 +5380,8 @@ snapshots:
     optional: true
 
   natural-compare@1.4.0: {}
+
+  node-addon-api@8.9.2: {}
 
   node-fetch-native@1.6.7: {}
 

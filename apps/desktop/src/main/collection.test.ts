@@ -1,0 +1,553 @@
+import type { ImportReport, Progress } from '../shared/bridge'
+import type { ParseBatch } from './collection'
+import { renameSync } from 'node:fs'
+import {
+  copyFile,
+  cp,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { parseRecord } from '../shared/records/parser'
+import { importCollection } from './collection'
+import { declaration } from './declaration'
+import * as source from './source'
+import { authorizeRoot, readSourceFile } from './source'
+import { Workspace } from './workspace'
+
+const examples = resolve(import.meta.dirname, '../../../../examples/records')
+const parse: ParseBatch = async (batch) => batch.map((input) => parseRecord(input))
+const silent = () => {}
+const open = async (path: string, parser = parse, progress: (update: Progress) => void = silent) =>
+  importCollection(await authorizeRoot(path), parser, new AbortController().signal, progress)
+
+async function copy(fixture = 'records') {
+  const temp = await mkdtemp(join(tmpdir(), 'kiroku-open-'))
+  onTestFinished(() => rm(temp, { force: true, recursive: true }))
+  const path = join(temp, 'selected')
+  await cp(join(examples, fixture), path, { recursive: true })
+  return path
+}
+
+it('publishes the Calendar report and one file locator per record without sending bodies or machine paths', async () => {
+  const updates: Progress[] = []
+  const root = await copy()
+  await writeFile(join(root, 'README.md'), 'ignored marker')
+  const collection = await open(root, parse, (update) => updates.push(update))
+  const { view, inventory, files } = collection
+  expect(view).toMatchObject({
+    collection: { sourceId: 'example-workspace' },
+    projects: [{ projectId: 'example-calendar', label: 'calendar' }],
+    report: {
+      version: 1,
+      type: 'records',
+      counts: { projects: 1, findings: 3, improvements: 2, explorations: 1, archive: 2 },
+      diagnostics: [],
+    },
+  })
+  expect(view.report.ignored).toContainEqual({ path: 'README.md', reason: 'not-primary' })
+  expect(JSON.stringify(view)).not.toMatch(/Lost scroll position|ignored marker|recordRef/)
+  expect(JSON.stringify(view)).not.toContain(root)
+  const { records } = inventory.projects[0]
+  expect(files.size).toBe(8)
+  expect(new Set(records.map((record) => files.get(record.recordRef)?.path)).size).toBe(8)
+  expect(updates).toEqual([
+    { stage: 'parsing', processed: 0, total: 8 },
+    { stage: 'parsing', processed: 8, total: 8 },
+    { stage: 'checking' },
+  ])
+  expect(await readFile(join(root, 'README.md'), 'utf8')).toBe('ignored marker')
+})
+
+it('keeps legacy IDs, the empty project, duplicate numbers and separate file identities', async () => {
+  const active = await open(join(examples, 'projects/mixed'))
+  expect(active.inventory.projects.map((p) => p.records.map((r) => r.number))).toEqual([
+    ['001'],
+    ['001'],
+    [],
+  ])
+  expect(active.files.size).toBe(2)
+  expect(active.view.projects[1].repositoryUrl).toBe('git@github.com:example-transit/planner.git')
+  const duplicate = await open(join(examples, 'invalid/duplicate-id'))
+  const issues = duplicate.view.report.diagnostics.filter((d) => d.reason === 'duplicate-id')
+  expect(new Set(issues.map((d) => d.file)).size).toBe(2)
+  expect(issues.every((d) => d.line && d.field === 'ID')).toBe(true)
+})
+
+it('warns once per invalid project field and omits the sensitive value from the report and labels', async () => {
+  const { view } = await open(join(examples, 'projects/warnings'))
+  expect(view.report.diagnostics.map((d) => d.field)).toEqual(['repositoryUrl', 'name'])
+  expect(view.projects[0].label).toBe('Journey Planner')
+  expect(view.projects[0]).not.toHaveProperty('repositoryUrl')
+  expect(view.projects[1]).toMatchObject({
+    label: 'notes',
+    repositoryUrl: 'ssh://git@code.example:2222/team/apps/notes.git',
+  })
+  expect(JSON.stringify(view)).not.toMatch(/example-user|example-only/)
+})
+
+it.each([
+  ['unknown-case', 'unknown-case', 'recurring'],
+  ['unknown-predecessor', 'unknown-predecessor', 'shortcut'],
+  ['missing-shared-result', 'missing-owner', 'print-layout'],
+])('names the unresolved reference in %s', async (folder, reason, reference) => {
+  const { view } = await open(join(examples, 'invalid', folder))
+  expect(view.report.diagnostics).toContainEqual(
+    expect.objectContaining({ code: 'RECORD_FIELD', reason, reference }),
+  )
+})
+
+it('keeps arbitrary field values out of the import report', async () => {
+  const root = await copy()
+  const file = join(root, 'calendar/findings/001-duplicate-reminder/record.md')
+  const text = await readFile(file, 'utf8')
+  await writeFile(file, text.replace('**Assessment**', '**Assessment** `private-value`'))
+  const { view } = await open(root)
+  expect(view.report.diagnostics.some((d) => d.reason === 'invalid-value')).toBe(true)
+  expect(JSON.stringify(view)).not.toContain('private-value')
+})
+
+it('stops on structural errors before parsing and preserves the last view until valid v1 replaces it', async () => {
+  const parseBatch = vi.fn(parse)
+  const workspace = new Workspace(parseBatch)
+  const choose = (name: string) => async () => join(examples, name)
+  const first = await workspace.open('one', choose('records'), silent)
+  expect(first.status).toBe('ok')
+  const previous = workspace.current
+  parseBatch.mockClear()
+  for (const [folder, code] of [
+    ['missing-manifest', 'MISSING_DECLARATION'],
+    ['unsupported-version', 'UNSUPPORTED_VERSION'],
+    ['outside-project', 'INVALID_PATH'],
+  ]) {
+    const result = await workspace.open(folder, choose('invalid/' + folder), silent)
+    expect(result).toMatchObject({
+      status: 'error',
+      error: { code: 'IMPORT_FAILED', report: { diagnostics: [{ code, file: 'records.json' }] } },
+    })
+    if (folder === 'unsupported-version')
+      expect(result).toMatchObject({
+        error: { report: { diagnostics: [{ declaredVersion: 2, supportedVersion: 1 }] } },
+      })
+    expect(workspace.current).toBe(previous)
+  }
+  expect(parseBatch).not.toHaveBeenCalled()
+  expect(await workspace.open('cancel', async () => undefined, silent)).toEqual({
+    status: 'canceled',
+  })
+  expect(workspace.current).toBe(previous)
+  expect(await workspace.open('empty', choose('projects/empty'), silent)).toMatchObject({
+    status: 'ok',
+    data: { projects: [], report: { counts: { projects: 0 } } },
+  })
+  expect(workspace.current?.view.viewId).not.toBe(previous?.view.viewId)
+})
+
+it('rejects malformed JSON, escaped duplicate keys, invalid identifiers and path components', () => {
+  const read = (text: string) =>
+    declaration(text, { root: 'selected', diagnostics: [], ignored: [] })
+  const json = (projects: unknown[]) =>
+    JSON.stringify({ id: 'example', type: 'records', schemaVersion: 1, projects })
+  expect(() => read('{/*comment*/}')).toThrow('INVALID_DECLARATION')
+  expect(() => read(String.raw`{"extra":{"id":true,"i\u0064":false}}`)).toThrow('DUPLICATE_KEY')
+  expect(() => read(json([{ id: ' blank ', path: 'p' }]))).toThrow('INVALID_ID')
+  expect(() =>
+    read(
+      json([
+        { id: 'p', path: 'a' },
+        { id: 'p', path: 'b' },
+      ]),
+    ),
+  ).toThrow('DUPLICATE_PROJECT')
+  for (const path of [
+    '/tmp',
+    'a//b',
+    'a/./b',
+    'a/../b',
+    'a/.git/b',
+    '.venv',
+    'x/__pycache__',
+    'a#b',
+    'C:drive',
+    'a\\b',
+    '',
+  ]) {
+    expect(() => read(json([{ id: 'p', path }]))).toThrow('INVALID_PATH')
+  }
+})
+
+it('keeps secrets out of serializable output even for malformed URL forms', () => {
+  for (const repositoryUrl of [
+    'https://token@host.example/team/project',
+    'ssh://token@host.example/team/project',
+    'https://host.example/team/app?token',
+    'git@alias:team/token',
+    'https://host.example/team/app#token',
+  ]) {
+    const report: ImportReport = { root: 'selected', diagnostics: [], ignored: [] }
+    const data = declaration(
+      JSON.stringify({
+        id: 'example',
+        type: 'records',
+        schemaVersion: 1,
+        projects: [{ id: 'p', path: 'a', repositoryUrl }],
+      }),
+      report,
+    )
+    expect(report.diagnostics).toMatchObject([{ code: 'INVALID_REPOSITORY' }])
+    expect(JSON.stringify({ data, report })).not.toContain('token')
+  }
+})
+
+it('refuses overlap in either order before visiting record folders', async () => {
+  const root = await copy()
+  const manifest = join(root, 'records.json')
+  const projects = [
+    { id: 'a', path: 'calendar' },
+    { id: 'b', path: 'calendar/findings' },
+  ]
+  for (const order of [projects, projects.toReversed()]) {
+    await writeFile(
+      manifest,
+      JSON.stringify({ type: 'records', id: 'example', schemaVersion: 1, projects: order }),
+    )
+    await expect(open(root)).rejects.toThrow('OVERLAPPING_PROJECTS')
+  }
+})
+
+it.each([
+  ['records.json', 'UNREADABLE'],
+  ['calendar', 'INVALID_PATH'],
+  ['calendar/findings', 'UNSAFE_PATH'],
+  ['calendar/findings/001-duplicate-reminder', 'UNSAFE_PATH'],
+  ['calendar/findings/001-duplicate-reminder/record.md', 'UNSAFE_PATH'],
+])('does not read through a redirect at %s', async (path, code) => {
+  const root = await copy()
+  const outside = join(root, '../outside')
+  const target = join(root, path)
+  await rename(target, outside)
+  await symlink(outside, target)
+  await expect(open(root)).rejects.toThrow(code)
+})
+
+it('rejects a root replaced since authorization and a record redirected before the next read', async () => {
+  const selected = await copy()
+  const root = await authorizeRoot(selected)
+  const path = 'calendar/findings/001-duplicate-reminder/record.md'
+  const original = join(selected, path)
+  await rename(original, join(selected, '../outside'))
+  await symlink(join(selected, '../outside'), original)
+  await expect(readSourceFile(root, path)).rejects.toMatchObject({ code: 'EACCES' })
+  await rename(selected, join(selected, '../moved'))
+  await mkdir(selected)
+  await writeFile(join(selected, 'records.json'), 'unexpected')
+  await expect(readSourceFile(root, 'records.json')).rejects.toMatchObject({ code: 'EACCES' })
+})
+
+it('rejects a duplicated record in a batch even when the total still matches', async () => {
+  const wrong: ParseBatch = async (inputs) => {
+    const facts = await parse(inputs)
+    facts[1] = facts[0]
+    return facts
+  }
+  await expect(open(join(examples, 'records'), wrong)).rejects.toThrow('INCONSISTENT_INVENTORY')
+})
+
+it('retries a changed source and discards a second unstable snapshot', async () => {
+  const root = await copy()
+  const target = join(root, 'calendar/findings/001-duplicate-reminder/record.md')
+  let edits = 0
+  const edit: ParseBatch = async (inputs) => {
+    await writeFile(target, '# Edited ' + ++edits)
+    return parse(inputs)
+  }
+  await expect(open(root, edit)).rejects.toThrow('SOURCE_CHANGED')
+  expect(edits).toBe(2)
+  const recovered = await open(root)
+  expect(
+    recovered.inventory.projects[0].records.find((record) => record.number === '001')?.title,
+  ).toBe('Edited 2')
+})
+
+it('accepts a hash in an actual record folder without relaxing declared project paths', async () => {
+  const root = await copy()
+  const folder = 'calendar/findings/001-#520'
+  await rename(join(root, 'calendar/findings/001-duplicate-reminder'), join(root, folder))
+  const { files, view } = await open(root)
+  expect(view.report.counts?.findings).toBe(3)
+  expect(Array.from(files.values()).map((f) => f.path)).toContain(folder + '/record.md')
+  expect(view.report.ignored.some((entry) => entry.path === folder)).toBe(false)
+})
+
+it('rejects a fractional schema version before project access even if it rounds to 1', async () => {
+  const root = await copy()
+  const manifest = join(root, 'records.json')
+  const text = await readFile(manifest, 'utf8')
+  await writeFile(
+    manifest,
+    text.replace('"schemaVersion": 1', '"schemaVersion": 1.0000000000000001'),
+  )
+  const check = vi.spyOn(source, 'directoryChain')
+  try {
+    await expect(open(root)).rejects.toThrow('INVALID_DECLARATION')
+    expect(check).not.toHaveBeenCalled()
+  } finally {
+    check.mockRestore()
+  }
+})
+
+it('uses the final scan for new and removed missing record folders and skipped paths', async () => {
+  const root = await copy()
+  const before = join(root, 'calendar/findings/009-before')
+  await mkdir(before)
+  const changed = vi.fn(parse)
+  changed.mockImplementationOnce(async (batch) => {
+    await rename(before, join(root, 'calendar/findings/010-after'))
+    await writeFile(join(root, 'README.md'), 'Generated overview')
+    return parse(batch)
+  })
+  const imported = await open(root, changed)
+  const reopened = await open(root)
+  expect(imported.view.report).toEqual(reopened.view.report)
+})
+
+it('retries a directory renamed during enumeration but stops on a persistent access error', async () => {
+  const root = await copy()
+  const list = source.listDirectory
+  let moved = false
+  const spy = vi.spyOn(source, 'listDirectory').mockImplementation(async (selected, path) => {
+    const entries = await list(selected, path)
+    if (path === 'calendar/findings' && !moved) {
+      moved = true
+      await rename(join(root, path, '001-duplicate-reminder'), join(root, path, '001-moved'))
+    }
+    return entries
+  })
+  try {
+    const retry = await open(root)
+    expect(Array.from(retry.files.values()).some((file) => file.path.includes('001-moved'))).toBe(
+      true,
+    )
+    spy.mockClear().mockRejectedValue(Object.assign(new Error('denied'), { code: 'EACCES' }))
+    await expect(open(root)).rejects.toThrow('UNREADABLE')
+    expect(spy).toHaveBeenCalledTimes(1)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('identifies the selected directory by filesystem identity on case-insensitive volumes', async ({
+  skip,
+}) => {
+  const root = await copy()
+  if (!(await stat(join(root, 'Calendar')).catch(() => undefined))) return skip()
+  const manifest = join(root, 'records.json')
+  await writeFile(manifest, (await readFile(manifest, 'utf8')).replace('"calendar"', '"Calendar"'))
+  const { view } = await open(root)
+  expect(view.report.counts?.findings).toBe(3)
+  expect(view.report.ignored).not.toContainEqual({ path: 'calendar', reason: 'not-primary' })
+})
+
+it('accepts uppercase HTTPS and applies GitHub path rules regardless of host case', () => {
+  const report: ImportReport = { root: 'selected', diagnostics: [], ignored: [] }
+  const projects = [
+    { id: 'a', path: 'a', repositoryUrl: 'HTTPS://GITHUB.COM/user/repo' },
+    { id: 'b', path: 'b', repositoryUrl: 'ssh://git@GitHub.com/user/repo/pull/2' },
+    { id: 'c', path: 'c', repositoryUrl: 'ssh://git@Code.Example/team/apps/planner.git' },
+  ]
+  const data = declaration(
+    JSON.stringify({ type: 'records', schemaVersion: 1, id: 's', projects }),
+    report,
+  )
+  expect(report.diagnostics).toMatchObject([{ projectId: 'b', code: 'INVALID_REPOSITORY' }])
+  expect(data.projects.map((p) => p.repositoryUrl)).toEqual([
+    projects[0].repositoryUrl,
+    undefined,
+    projects[2].repositoryUrl,
+  ])
+})
+
+it('refuses redirects in intermediate directories when listing, checking identity and reading', async () => {
+  const root = await copy()
+  const selected = await authorizeRoot(root)
+  const directory = 'calendar/findings'
+  const file = directory + '/001-duplicate-reminder/record.md'
+  expect((await source.listDirectory(selected, directory)).length).toBe(3)
+  const project = join(root, 'calendar')
+  const outside = join(root, '../outside')
+  await rename(project, outside)
+  await symlink(outside, project)
+  await expect(source.listDirectory(selected, directory)).rejects.toMatchObject({ code: 'EACCES' })
+  await expect(source.directoryChain(selected, directory)).rejects.toMatchObject({ code: 'EACCES' })
+  await expect(source.readSourceFile(selected, file)).rejects.toMatchObject({ code: 'EACCES' })
+  await expect(source.listDirectory(selected, '../outside')).rejects.toMatchObject({
+    code: 'EACCES',
+  })
+})
+
+it('fails closed and retains the open collection if the native reader cannot load', async () => {
+  const workspace = new Workspace(parse)
+  const choose = async () => join(examples, 'records')
+  await workspace.open('initial', choose, silent)
+  const previous = workspace.current
+  expect(previous).toBeDefined()
+  const load = vi
+    .spyOn(source, 'authorizeRoot')
+    .mockRejectedValueOnce(Object.assign(new Error('private path'), { code: 'ERR_DLOPEN_FAILED' }))
+  try {
+    const result = await workspace.open('retry', choose, silent)
+    expect(result).toMatchObject({
+      error: { code: 'IMPORT_FAILED', report: { diagnostics: [{ code: 'READER_UNAVAILABLE' }] } },
+    })
+    expect(JSON.stringify(result)).not.toContain('private path')
+    expect(workspace.current).toBe(previous)
+  } finally {
+    load.mockRestore()
+  }
+})
+
+it.each([
+  ['records.json', 'MISSING_DECLARATION'],
+  ['calendar', 'INVALID_PATH'],
+])('retries a missing %s only after seeing it in the first pass', async (name, code) => {
+  const root = await copy()
+  const path = join(root, name)
+  const saved = join(root, '../saved')
+  const move = vi.fn(parse).mockImplementationOnce(async (batch) => {
+    await rename(path, saved)
+    return parse(batch)
+  })
+  const result = await open(root, move, (update) => {
+    if (update.stage === 'scanning') renameSync(saved, path)
+  })
+  expect(move).toHaveBeenCalledTimes(2)
+  expect(result.view.report.counts?.findings).toBe(3)
+
+  move.mockImplementationOnce(async (batch) => {
+    await rename(path, saved)
+    return parse(batch)
+  })
+  const progress = vi.fn()
+  await expect(open(root, move, progress)).rejects.toThrow(code)
+  expect(progress.mock.calls.filter(([event]) => event.stage === 'scanning')).toHaveLength(1)
+  progress.mockClear()
+  await expect(open(root, parse, progress)).rejects.toThrow(code)
+  expect(progress).not.toHaveBeenCalled()
+})
+
+it('retries a known file if its parent temporarily becomes a regular file', async () => {
+  const root = await copy()
+  const parent = 'calendar/findings/001-duplicate-reminder'
+  const folder = join(root, parent)
+  const saved = join(root, '../saved')
+  let switched = false
+  const original = source.readSourceFile
+  const spy = vi
+    .spyOn(source, 'readSourceFile')
+    .mockImplementation(async (selected, path, signal) => {
+      if (switched || path !== parent + '/record.md') return original(selected, path, signal)
+      switched = true
+      await rename(folder, saved)
+      await writeFile(folder, 'temporary')
+      try {
+        return await original(selected, path, signal)
+      } finally {
+        await rm(folder)
+        await rename(saved, folder)
+      }
+    })
+  try {
+    const progress = vi.fn()
+    expect((await open(root, parse, progress)).view.report.counts?.findings).toBe(3)
+    expect(progress.mock.calls.filter(([event]) => event.stage === 'scanning')).toHaveLength(1)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('rejects a project redirected during parsing without a retry', async () => {
+  const root = await copy()
+  const project = join(root, 'calendar')
+  const outside = join(root, '../outside')
+  const progress = vi.fn()
+  await expect(
+    open(
+      root,
+      async (batch) => {
+        await rename(project, outside)
+        await symlink(outside, project)
+        return parse(batch)
+      },
+      progress,
+    ),
+  ).rejects.toThrow('INVALID_PATH')
+  expect(progress).not.toHaveBeenCalledWith({ stage: 'scanning' })
+})
+
+it('distinguishes a declaration from a separate file whose name differs only in case', async () => {
+  const root = await copy()
+  const manifest = join(root, 'records.json')
+  const variant = join(root, 'Records.json')
+  const insensitive = await stat(variant).catch(() => undefined)
+  if (insensitive) await rename(manifest, variant)
+  else await writeFile(variant, 'unrelated')
+  const { view } = await open(root)
+  expect(view.report.ignored.some((entry) => entry.path === 'Records.json')).toBe(!insensitive)
+})
+
+it.for(['records.json', 'Records.json'])(
+  'lists the other paths when %s has a hard link and a copy',
+  async (name, { skip }) => {
+    const root = await copy('projects/empty')
+    const manifest = join(root, name)
+    if (name !== 'records.json') {
+      if (!(await stat(manifest).catch(() => undefined))) return skip()
+      await rename(join(root, 'records.json'), manifest)
+    }
+    await link(manifest, join(root, 'backup.json'))
+    await copyFile(manifest, join(root, 'copy.json'))
+    const { view } = await open(root)
+    expect(view.report.ignored).toEqual([
+      { path: 'backup.json', reason: 'not-primary' },
+      { path: 'copy.json', reason: 'not-primary' },
+    ])
+  },
+)
+
+it('keeps valid IPv6 repository addresses and hides controls, aliases and malformed hosts', () => {
+  const report: ImportReport = { root: 'selected', diagnostics: [], ignored: [] }
+  const valid = [
+    'https://[2001:db8::1]:8443/team/apps/planner',
+    'ssh://git@[2001:db8::1]:2222/team/apps/planner.git',
+  ]
+  const invalid = [
+    'https://github.com/user/repo\0',
+    'https://github.com/user/\u001frepo',
+    'ssh://git@alias/team/project',
+    'https://[invalid]/team/project',
+  ]
+  const projects = [...valid, ...invalid].map((repositoryUrl, i) => ({
+    id: String(i),
+    path: String(i),
+    repositoryUrl,
+  }))
+  const result = declaration(
+    JSON.stringify({ type: 'records', schemaVersion: 1, id: 's', projects }),
+    report,
+  )
+  expect(result.projects.map((p) => p.repositoryUrl)).toEqual([
+    ...valid,
+    ...invalid.map(() => undefined),
+  ])
+  expect(report.diagnostics).toHaveLength(invalid.length)
+  expect(JSON.stringify({ result, report })).not.toMatch(/github|alias|invalid/)
+})

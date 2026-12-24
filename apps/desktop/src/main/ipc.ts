@@ -1,0 +1,55 @@
+import type { WebContents, WebFrameMain } from 'electron'
+import type { CommonError, ImportRequest, Requests, Result } from '../shared/bridge'
+import type { Workspace } from './workspace'
+import * as z from 'zod/mini'
+import { channels } from '../shared/bridge'
+
+const request: z.ZodMiniType<ImportRequest> = z.strictObject({ importId: z.uuidv4() })
+
+function fail(code: CommonError['code']): Result<never, CommonError> {
+  return { status: 'error', error: { code } }
+}
+
+export function registerImports(
+  contents: WebContents,
+  entry: string,
+  workspace: Workspace,
+  choose: () => Promise<string | undefined>,
+) {
+  function handle<K extends keyof Requests>(
+    name: K,
+    run: (input: Parameters<Requests[K]>[0], frame: WebFrameMain) => ReturnType<Requests[K]>,
+  ) {
+    contents.ipc.handle(channels[name], async (event, ...args) => {
+      try {
+        const frame = event.senderFrame
+        if (
+          !frame ||
+          event.sender !== contents ||
+          frame !== contents.mainFrame ||
+          frame.url !== entry
+        )
+          return fail('ACCESS_DENIED')
+        const input = request.safeParse(args[0])
+        if (!input.success || args.length !== 1) return fail('INVALID_REQUEST')
+        return await run(input.data, frame)
+      } catch {
+        return fail('INTERNAL')
+      }
+    })
+  }
+  handle('openCollection', ({ importId }, frame) =>
+    workspace.open(importId, choose, (update) => {
+      if (!frame.detached) frame.send(channels.progress, update)
+    }),
+  )
+  handle('cancelImport', async ({ importId }) => ({
+    status: 'ok' as const,
+    data: { accepted: workspace.cancel(importId) },
+  }))
+  contents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) workspace.reset()
+  })
+  contents.on('render-process-gone', () => workspace.reset())
+  contents.once('destroyed', () => workspace.reset())
+}

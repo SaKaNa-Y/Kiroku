@@ -13,7 +13,9 @@ catalogs:
   desktop:
     electron: 45.8.2
     electron-vite: 6.0.0
+    node-addon-api: 8.9.2
     vite: 8.4.5
+    zod: 4.6.7
   frontend:
     '@base-ui/react': 1.10.0
     '@iconify-json/lucide': 1.2.169
@@ -25,6 +27,7 @@ catalogs:
     react-i18next: 18.0.4
     unocss: 66.14.0
   records:
+    jsonc-parser: 3.3.1
     mdast-util-definitions: 6.0.0
     mdast-util-to-string: 4.0.0
     remark-parse: 11.0.0

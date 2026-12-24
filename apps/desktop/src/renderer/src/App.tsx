@@ -3,7 +3,7 @@ import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import notebook from './notebook.svg'
+import { Workspace } from './Workspace'
 
 type LanguageMode = 'system' | Language
 type Appearance = 'system' | 'light' | 'dark'
@@ -33,12 +33,7 @@ export function App() {
 
   return (
     <main className="shell grid min-h-screen" data-theme={appearance}>
-      <div className="art grid place-items-center" aria-hidden="true">
-        <img src={notebook} alt="" draggable={false} />
-      </div>
-      <section className="panel self-center">
-        <h1>{t('title')}</h1>
-        <p className="intro">{t('intro')}</p>
+      <Workspace>
         <div className="label flex items-baseline justify-between">
           <h2 id="language">{t('language')}</h2>
           <span className="resolved">
@@ -83,7 +78,7 @@ export function App() {
           <span aria-hidden="true" className="i-lucide-info shrink-0" />
           {t('note')}
         </p>
-      </section>
+      </Workspace>
     </main>
   )
 }

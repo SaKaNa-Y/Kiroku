@@ -4,6 +4,103 @@ export const languageChannel = 'kiroku:system-language'
 
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
 
-export interface DesktopBridge {
+export interface DesktopBridge extends ImportApi {
   getSystemLanguage: () => Promise<LanguageResult>
+}
+
+export type Result<T, E> = { status: 'ok'; data: T } | { status: 'error'; error: E }
+export type CommonError = { code: 'INVALID_REQUEST' | 'ACCESS_DENIED' | 'INTERNAL' | 'IPC_FAILURE' }
+
+export type Progress =
+  | { stage: 'scanning' | 'checking' }
+  | { stage: 'parsing'; processed: number; total: number }
+export type ImportProgress = Progress & { importId: string }
+
+// These inventory diagnostics carry validated local IDs. Other values can contain private text.
+export function isReferenceReason(reason?: string) {
+  return (
+    reason === 'unknown-case' ||
+    reason === 'unknown-decision' ||
+    reason === 'unknown-predecessor' ||
+    reason === 'missing-owner'
+  )
+}
+
+export interface ImportDiagnostic {
+  code:
+    | 'ROOT_UNAVAILABLE'
+    | 'READER_UNAVAILABLE'
+    | 'MISSING_DECLARATION'
+    | 'INVALID_DECLARATION'
+    | 'DUPLICATE_KEY'
+    | 'WRONG_TYPE'
+    | 'UNSUPPORTED_VERSION'
+    | 'INVALID_ID'
+    | 'DUPLICATE_PROJECT'
+    | 'INVALID_PATH'
+    | 'OVERLAPPING_PROJECTS'
+    | 'INVALID_NAME'
+    | 'INVALID_REPOSITORY'
+    | 'UNREADABLE'
+    | 'UNSAFE_PATH'
+    | 'MISSING_RECORD'
+    | 'RECORD_FIELD'
+    | 'INCONSISTENT_INVENTORY'
+    | 'SOURCE_CHANGED'
+    | 'WORKER_FAILED'
+  file: string
+  line?: number
+  projectId?: string
+  field?: string
+  reason?: string
+  reference?: string
+  declaredVersion?: number
+  supportedVersion?: number
+}
+
+export interface ImportReport {
+  root: string
+  type?: 'records'
+  version?: number
+  counts?: {
+    projects: number
+    findings: number
+    improvements: number
+    explorations: number
+    archive: number
+  }
+  diagnostics: ImportDiagnostic[]
+  ignored: { path: string; reason: 'not-primary' | 'unknown-item' }[]
+}
+
+export interface CollectionView {
+  viewId: string
+  collection: { sourceId: string; label: string }
+  projects: { projectId: string; label: string; path: string; repositoryUrl?: string }[]
+  report: ImportReport
+}
+
+type ImportError =
+  | { code: 'IMPORT_FAILED'; report: ImportReport }
+  | { code: 'IMPORT_CANCELED' | 'IMPORT_BUSY' }
+
+export type OpenResult = Result<CollectionView, CommonError | ImportError> | { status: 'canceled' }
+export type ImportRequest = { importId: string }
+type CancelResult = Result<{ accepted: boolean }, CommonError>
+
+export const channels = {
+  openCollection: 'kiroku:open-collection',
+  cancelImport: 'kiroku:cancel-import',
+  progress: 'kiroku:import-progress',
+} as const
+
+export interface ImportApi {
+  openCollection(): Promise<OpenResult>
+  cancelImport(input: ImportRequest): Promise<CancelResult>
+  onImportProgress(listener: (update: ImportProgress) => void): () => void
+}
+
+export interface Requests {
+  openCollection(input: ImportRequest): Promise<OpenResult>
+  cancelImport: ImportApi['cancelImport']
 }
