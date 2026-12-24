@@ -4,7 +4,7 @@ import type { Item } from './markdown'
 const localId = /^[a-z][a-z0-9-]*$/
 const date = /^\d{4}-\d\d-\d\d$/
 const commit =
-  /^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:commit|pull\/\d+\/commits)\/[a-f0-9]{40}\/?$/i
+  /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/(?:commit|pull\/\d+\/commits)\/[a-f0-9]{40}\/?(?:[?#]|$)/i
 
 export function isDay(value: string) {
   if (!date.test(value)) return false

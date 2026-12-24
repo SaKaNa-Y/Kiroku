@@ -432,3 +432,28 @@ it('reports only the last choice in a valid chain when another choice competes',
     { code: 'competing-decisions', at: record.decisions.at(-1)?.at },
   ])
 })
+
+it.each(['commit/', 'pull/5/commits/'])(
+  'recognizes full %s revisions with a query or fragment',
+  (path) => {
+    const base = 'https://github.com/example/travel/' + path
+    const revision = base + 'a'.repeat(40)
+    const check = (...urls: string[]) =>
+      resolveBody(
+        '### `patch` ' + urls.map((url) => '[revision](' + url + ')').join(' '),
+        '- **Check**',
+        '  - `passed` `tool=print`',
+      )
+    for (const suffix of ['#diff-abc', '?diff=split']) {
+      const record = check(revision + suffix)
+      expect(record.diagnostics).toEqual([])
+      expect(record.checks[0].group?.commit?.url).toBe(revision + suffix)
+    }
+    for (const url of [base + 'abc#diff-abc', revision + '/other']) {
+      expect(check(url).diagnostics).toMatchObject([{ code: 'missing-target' }])
+    }
+    const ambiguous = check(revision, base + 'b'.repeat(40) + '#diff-abc')
+    expect(ambiguous.checks[0].group?.commit).toBeUndefined()
+    expect(ambiguous.diagnostics.map((d) => d.code)).toContain('multiple-commits')
+  },
+)
