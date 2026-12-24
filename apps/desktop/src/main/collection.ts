@@ -1,4 +1,4 @@
-import type { CollectionView, ImportReport, Progress } from '../shared/bridge'
+import type { CollectionView, ImportReport, Progress, ProjectDeclaration } from '../shared/bridge'
 import type { RecordFacts, RecordInput } from '../shared/records/facts'
 import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
@@ -32,7 +32,7 @@ function disappeared(error: NodeJS.ErrnoException) {
 
 async function validateDirectories(
   root: SourceRoot,
-  projects: CollectionView['projects'],
+  projects: ProjectDeclaration[],
   report: ImportReport,
   signal: AbortSignal,
   observation: Observation,
@@ -62,7 +62,7 @@ async function validateDirectories(
 
 async function discover(
   root: SourceRoot,
-  projects: CollectionView['projects'],
+  projects: ProjectDeclaration[],
   report: ImportReport,
   signal: AbortSignal,
   manifestIdentity: string,
@@ -245,7 +245,10 @@ async function scan(
   const view = {
     viewId: randomUUID(),
     collection: { sourceId, label: report.root },
-    projects,
+    projects: projects.map((project) => ({
+      ...project,
+      recordCount: byProject.get(project.projectId)!.length,
+    })),
     report,
   }
   return { root, view, inventory, files }

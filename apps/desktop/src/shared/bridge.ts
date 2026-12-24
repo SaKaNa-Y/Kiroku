@@ -62,10 +62,17 @@ export interface ImportReport {
   ignored: { path: string; reason: 'not-primary' | 'unknown-item' }[]
 }
 
+export interface ProjectDeclaration {
+  projectId: string
+  label: string
+  path: string
+  repositoryUrl?: string
+}
+
 export interface CollectionView {
   viewId: string
   collection: { sourceId: string; label: string }
-  projects: { projectId: string; label: string; path: string; repositoryUrl?: string }[]
+  projects: (ProjectDeclaration & { recordCount: number })[]
   report: ImportReport
 }
 

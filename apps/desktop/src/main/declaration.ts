@@ -1,4 +1,4 @@
-import type { CollectionView, ImportDiagnostic, ImportReport } from '../shared/bridge'
+import type { ImportDiagnostic, ImportReport, ProjectDeclaration } from '../shared/bridge'
 import { visit } from 'jsonc-parser'
 import { validProjectPath } from './source'
 
@@ -107,7 +107,7 @@ export function declaration(text: string, report: ImportReport) {
   if (!Array.isArray(data.projects))
     throw new ImportFailure(report, { code: 'INVALID_DECLARATION', file, field: 'projects' })
 
-  const projects: CollectionView['projects'] = []
+  const projects: ProjectDeclaration[] = []
   const ids = new Set<string>()
   for (const [index, project] of data.projects.entries()) {
     if (!isObject(project) || !isId(project.id))
@@ -118,7 +118,7 @@ export function declaration(text: string, report: ImportReport) {
     ids.add(projectId)
     if (typeof path !== 'string' || !validProjectPath(path))
       throw new ImportFailure(report, { code: 'INVALID_PATH', file, projectId, field: 'path' })
-    const item: CollectionView['projects'][number] = { projectId, path, label: path }
+    const item: ProjectDeclaration = { projectId, path, label: path }
     if (typeof name === 'string' && name.trim() && !/[\r\n\u2028\u2029]/.test(name))
       item.label = name
     else if (Object.hasOwn(project, 'name'))

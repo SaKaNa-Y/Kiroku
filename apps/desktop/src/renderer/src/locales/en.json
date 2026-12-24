@@ -1,8 +1,7 @@
 {
   "title": "Kiroku",
-  "intro": "Read a local Records collection offline. Your files stay unchanged.",
+  "intro": "Read local records offline. Your files stay unchanged.",
   "language": "Language",
-  "resolved": "Using {{language}}",
   "system": "System",
   "english": "English",
   "chinese": "简体中文",
@@ -51,5 +50,16 @@
     "INCONSISTENT_INVENTORY": "The parsed records do not match the files. Open the collection again.",
     "SOURCE_CHANGED": "Files changed during import. Open the collection again.",
     "WORKER_FAILED": "The record reader stopped. Open the collection again."
-  }
+  },
+  "settings": "Settings",
+  "close": "Close",
+  "chooseProject": "Choose a project",
+  "searchProjects": "Search projects or directories",
+  "noMatches": "No matching projects",
+  "projectCount": "{{count}} projects",
+  "oneRecord": "1 record",
+  "recordCount": "{{count}} records",
+  "noRecords": "No records yet",
+  "backToProjects": "Back to projects",
+  "warnings": "Import warnings"
 }

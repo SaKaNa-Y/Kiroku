@@ -1,8 +1,7 @@
 {
   "title": "Kiroku",
-  "intro": "离线阅读本地记录集合。文件内容保持不变。",
+  "intro": "离线阅读本地记录，不更改原文件。",
   "language": "语言",
-  "resolved": "当前使用{{language}}",
   "system": "跟随系统",
   "english": "English",
   "chinese": "简体中文",
@@ -51,5 +50,16 @@
     "INCONSISTENT_INVENTORY": "解析结果和文件清单不符。请重新打开集合。",
     "SOURCE_CHANGED": "文件在导入期间发生变化。请重新打开集合。",
     "WORKER_FAILED": "记录读取进程停止。请重新打开集合。"
-  }
+  },
+  "settings": "设置",
+  "close": "关闭",
+  "chooseProject": "选择项目",
+  "searchProjects": "搜索项目或目录",
+  "noMatches": "没有匹配的项目",
+  "projectCount": "{{count}} 个项目",
+  "oneRecord": "1 条记录",
+  "recordCount": "{{count}} 条记录",
+  "noRecords": "暂无记录",
+  "backToProjects": "返回项目列表",
+  "warnings": "导入警告"
 }

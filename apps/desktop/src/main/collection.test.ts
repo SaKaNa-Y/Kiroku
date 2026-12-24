@@ -46,7 +46,7 @@ it('publishes the Calendar report and one file locator per record without sendin
   const { view, inventory, files } = collection
   expect(view).toMatchObject({
     collection: { sourceId: 'example-workspace' },
-    projects: [{ projectId: 'example-calendar', label: 'calendar' }],
+    projects: [{ projectId: 'example-calendar', label: 'calendar', recordCount: 8 }],
     report: {
       version: 1,
       type: 'records',
@@ -75,6 +75,7 @@ it('keeps legacy IDs, the empty project, duplicate numbers and separate file ide
     ['001'],
     [],
   ])
+  expect(active.view.projects.map((project) => project.recordCount)).toEqual([1, 1, 0])
   expect(active.files.size).toBe(2)
   expect(active.view.projects[1].repositoryUrl).toBe('git@github.com:example-transit/planner.git')
   const duplicate = await open(join(examples, 'invalid/duplicate-id'))

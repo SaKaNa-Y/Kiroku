@@ -1,0 +1,132 @@
+.project-pane {
+  width: min(100% - 60px, 565px);
+  margin: 0 auto;
+  padding: clamp(20px, 6vh, 45px) 0 32px;
+  overflow-wrap: anywhere;
+}
+
+.project-pane h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 570;
+  letter-spacing: -0.02em;
+}
+
+.project-pane p,
+.project-row small,
+.project-count {
+  margin: 7px 0 0;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.project-back,
+.project-row,
+.project-title,
+.project-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.project-back {
+  margin-bottom: 26px;
+  color: var(--sub);
+  font-size: 13px;
+  gap: 6px;
+}
+
+.project-back:hover {
+  color: var(--fg);
+}
+
+.project-search {
+  margin: 24px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--sub);
+  background: var(--soft);
+  cursor: text;
+  gap: 9px;
+}
+
+.project-search:focus-within {
+  border-color: var(--sub);
+}
+
+.project-search input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  outline: none;
+  font: inherit;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.project-search input::placeholder {
+  color: var(--sub);
+}
+
+.project-search kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.project-row {
+  padding: 13px 12px;
+  min-height: 69px;
+  width: 100%;
+  text-align: start;
+  border-radius: 9px;
+  color: var(--sub);
+}
+
+.project-row:hover,
+.project-row:focus-visible {
+  background: var(--plate);
+}
+
+.project-mark {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 540;
+  letter-spacing: -0.025em;
+}
+
+.project-row:is(:hover, :focus-visible) .project-mark,
+.project-title .project-mark {
+  color: var(--base);
+  background: var(--fg);
+}
+
+.project-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 530;
+}
+
+.project-row small {
+  display: block;
+  margin-top: 3px;
+}
+
+.project-count {
+  margin: 0;
+}

@@ -55,29 +55,35 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   })
 
   const radio = (name) => page.getByRole('radio', { name, exact: true })
-  await radio('English').click()
-  await page.getByRole('radiogroup', { name: 'Language' }).waitFor()
+  const settings = page.getByRole('button', { name: /Settings|设置/ })
+  await settings.click()
+  const dropdown = page.getByRole('combobox')
+  async function choose(name) {
+    await dropdown.click()
+    await page.getByRole('option', { name }).click()
+  }
+  await choose(/^English$/)
+  await page.getByRole('combobox', { name: 'Language' }).waitFor()
   await radio('Light').click()
   const background = () =>
     page.locator('main').evaluate((element) => getComputedStyle(element).backgroundColor)
   const light = await background()
-  await radio('English').press('ArrowRight')
+  await dropdown.press('Enter')
+  await page.getByRole('option', { name: 'English', exact: true }).waitFor()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
   await page.getByRole('radiogroup', { name: '外观' }).waitFor()
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-Hans')
-  assert.equal(
-    await radio('简体中文').evaluate((element) => element === document.activeElement),
-    true,
-  )
+  await dropdown.and(page.locator(':focus')).waitFor()
   await radio('深色').click()
   assert.notEqual(await background(), light)
   assert.equal(await radio('深色').getAttribute('aria-checked'), 'true')
-  await page
-    .getByRole('radiogroup', { name: '语言' })
-    .getByRole('radio', { name: '跟随系统' })
-    .click()
+  await choose(/^跟随系统/)
   await page.waitForFunction((value) => document.documentElement.lang === value, language.data)
+  await choose(/^English$/)
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
 
-  await radio('English').click()
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
   // Only the native picker is replaced. Use the real sandbox, filesystem and worker.
@@ -95,6 +101,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       join(examples, 'records'),
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'projects/empty'),
+      join(examples, 'projects/mixed'),
+      join(examples, 'projects/warnings'),
     ],
   )
   assert.deepEqual(await page.evaluate(() => window.kiroku.openCollection({ path: 'forbidden' })), {
@@ -112,17 +120,58 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   })
   const open = page.getByRole('button', { name: 'Open Existing Collection' })
   await open.click()
+  const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
+  await calendar.waitFor()
+  await page.getByText('calendar · 8 records').waitFor()
+  const report = page.getByRole('button', { name: /Import report/ })
+  await report.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   assert.deepEqual(await page.locator('.totals dd').allTextContents(), ['3', '2', '1', '2'])
+  await page.keyboard.press('Escape')
   await open.click()
   await page
     .getByRole('alert')
     .getByText(/version 2.*version 1/)
     .waitFor()
-  assert.equal(await page.getByText('example-workspace', { exact: true }).isVisible(), true)
+  assert.equal(await calendar.isVisible(), true)
+  await report.click()
+  await page.getByText('example-workspace', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   await open.click()
   await page.getByText('This collection has no projects.').waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
+  await open.click()
+  const search = page.getByRole('searchbox', { name: 'Search projects or directories' })
+  await search.waitFor()
+  await report.click()
+  const row = page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'transit/mobile' })
+  assert.match(await row.innerText(), /Journey Planner\n+transit\/mobile/)
+  await page.keyboard.press('Escape')
+  await search.fill('absent')
+  await page.getByText('No matching projects').waitFor()
+  await search.fill('journey')
+  assert.equal(await page.getByRole('button', { name: /Journey Planner/ }).count(), 2)
+  await search.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.getByText('transit/mobile · 1 record').waitFor()
+  await settings.click()
+  await choose(/^简体中文$/)
+  await page.keyboard.press('Escape')
+  await page.getByText('transit/mobile · 1 条记录').waitFor()
+  await page.getByRole('button', { name: '返回项目列表' }).click()
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'journey')
+  await page.getByRole('searchbox').fill('通勤')
+  await page.getByRole('button', { name: /Journey Planner.*通勤/ }).click()
+  await page.getByText('通勤 · 暂无记录').waitFor()
+  await page.getByRole('button', { name: '打开已有集合' }).click()
+  await page.getByRole('heading', { name: '选择项目' }).waitFor()
+  await page.getByRole('button', { name: /导入警告/ }).click()
+  await page
+    .getByRole('dialog')
+    .getByText(/repositoryUrl/)
+    .first()
+    .waitFor()
+  await page.keyboard.press('Escape')
   assert.equal(
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
     true,
