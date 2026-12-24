@@ -1,10 +1,10 @@
 import type { IpcRenderer, IpcRendererEvent } from 'electron'
-import type { ImportApi, ImportProgress, Requests } from '../shared/bridge'
+import type { ImportApi, ImportProgress, ReaderApi, Requests } from '../shared/bridge'
 import { channels } from '../shared/bridge'
 
 export function importBridge(
   ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>,
-): ImportApi {
+): ImportApi & ReaderApi {
   let active: string | undefined
 
   async function invoke<K extends keyof Requests>(
@@ -32,6 +32,8 @@ export function importBridge(
       }
     },
     cancelImport: (...args) => invoke('cancelImport', ...args),
+    listRecords: (...args) => invoke('listRecords', ...args),
+    getRecord: (...args) => invoke('getRecord', ...args),
     onImportProgress(listener) {
       const forward = (_event: IpcRendererEvent, update: ImportProgress) => {
         if (active && update.importId === active) listener(update)

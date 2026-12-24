@@ -255,7 +255,7 @@ export function Workspace({ children }: { children: ReactNode }) {
         {children}
       </header>
       {failure}
-      <Projects key={view.viewId} view={view} />
+      <Projects key={view.viewId} view={view} settings={children} />
     </>
   )
 }

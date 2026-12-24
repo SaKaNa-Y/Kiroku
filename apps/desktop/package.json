@@ -23,6 +23,8 @@
     "react": "catalog:frontend",
     "react-dom": "catalog:frontend",
     "react-i18next": "catalog:frontend",
+    "react-markdown": "catalog:frontend",
+    "remark-gfm": "catalog:frontend",
     "remark-parse": "catalog:records",
     "unified": "catalog:records",
     "zod": "catalog:desktop"

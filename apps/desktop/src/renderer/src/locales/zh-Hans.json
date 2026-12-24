@@ -67,5 +67,32 @@
   "recordCount": "{{count}} 条记录",
   "noRecords": "暂无记录",
   "backToProjects": "返回项目列表",
-  "warnings": "导入警告"
+  "warnings": "导入警告",
+  "records": "记录",
+  "toggleNavigation": "切换侧边栏",
+  "loadingRecords": "正在读取…",
+  "cannotRead": "无法读取记录。请重新打开集合。",
+  "changedRecord": "记录已更改。请重新打开集合以查看最新内容。",
+  "selectRecord": "选择一条记录阅读",
+  "untitled": "无标题",
+  "decisionPending": "等待决策",
+  "kind": {
+    "finding": "发现",
+    "improvement": "改进",
+    "exploration": "探索",
+    "unknown": "未知类型"
+  },
+  "assessment": {
+    "confirmed": "已确认",
+    "suspected": "疑似",
+    "proposed": "已提议",
+    "disproved": "已排除",
+    "unknown": "未知"
+  },
+  "outcome": {
+    "resolved": "已解决",
+    "unresolved": "未解决",
+    "partial": "部分解决",
+    "unknown": "结果未知"
+  }
 }

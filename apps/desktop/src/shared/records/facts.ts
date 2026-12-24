@@ -83,19 +83,24 @@ interface SharedResult extends Field {
   owner?: { recordRef: string; at: Location }
 }
 
+export type Assessment = 'confirmed' | 'suspected' | 'proposed' | 'disproved' | 'unknown'
+export type RecordKind = 'finding' | 'improvement' | 'exploration'
+export type ArchiveOutcome = 'resolved' | 'unresolved' | 'partial' | 'unknown'
+
 export interface RecordFacts extends Omit<RecordInput, 'text'> {
   title?: string
   headings: { at: Location; depth: number; text: string }[]
   ids: Field[]
   uuid?: string
-  assessment?: Field & { status?: string; recommendation?: string; scope?: string }
-  archive?: Field & { kind?: string; outcome?: string; on?: string }
+  assessment?: Field & { status?: Assessment; recommendation?: string; scope?: string }
+  archive?: Field & { kind?: RecordKind; outcome?: ArchiveOutcome; on?: string }
   priority?: Field
   risk?: Field
   options?: Field
   work?: Field & { decisionId?: string }
   deliveries: (Field & { role?: string; ownership?: string; target?: Citation })[]
   nextActions: (Field & { when?: string })[]
+  decisionPending?: boolean
   decisions: Decision[]
   checks: Check[]
   sharedResults: SharedResult[]

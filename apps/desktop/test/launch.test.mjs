@@ -44,6 +44,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'getSystemLanguage',
     'openCollection',
     'cancelImport',
+    'listRecords',
+    'getRecord',
     'onImportProgress',
   ])
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
@@ -108,7 +110,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     join(aliases, 'records.json'),
     JSON.stringify({ type: 'records', schemaVersion: 1, id: 'aliases', projects }),
   )
-  // Only the native picker is replaced. Use the real sandbox, filesystem and worker.
+  // Use the real sandbox, filesystem and worker until the final reply-order test.
   await application.evaluate(
     ({ dialog }, paths) => {
       dialog.showOpenDialog = async (_owner, options) => {
@@ -128,6 +130,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       aliases,
       join(examples, 'projects/mixed'),
       join(examples, 'projects/warnings'),
+      join(examples, 'projects/mixed'),
     ],
   )
   assert.deepEqual(await page.evaluate(() => window.kiroku.openCollection({ path: 'forbidden' })), {
@@ -171,7 +174,69 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
   await calendar.waitFor()
   await page.getByText('calendar · 8 records').waitFor()
+  const rows = page.locator('.rows button')
+  const body = page.locator('article .prose')
+  const sidebar = page.getByRole('navigation')
+  await rows.first().waitFor()
+  assert.equal(await rows.count(), 6)
+  assert.equal(await body.count(), 0)
+  for (const [name, count] of [
+    ['Archived', 2],
+    ['Explorations', 1],
+    ['Improvements', 2],
+    ['Findings', 3],
+  ]) {
+    await sidebar.getByRole('button', { name: new RegExp(name) }).click()
+    assert.equal(await rows.count(), count)
+  }
+  const agenda = rows.filter({ hasText: '002' })
+  await agenda.click()
+  await body.getByText('Preview B, compact retry').waitFor()
+  assert.equal(await body.locator('a, img').count(), 0)
+  const resize = async (width) =>
+    application.evaluate(
+      ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 590),
+      width,
+    )
+  await resize(800)
+  await sidebar.waitFor({ state: 'hidden' })
+  const toggle = page.getByRole('button', { name: 'Toggle sidebar' })
+  await toggle.press('Enter')
+  await sidebar.locator('button:focus').waitFor()
+  await page.keyboard.press('Escape')
+  await sidebar.waitFor({ state: 'hidden' })
+  await resize(650)
+  await rows.first().waitFor({ state: 'hidden' })
+  assert.equal(await body.isVisible(), true)
+  const article = page.locator('article')
+  const position = await article.evaluate((element) => {
+    element.scrollTop = 100
+    return element.scrollTop
+  })
+  assert.ok(position > 0)
+  await toggle.press('Enter')
+  await sidebar.locator('button:focus').waitFor()
+  await page.keyboard.press('Escape')
+  await toggle.and(page.locator(':focus')).waitFor()
+  assert.equal(await article.evaluate((element) => element.scrollTop), position)
+  await page.getByRole('button', { name: 'Findings', exact: true }).click()
+  await agenda.click()
+  await resize(920)
+  await sidebar.waitFor()
+  await body.getByText('Preview B, compact retry').waitFor()
+  await toggle.click()
+  await sidebar.waitFor({ state: 'hidden' })
+  await page.mouse.move(2, 180)
+  await sidebar.waitFor()
+  await page.mouse.move(600, 200)
+  await sidebar.waitFor({ state: 'hidden' })
   const report = page.getByRole('button', { name: /Import report/ })
+  await report.focus()
+  await page.mouse.move(2, 180)
+  await sidebar.waitFor()
+  await page.keyboard.press('Escape')
+  await sidebar.waitFor({ state: 'hidden' })
+  await toggle.click()
   await report.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   assert.deepEqual(await page.locator('.totals dd').allTextContents(), ['3', '2', '1', '2'])
@@ -182,12 +247,24 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .getByText(/version 2.*version 1/)
     .waitFor()
   assert.equal(await calendar.isVisible(), true)
+  assert.equal(await body.isVisible(), true)
+  await rows.first().click()
+  await writeFile(
+    join(examples, 'records/calendar/findings/002-lost-scroll-position/record.md'),
+    '# Changed',
+  )
+  await agenda.click()
+  await page.getByText(/This record changed/).waitFor()
+  assert.equal(await body.count(), 0)
   await report.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await open.click()
   await page.getByText('This collection has no projects.').waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
+  await report.click()
+  await page.getByRole('dialog').waitFor()
+  await page.keyboard.press('Escape')
   await open.click()
   const search = page.getByRole('searchbox', { name: 'Search projects or directories' })
   await search.waitFor()
@@ -218,6 +295,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await page.getByText('通勤 · No records yet').waitFor()
+  await page.getByRole('status').getByText('No records yet').waitFor()
   await settings.click()
   await choose(/^简体中文$/)
   await page.keyboard.press('Escape')
@@ -227,6 +305,22 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.getByRole('searchbox').fill('transit/mobile')
   await page.getByRole('button', { name: /Journey Planner.*mobile/ }).click()
   await page.getByText('transit/mobile · 1 条记录').waitFor()
+  await rows.filter({ hasText: '001' }).click()
+  await body.getByText(/The return fare doubles/).waitFor()
+  await page.getByRole('button', { name: '切换侧边栏' }).click()
+  await sidebar.waitFor({ state: 'hidden' })
+  await page.mouse.move(2, 180)
+  await sidebar.getByRole('button', { name: 'Journey Planner' }).click()
+  await page
+    .locator('.project-picker .project-row[aria-current=true]')
+    .filter({ hasText: 'transit/mobile' })
+    .waitFor()
+  await page.getByRole('searchbox').fill('rail')
+  await page.getByRole('searchbox').press('Enter')
+  await rows.filter({ hasText: 'Oak Street' }).click()
+  await body.getByText(/Oak Street disappears/).waitFor()
+  assert.equal(await sidebar.isVisible(), false)
+  assert.doesNotMatch(await body.innerText(), /return fare/)
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
   await page.getByRole('button', { name: /导入警告/ }).click()
@@ -236,6 +330,9 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .first()
     .waitFor()
   await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '打开已有集合' }).click()
+  await page.getByRole('heading', { name: '选择项目' }).waitFor()
+  await checkLateReplies(application, page)
   assert.equal(
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
     true,
@@ -259,3 +356,47 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.close()
   assert.equal(page.isClosed(), true)
 })
+
+// Control only the order of detail replies after both real 001s have been read.
+async function checkLateReplies(application, page) {
+  const pending = await application.evaluateHandle(({ BrowserWindow }) => {
+    const ipc = BrowserWindow.getAllWindows()[0].webContents.ipc
+    const channel = 'kiroku:get-record'
+    ipc.removeHandler(channel)
+    const replies = Array.from({ length: 3 }, () => Promise.withResolvers())
+    let next = 0
+    ipc.handle(
+      channel,
+      (_event, { recordRef }) =>
+        new Promise((resolve) => {
+          replies[next++].resolve((text) =>
+            resolve(
+              text
+                ? { status: 'ok', data: { recordRef, text, diagnostics: [] } }
+                : { status: 'error', error: { code: 'STALE_VIEW' } },
+            ),
+          )
+        }),
+    )
+    return replies
+  })
+  for (const [index, name] of [/mobile/, /rail/, /mobile/].entries()) {
+    await page.getByRole('button', { name }).click()
+    await page.locator('.rows button').click()
+    await page.locator('article [role=status]').waitFor()
+    await pending.evaluate((replies, index) => replies[index].promise.then(() => true), index)
+    if (index < 2) await page.getByRole('button', { name: '返回项目列表' }).click()
+  }
+  await pending.evaluate(async (replies) => (await replies[2].promise)('Current visit'))
+  await page.getByText('Current visit').waitFor()
+  await pending.evaluate(async (replies) => {
+    const [first, second] = await Promise.all(replies.map((reply) => reply.promise))
+    second('Earlier project')
+    first(null)
+  })
+  await page.evaluate(async () => {
+    await window.kiroku.getSystemLanguage()
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  assert.equal(await page.locator('article .prose').innerText(), 'Current visit')
+}

@@ -552,3 +552,113 @@ it('keeps valid IPv6 repository addresses and hides controls, aliases and malfor
   expect(report.diagnostics).toHaveLength(invalid.length)
   expect(JSON.stringify({ result, report })).not.toMatch(/github|alias|invalid/)
 })
+
+async function reader(root: string) {
+  const workspace = new Workspace(parse)
+  const opened = await workspace.open('read', async () => root, silent)
+  if (opened.status !== 'ok') throw new Error('Fixture import failed')
+  const { viewId, projects } = opened.data
+  async function list(index = 0) {
+    const result = await workspace.listRecords({ viewId, projectId: projects[index].projectId })
+    if (result.status !== 'ok') throw new Error(result.error.code)
+    return result.data
+  }
+  return { workspace, viewId, list }
+}
+
+it('lists only summary fields and reads the exact original Markdown on demand', async () => {
+  const root = await copy()
+  const { workspace, viewId, list } = await reader(root)
+  const rows = await list()
+  expect(rows.map((row) => row.number)).toEqual([
+    '008',
+    '007',
+    '006',
+    '005',
+    '004',
+    '003',
+    '002',
+    '001',
+  ])
+  expect(rows[0]).toMatchObject({
+    type: 'improvement',
+    lifecycle: 'archived',
+    archiveOutcome: 'unresolved',
+  })
+  expect(rows[1]).toMatchObject({
+    type: 'finding',
+    lifecycle: 'archived',
+    archiveOutcome: 'resolved',
+  })
+  expect(rows.filter((row) => row.decisionPending).map((row) => row.number)).toEqual(['005'])
+  const { recordRef } = rows[6]
+  expect(rows[6]).toEqual({
+    recordRef,
+    number: '002',
+    type: 'finding',
+    lifecycle: 'active',
+    assessment: 'confirmed',
+    uuid: 'e8f47452-595f-476b-a3ee-cb134b16fcc0',
+    title: 'The agenda jumps to the morning after a visit to the month view',
+    decisionPending: false,
+  })
+  const path = join(root, 'calendar/findings/002-lost-scroll-position/record.md')
+  const text = await readFile(path, 'utf8')
+  const input = { viewId, recordRef }
+  expect(await workspace.getRecord(input)).toEqual({
+    status: 'ok',
+    data: { recordRef, text, diagnostics: [] },
+  })
+  await writeFile(path, text.replace('agenda', 'screen'))
+  expect(await workspace.getRecord(input)).toEqual({
+    status: 'error',
+    error: { code: 'STALE_VIEW' },
+  })
+  await rename(path, path + '.original')
+  expect(await workspace.getRecord(input)).toEqual({
+    status: 'error',
+    error: { code: 'RECORD_MISSING' },
+  })
+  await symlink(path + '.original', path)
+  expect(await workspace.getRecord(input)).toEqual({
+    status: 'error',
+    error: { code: 'ACCESS_DENIED' },
+  })
+})
+
+it('keeps both 001s and the empty project distinct, and revokes in-flight reads', async () => {
+  const { workspace, viewId, list } = await reader(join(examples, 'projects/mixed'))
+  const [[rail], [mobile], empty] = await Promise.all([list(), list(1), list(2)])
+  expect(empty).toEqual([])
+  expect(rail.number).toBe('001')
+  expect(mobile.number).toBe('001')
+  expect(rail.recordRef).not.toBe(mobile.recordRef)
+  const read = (recordRef: string) => workspace.getRecord({ viewId, recordRef })
+  expect(await read(rail.recordRef)).toMatchObject({
+    data: { text: expect.stringContaining('Oak Street') },
+  })
+  expect(await read(mobile.recordRef)).toMatchObject({
+    data: { text: expect.stringContaining('return fare') },
+  })
+  expect(await read(rail.uuid!)).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+  expect(await workspace.listRecords({ viewId, projectId: 'Journey Planner' })).toMatchObject({
+    error: { code: 'INVALID_REQUEST' },
+  })
+  const pending = read(rail.recordRef)
+  workspace.reset()
+  expect(await pending).toEqual({ status: 'error', error: { code: 'STALE_VIEW' } })
+  expect(await read(mobile.recordRef)).toMatchObject({ error: { code: 'STALE_VIEW' } })
+})
+
+it('keeps duplicate UUIDs out of summaries but shows each record’s own diagnostic', async () => {
+  const { workspace, viewId, list } = await reader(join(examples, 'invalid/duplicate-id'))
+  const rows = await list()
+  expect(rows).toHaveLength(2)
+  for (const row of rows) {
+    expect(row).not.toHaveProperty('uuid')
+    const { recordRef } = row
+    expect(await workspace.getRecord({ viewId, recordRef })).toMatchObject({
+      data: { recordRef, diagnostics: [{ reason: 'duplicate-id' }] },
+    })
+  }
+})

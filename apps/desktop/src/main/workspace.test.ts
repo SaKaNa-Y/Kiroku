@@ -79,7 +79,7 @@ it('revokes a picker result on reload and never leaks a thrown exception', async
   ).toEqual({ status: 'error', error: { code: 'INTERNAL' } })
 })
 
-it('rejects unauthorized frames, other windows and extra fields before the picker or cancellation', async () => {
+it('rejects unauthorized senders and extra fields for every workspace request', async () => {
   const handlers = new Map<
     string,
     (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>
@@ -95,17 +95,23 @@ it('rejects unauthorized frames, other windows and extra fields before the picke
   registerImports(contents as unknown as WebContents, frame.url, workspace, choose)
   const event = { sender: contents, senderFrame: frame }
   const input = { importId: randomUUID() }
-  for (const channel of [channels.openCollection, channels.cancelImport]) {
+  const viewId = randomUUID()
+  for (const [channel, request] of [
+    [channels.openCollection, input],
+    [channels.cancelImport, input],
+    [channels.listRecords, { viewId, projectId: 'calendar' }],
+    [channels.getRecord, { viewId, recordRef: randomUUID() }],
+  ] as const) {
     const invoke = handlers.get(channel)!
     for (const bad of [
       { ...event, sender: {} },
       { ...event, senderFrame: { ...frame } },
       { ...event, senderFrame: null },
     ])
-      expect(await invoke(bad as unknown as IpcMainInvokeEvent, input)).toMatchObject({
+      expect(await invoke(bad as unknown as IpcMainInvokeEvent, request)).toMatchObject({
         error: { code: 'ACCESS_DENIED' },
       })
-    for (const args of [[], [input, 1], [{ ...input, path: '/other' }], [{ importId: 'x' }]])
+    for (const args of [[], [request, 1], [{ ...request, path: '/other' }], [{ importId: 'x' }]])
       expect(await invoke(event as unknown as IpcMainInvokeEvent, ...args)).toMatchObject({
         error: { code: 'INVALID_REQUEST' },
       })

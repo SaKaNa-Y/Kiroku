@@ -1,10 +1,11 @@
+import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
 import type { Language } from './language'
 
 export const languageChannel = 'kiroku:system-language'
 
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
 
-export interface DesktopBridge extends ImportApi {
+export interface DesktopBridge extends ImportApi, ReaderApi {
   getSystemLanguage: () => Promise<LanguageResult>
 }
 
@@ -99,6 +100,8 @@ export const channels = {
   openCollection: 'kiroku:open-collection',
   cancelImport: 'kiroku:cancel-import',
   progress: 'kiroku:import-progress',
+  listRecords: 'kiroku:list-records',
+  getRecord: 'kiroku:get-record',
 } as const
 
 export interface ImportApi {
@@ -107,7 +110,39 @@ export interface ImportApi {
   onImportProgress(listener: (update: ImportProgress) => void): () => void
 }
 
-export interface Requests {
+export interface Requests extends ReaderApi {
   openCollection(input: ImportRequest): Promise<OpenResult>
   cancelImport: ImportApi['cancelImport']
+}
+
+export interface RecordSummary {
+  recordRef: string
+  uuid?: string
+  number: string
+  title?: string
+  type: RecordKind | 'unknown'
+  lifecycle: 'active' | 'archived'
+  archiveOutcome?: ArchiveOutcome
+  assessment: Assessment
+  decisionPending: boolean
+}
+
+interface RecordDetail {
+  recordRef: string
+  text: string
+  diagnostics: ImportDiagnostic[]
+}
+
+type ViewError = CommonError | { code: 'STALE_VIEW' }
+type RecordError = ViewError | { code: 'RECORD_MISSING' }
+
+export interface ReaderApi {
+  listRecords(input: {
+    viewId: string
+    projectId: string
+  }): Promise<Result<RecordSummary[], ViewError>>
+  getRecord(input: {
+    viewId: string
+    recordRef: string
+  }): Promise<Result<RecordDetail, RecordError>>
 }

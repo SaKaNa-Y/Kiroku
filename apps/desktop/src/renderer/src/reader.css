@@ -1,0 +1,363 @@
+.shell:has(.reader) {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.shell:has(.reader) .toolbar {
+  padding: 6px 16px;
+  font-size: 13px;
+}
+.shell:has(.reader) .problem {
+  max-height: 28vh;
+  overflow: auto;
+}
+.reader {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  --sidebar: 160px;
+  --list: 250px;
+  overflow-wrap: anywhere;
+}
+.reader nav,
+.results,
+.reading {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.reader nav,
+.results {
+  border-right: 1px solid var(--line);
+}
+.reader nav {
+  width: var(--sidebar);
+  overflow: auto;
+  flex: none;
+  background: var(--soft);
+  padding: 16px 9px;
+  gap: 3px;
+}
+.reader .project-title {
+  font-size: 15px;
+  font-weight: 580;
+  padding: 0 5px;
+  gap: 8px;
+}
+.project-title button {
+  width: 100%;
+  text-align: start;
+  justify-content: flex-start;
+}
+.project-title .icon {
+  margin-left: auto;
+}
+.reader .project-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+.project-info {
+  font-size: 11px;
+  color: var(--sub);
+  margin: 4px 6px 14px;
+  line-height: 1.55;
+}
+.reader nav > button {
+  font-size: 13px;
+  justify-content: start;
+  padding: 8px;
+  border-radius: 7px;
+  gap: 6px;
+}
+.reader .icon {
+  width: 15px;
+  height: 15px;
+}
+.reader nav > button span:last-child {
+  margin-left: auto;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.reader button:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.reader button[aria-current='true'] {
+  background: color-mix(in srgb, var(--fg) 9%, transparent);
+}
+.reader nav button[aria-current='true'] {
+  font-weight: 570;
+}
+.results {
+  width: var(--list);
+  flex: none;
+}
+.results header,
+.reading article header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 49px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.results header button {
+  padding: 6px;
+  border-radius: 5px;
+}
+.results h2 {
+  font-size: 16px;
+  font-weight: 590;
+  letter-spacing: -0.02em;
+}
+.results header > span,
+.rows small {
+  font-size: 12px;
+  color: var(--sub);
+}
+.rows {
+  overflow: auto;
+  padding: 7px;
+}
+.rows button {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  align-items: start;
+  gap: 5px;
+  text-align: left;
+  padding: 11px 12px;
+  margin-bottom: 3px;
+}
+.row-title {
+  font-size: 14px;
+  font-weight: 510;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.status {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--sub);
+  gap: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.status span + span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.rows small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.reader .status .icon,
+.reader small .icon {
+  width: 13px;
+  height: 13px;
+}
+.confirmed {
+  color: light-dark(#216d4a, #81ccaa);
+}
+.suspected {
+  color: light-dark(#905506, #ebbf78);
+}
+.reading {
+  flex: 1;
+}
+.reading article {
+  overflow: auto;
+}
+.reading article header {
+  background: var(--base);
+  position: sticky;
+  top: 0;
+  padding-inline: 26px;
+}
+.reading .status {
+  font-size: 13px;
+  justify-content: start;
+  gap: 14px;
+}
+.placeholder {
+  margin: auto;
+  color: var(--sub);
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+.placeholder span {
+  width: 28px;
+  height: 28px;
+}
+.return-list,
+.edge {
+  display: none;
+}
+.reader [role='status'],
+.reader [role='alert'] {
+  padding: 20px;
+  color: var(--sub);
+}
+.prose {
+  padding: 24px 26px 60px;
+  max-width: 76ch;
+  margin: auto;
+  line-height: 1.65;
+  font-size: 15px;
+}
+.prose h1 {
+  font-size: 25px;
+  letter-spacing: -0.03em;
+  line-height: 1.22;
+  font-weight: 610;
+}
+.prose h2 {
+  font-size: 18px;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+  border-top: 1px solid var(--line);
+  margin: 24px 0 12px;
+  padding-top: 18px;
+}
+.prose p,
+.prose li {
+  margin-block: 10px;
+}
+.prose ul,
+.prose ol {
+  padding-inline-start: 1.2em;
+}
+.prose li::marker {
+  color: var(--sub);
+}
+.prose code {
+  font:
+    0.86em/1.5 ui-monospace,
+    monospace;
+  background: var(--plate);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+.prose pre {
+  padding: 12px;
+  overflow: auto;
+  background: var(--plate);
+  border-radius: 8px;
+}
+.prose blockquote {
+  margin-inline: 0;
+  border-left: 3px solid var(--line);
+  padding-left: 14px;
+  color: var(--sub);
+}
+.prose table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+}
+.prose td,
+.prose th {
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+}
+.citation {
+  font-weight: 520;
+}
+.reader[data-collapsed='true'] nav {
+  position: absolute;
+  inset: 0 auto 0 0;
+  visibility: hidden;
+}
+.reader[data-collapsed='true'] .edge {
+  display: block;
+}
+@media (width < 900px) {
+  .reader nav {
+    position: absolute;
+    inset: 0 auto 0 0;
+    visibility: hidden;
+  }
+  .edge {
+    display: block;
+  }
+}
+.edge {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 5px;
+  z-index: 1;
+}
+.reader[data-peek='true'] nav {
+  visibility: visible;
+  z-index: 2;
+  box-shadow: 8px 0 24px #0002;
+}
+@media (width < 680px) {
+  .reader {
+    flex-direction: column;
+  }
+  .reading {
+    min-height: 0;
+  }
+  .reader[data-reading='true'] .rows,
+  .reader[data-reading='true'] .results h2,
+  .reader[data-reading='false'] .reading {
+    display: none;
+  }
+  .results {
+    width: 100%;
+    max-height: 100%;
+    border: 0;
+  }
+  .return-list {
+    display: flex;
+  }
+}
+.reader nav footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  padding-top: 12px;
+}
+.reader nav footer button {
+  padding: 7px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+.reader nav footer .gear::after {
+  content: attr(aria-label);
+}
+.reader nav footer .icon {
+  margin: 0;
+}
+.reader nav footer .project-back {
+  margin: 0;
+}
+.reader nav footer .gear {
+  display: none;
+}
+@media (width >= 900px) {
+  .shell:has(.reader[data-collapsed='false']) .toolbar .gear {
+    display: none;
+  }
+  .reader[data-collapsed='false'] nav footer .gear {
+    display: flex;
+  }
+}
+.project-picker .project-row[aria-current='true'] {
+  background: var(--plate);
+  color: var(--fg);
+}
