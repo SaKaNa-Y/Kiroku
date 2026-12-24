@@ -11,17 +11,21 @@ type Project = CollectionView['projects'][number]
 function repositoryKey(address: string) {
   // Only fold GitHub clone aliases. Other hosts may use significant ports or suffixes.
   const github =
-    /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/]+\/[^/]+)\/?$/i.exec(
+    /^(?:https:\/\/github\.com(?::0*443)?\/|ssh:\/\/git@github\.com\/|git@github\.com:)([^/]+\/[^/]+)\/?$/i.exec(
       address,
     )
   return github ? github[1].toLowerCase().replace(/\.git$/, '') : address
+}
+
+function nameKey(value: string) {
+  return value.trim().replace(/\s+/g, ' ').normalize().toLowerCase()
 }
 
 function projectDetails(projects: Project[]) {
   const groups = new Map<string, Project[]>()
   const details = new Map<string, string>()
   for (const project of projects) {
-    const name = project.label.trim().replace(/\s+/g, ' ').normalize().toLowerCase()
+    const name = nameKey(project.label)
     const group = groups.get(name) ?? []
     group.push(project)
     groups.set(name, group)
@@ -62,9 +66,12 @@ export function Projects({ view }: { view: CollectionView }) {
   const search = useRef<HTMLInputElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const details = useMemo(() => projectDetails(projects), [projects])
-  const term = query.trim().normalize().toLowerCase()
-  const matches = projects.filter(({ label, path }) =>
-    [label, path].some((value) => value.normalize().toLowerCase().includes(term)),
+  const nameTerm = nameKey(query)
+  const pathTerm = query.trim().normalize().toLowerCase()
+  const matches = projects.filter(
+    ({ label, path }) =>
+      (label !== path && nameKey(label).includes(nameTerm)) ||
+      path.normalize().toLowerCase().includes(pathTerm),
   )
   const countLabel = (count: number) =>
     count === 1 ? t('oneRecord') : count ? t('recordCount', { count }) : t('noRecords')
@@ -119,7 +126,7 @@ export function Projects({ view }: { view: CollectionView }) {
           {selected.label}
         </h1>
         <p>
-          {selected.path} · {countLabel(selected.recordCount)}
+          <span className="project-path">{selected.path}</span> · {countLabel(selected.recordCount)}
         </p>
         <p>{selected.projectId}</p>
         {selected.repositoryUrl && <p>{selected.repositoryUrl}</p>}

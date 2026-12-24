@@ -130,3 +130,9 @@
 .project-count {
   margin: 0;
 }
+
+.project-name,
+.project-path,
+.project-list li div {
+  white-space: break-spaces;
+}

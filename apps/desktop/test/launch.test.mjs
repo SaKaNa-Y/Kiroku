@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -86,6 +86,28 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
 
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
+  const aliases = join(home, 'aliases')
+  const projects = [
+    {
+      id: 'one',
+      path: 'Team A',
+      name: 'Journey Planner',
+      repositoryUrl: 'https://github.com/team/app',
+    },
+    {
+      id: 'two',
+      path: 'Team  A',
+      name: 'Journey  Planner',
+      repositoryUrl: 'https://github.com:443/team/app',
+    },
+    { id: 'three', path: 'web', name: 'Website', repositoryUrl: 'https://github.com/team/web' },
+    { id: 'four', path: 'fork', name: 'Website', repositoryUrl: 'https://github.com/fork/web' },
+  ]
+  for (const { path } of projects) await mkdir(join(aliases, path), { recursive: true })
+  await writeFile(
+    join(aliases, 'records.json'),
+    JSON.stringify({ type: 'records', schemaVersion: 1, id: 'aliases', projects }),
+  )
   // Only the native picker is replaced. Use the real sandbox, filesystem and worker.
   await application.evaluate(
     ({ dialog }, paths) => {
@@ -103,6 +125,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       join(examples, 'records'),
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'projects/empty'),
+      aliases,
       join(examples, 'projects/mixed'),
       join(examples, 'projects/warnings'),
     ],
@@ -168,6 +191,21 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await open.click()
   const search = page.getByRole('searchbox', { name: 'Search projects or directories' })
   await search.waitFor()
+  const details = page.locator('.project-row small')
+  assert.deepEqual(await details.allInnerTexts(), [
+    'Team A',
+    'Team  A',
+    'https://github.com/team/web',
+    'https://github.com/fork/web',
+  ])
+  await search.fill('Journey Planner')
+  assert.deepEqual(await details.allInnerTexts(), ['Team A', 'Team  A'])
+  await search.fill('Team  A')
+  assert.deepEqual(await details.allInnerTexts(), ['Team  A'])
+  await search.press('Enter')
+  await page.getByText('two', { exact: true }).waitFor()
+  await open.click()
+  await search.waitFor()
   await report.click()
   const row = page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'transit/mobile' })
   assert.match(await row.innerText(), /Journey Planner\n+transit\/mobile/)
@@ -177,17 +215,18 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await search.fill('journey')
   assert.equal(await page.getByRole('button', { name: /Journey Planner/ }).count(), 2)
   await search.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await page.getByText('transit/mobile · 1 record').waitFor()
+  await page.getByText('通勤 · No records yet').waitFor()
   await settings.click()
   await choose(/^简体中文$/)
   await page.keyboard.press('Escape')
-  await page.getByText('transit/mobile · 1 条记录').waitFor()
+  await page.getByText('通勤 · 暂无记录').waitFor()
   await page.getByRole('button', { name: '返回项目列表' }).click()
   assert.equal(await page.getByRole('searchbox').inputValue(), 'journey')
-  await page.getByRole('searchbox').fill('通勤')
-  await page.getByRole('button', { name: /Journey Planner.*通勤/ }).click()
-  await page.getByText('通勤 · 暂无记录').waitFor()
+  await page.getByRole('searchbox').fill('transit/mobile')
+  await page.getByRole('button', { name: /Journey Planner.*mobile/ }).click()
+  await page.getByText('transit/mobile · 1 条记录').waitFor()
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
   await page.getByRole('button', { name: /导入警告/ }).click()
