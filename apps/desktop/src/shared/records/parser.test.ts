@@ -433,6 +433,36 @@ it('reports only the last choice in a valid chain when another choice competes',
   ])
 })
 
+it('flags an unmarked hold without applying it to the failure or retry', () => {
+  const hold = '**Disposition** `review=hold` `reset` `by=reviewer` `on=2001-03-13` [note](#note)'
+  const body = [
+    '## Undated',
+    '### `patch`',
+    '- **Check** [first](#first)',
+    '  - `failed` `tool=scroll`',
+    '',
+    '    ' + hold,
+    '',
+    '    > ' + hold,
+    '',
+    '    ~~~',
+    '    ' + hold,
+    '    ~~~',
+    '- **Check** [retry](#retry)',
+    '  - `passed` `tool=scroll`',
+  ].join('\n')
+  const record = parse(body)
+  expect(record.diagnostics).toMatchObject([
+    { field: 'Disposition', code: 'missing-list-marker', at: { line: 13 } },
+  ])
+  const { start, end } = record.diagnostics[0].at
+  expect((summary + '\n' + body).slice(start, end)).toBe(hold)
+  expect(record.checks.flatMap((check) => check.results)).toMatchObject([
+    { status: 'failed', dispositions: [] },
+    { status: 'passed', dispositions: [] },
+  ])
+})
+
 it('flags a misplaced action under Work but leaves Options and ordinary lists alone', () => {
   const record = parse(
     [
@@ -511,3 +541,13 @@ it.each(['commit/', 'pull/5/commits/'])(
     expect(ambiguous.diagnostics.map((d) => d.code)).toContain('multiple-commits')
   },
 )
+
+it('diagnoses an unmarked case without adding it to the agreed cases', () => {
+  const record = resolveBody(
+    '- **Decision** `selected` `id=trip` Show dates.',
+    '',
+    '  **Case** `day` Both dates match.',
+  )
+  expect(record.diagnostics).toMatchObject([{ field: 'Case', code: 'missing-list-marker' }])
+  expect(record.decisions[0].cases).toEqual([])
+})

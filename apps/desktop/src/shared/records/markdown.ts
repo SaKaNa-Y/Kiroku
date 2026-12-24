@@ -11,6 +11,7 @@ export interface Item {
   label?: string
   field: Field
   children: Item[]
+  paragraphs: Item[]
 }
 
 type Block =
@@ -76,15 +77,18 @@ export function readMarkdown(text: string) {
       links: byParagraph.get(paragraph) ?? [],
     }
     const children: Item[] = []
+    const paragraphs: Item[] = []
     for (const child of listItem?.children ?? []) {
-      if (child.type === 'list') {
+      if (child.type === 'paragraph' && child !== paragraph && labelOf(child)) {
+        paragraphs.push(item(child))
+      } else if (child.type === 'list') {
         for (const entry of child.children) {
           const first = entry.children[0]
           if (first?.type === 'paragraph') children.push(item(first, entry))
         }
       }
     }
-    return { label, field, children }
+    return { label, field, children, paragraphs }
   }
 
   for (const node of root.children) {
