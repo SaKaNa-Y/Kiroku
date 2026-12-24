@@ -4,7 +4,7 @@ import type { Item } from './markdown'
 const localId = /^[a-z][a-z0-9-]*$/
 const date = /^\d{4}-\d\d-\d\d$/
 const commit =
-  /^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:commit|pull\/\d+\/commits)\/[a-f0-9]{40}\/?$/i
+  /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/(?:commit|pull\/\d+\/commits)\/[a-f0-9]{40}\/?(?:[?#]|$)/i
 
 export function isDay(value: string) {
   if (!date.test(value)) return false
@@ -167,6 +167,14 @@ export function readAction(list: Diagnostic[], field: Field) {
   }
 }
 
+function checkParagraphs(list: Diagnostic[], item: Item, label: string) {
+  for (const paragraph of item.paragraphs) {
+    const { field } = paragraph
+    if (paragraph.label === label && (field.values.length || field.links.length))
+      problem(list, field, label, 'missing-list-marker')
+  }
+}
+
 export function readDecision(list: Diagnostic[], item: Item, day: string): Decision {
   const { field, children } = item
   const choice = valid(list, field, 'Decision', field.values[0], [
@@ -182,6 +190,7 @@ export function readDecision(list: Diagnostic[], item: Item, day: string): Decis
   const id = valid(list, field, 'Decision', attrs.id)
   const scope = optionalReference(list, field, 'Decision', attrs, 'scope')
   const replaces = optionalReference(list, field, 'Decision', attrs, 'replaces')
+  checkParagraphs(list, item, 'Case')
   const cases = children.flatMap((child) => {
     if (child.label !== 'Case') {
       problem(list, child.field, 'Decision', 'invalid-child')
@@ -258,6 +267,7 @@ function readResult(list: Diagnostic[], item: Item): Result {
     problem(list, field, 'Result', 'invalid-errors', attrs.errors)
     errors = undefined
   }
+  checkParagraphs(list, item, 'Disposition')
   const dispositions: Result['dispositions'] = []
   for (const child of children) {
     if (child.label !== 'Disposition') {

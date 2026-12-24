@@ -96,6 +96,27 @@ it('warns once per invalid project field and omits the sensitive value from the 
   expect(JSON.stringify(view)).not.toMatch(/example-user|example-only/)
 })
 
+it.each([
+  ['unknown-case', 'unknown-case', 'recurring'],
+  ['unknown-predecessor', 'unknown-predecessor', 'shortcut'],
+  ['missing-shared-result', 'missing-owner', 'print-layout'],
+])('names the unresolved reference in %s', async (folder, reason, reference) => {
+  const { view } = await open(join(examples, 'invalid', folder))
+  expect(view.report.diagnostics).toContainEqual(
+    expect.objectContaining({ code: 'RECORD_FIELD', reason, reference }),
+  )
+})
+
+it('keeps arbitrary field values out of the import report', async () => {
+  const root = await copy()
+  const file = join(root, 'calendar/findings/001-duplicate-reminder/record.md')
+  const text = await readFile(file, 'utf8')
+  await writeFile(file, text.replace('**Assessment**', '**Assessment** `private-value`'))
+  const { view } = await open(root)
+  expect(view.report.diagnostics.some((d) => d.reason === 'invalid-value')).toBe(true)
+  expect(JSON.stringify(view)).not.toContain('private-value')
+})
+
 it('stops on structural errors before parsing and preserves the last view until valid v1 replaces it', async () => {
   const parseBatch = vi.fn(parse)
   const workspace = new Workspace(parseBatch)

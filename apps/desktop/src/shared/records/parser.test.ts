@@ -432,3 +432,122 @@ it('reports only the last choice in a valid chain when another choice competes',
     { code: 'competing-decisions', at: record.decisions.at(-1)?.at },
   ])
 })
+
+it('flags an unmarked hold without applying it to the failure or retry', () => {
+  const hold = '**Disposition** `review=hold` `reset` `by=reviewer` `on=2001-03-13` [note](#note)'
+  const body = [
+    '## Undated',
+    '### `patch`',
+    '- **Check** [first](#first)',
+    '  - `failed` `tool=scroll`',
+    '',
+    '    ' + hold,
+    '',
+    '    > ' + hold,
+    '',
+    '    ~~~',
+    '    ' + hold,
+    '    ~~~',
+    '- **Check** [retry](#retry)',
+    '  - `passed` `tool=scroll`',
+  ].join('\n')
+  const record = parse(body)
+  expect(record.diagnostics).toMatchObject([
+    { field: 'Disposition', code: 'missing-list-marker', at: { line: 13 } },
+  ])
+  const { start, end } = record.diagnostics[0].at
+  expect((summary + '\n' + body).slice(start, end)).toBe(hold)
+  expect(record.checks.flatMap((check) => check.results)).toMatchObject([
+    { status: 'failed', dispositions: [] },
+    { status: 'passed', dispositions: [] },
+  ])
+})
+
+it('flags a misplaced action under Work but leaves Options and ordinary lists alone', () => {
+  const record = parse(
+    [
+      '- **Work** `for=trip` Compare the tickets.',
+      '  ' + action,
+      '  - Example',
+      '- **Options** Alternatives',
+      '  ' + action,
+      action,
+    ].join('\n'),
+  )
+  expect(record.diagnostics).toMatchObject([
+    { code: 'invalid-child', field: 'Work', at: { line: 9 } },
+  ])
+  expect(record.nextActions).toMatchObject([{ when: 'now', at: { line: 13 } }])
+  expect(record.work?.decisionId).toBe('trip')
+})
+
+it('reads shared references in the body without turning other prose sections into events', () => {
+  const owner = parse(
+    '## Undated\n### `patch`\n- **Check** [report](#report)\n  - `passed` `tool=print` `share=layout`',
+  )
+  const receiver = parseRecord({
+    recordRef: 'other',
+    directory: 'findings',
+    number: '002',
+    text: [
+      summary.replace('5b668870', 'a1668870'),
+      '- **Shared result** `summary-example`',
+      '## Undated',
+      '- **Decision** `selected` `id=paper` Print the date.',
+      '## Related diagnostics',
+      '- **Shared result** `layout` `for=paper`',
+      '- **Decision** `pending` `id=example`',
+      '- **Check** [example](#example)',
+    ].join('\n'),
+  })
+  const resolve = (...records: (typeof owner)[]) =>
+    resolveInventory('tickets', [{ projectId: 'web', records: [receiver, ...records] }]).projects[0]
+      .records[0]
+  const record = resolve(owner)
+  expect(record.sharedResults).toMatchObject([
+    {
+      name: 'layout',
+      decisionId: 'paper',
+      owner: { recordRef: 'ticket', at: owner.checks[0].results[0].at },
+    },
+  ])
+  expect(record.diagnostics).toEqual([])
+  expect(record.decisions).toHaveLength(1)
+  expect(record.checks).toEqual([])
+  expect(resolve().diagnostics).toMatchObject([{ code: 'missing-owner', value: 'layout' }])
+})
+
+it.each(['commit/', 'pull/5/commits/'])(
+  'recognizes full %s revisions with a query or fragment',
+  (path) => {
+    const base = 'https://github.com/example/travel/' + path
+    const revision = base + 'a'.repeat(40)
+    const check = (...urls: string[]) =>
+      resolveBody(
+        '### `patch` ' + urls.map((url) => '[revision](' + url + ')').join(' '),
+        '- **Check**',
+        '  - `passed` `tool=print`',
+      )
+    for (const suffix of ['#diff-abc', '?diff=split']) {
+      const record = check(revision + suffix)
+      expect(record.diagnostics).toEqual([])
+      expect(record.checks[0].group?.commit?.url).toBe(revision + suffix)
+    }
+    for (const url of [base + 'abc#diff-abc', revision + '/other']) {
+      expect(check(url).diagnostics).toMatchObject([{ code: 'missing-target' }])
+    }
+    const ambiguous = check(revision, base + 'b'.repeat(40) + '#diff-abc')
+    expect(ambiguous.checks[0].group?.commit).toBeUndefined()
+    expect(ambiguous.diagnostics.map((d) => d.code)).toContain('multiple-commits')
+  },
+)
+
+it('diagnoses an unmarked case without adding it to the agreed cases', () => {
+  const record = resolveBody(
+    '- **Decision** `selected` `id=trip` Show dates.',
+    '',
+    '  **Case** `day` Both dates match.',
+  )
+  expect(record.diagnostics).toMatchObject([{ field: 'Case', code: 'missing-list-marker' }])
+  expect(record.decisions[0].cases).toEqual([])
+})
