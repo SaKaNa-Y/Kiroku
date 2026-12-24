@@ -1,0 +1,33 @@
+{
+  "name": "kiroku",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @kiroku/desktop dev",
+    "build": "pnpm --filter @kiroku/desktop build",
+    "preview": "pnpm --filter @kiroku/desktop preview",
+    "skills:install": "skills install --frozen-lockfile --agent universal",
+    "skills:sync": "skills sync --agent universal --no-remote --no-frozen-lockfile -y",
+    "check:i18n": "x18n check --no-cache --strict",
+    "format": "vp fmt",
+    "format:check": "vp fmt --check",
+    "lint": "vp lint --deny-warnings",
+    "staged": "vp staged",
+    "typecheck": "tsc --noEmit && pnpm --recursive typecheck",
+    "knip": "knip",
+    "test": "pnpm --filter @kiroku/github-sync test && vp test run apps/desktop/src",
+    "test:e2e": "pnpm --filter @kiroku/desktop test:e2e",
+    "ci": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:i18n && pnpm knip && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:types",
+    "@unocss/eslint-plugin": "catalog:frontend",
+    "@x18n/cli": "catalog:tools",
+    "knip": "catalog:tools",
+    "skills": "catalog:tools",
+    "typescript": "catalog:types",
+    "vite-plus": "catalog:tools",
+    "vitest": "catalog:testing"
+  },
+  "packageManager": "pnpm@12.21.0"
+}

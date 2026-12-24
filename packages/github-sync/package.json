@@ -1,0 +1,14 @@
+{
+  "name": "@kiroku/github-sync",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --input-type=module -e \"await import('@kiroku/github-sync')\""
+  },
+  "devDependencies": {
+    "typescript": "catalog:types"
+  }
+}

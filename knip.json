@@ -1,0 +1,20 @@
+{
+  "workspaces": {
+    ".": {
+      "entry": ["x18n.config.ts"],
+      "project": ["*.ts"]
+    },
+    "apps/desktop": {
+      "entry": [
+        "src/{main,preload}/index.ts",
+        "src/renderer/src/main.tsx",
+        "src/**/*.test.ts",
+        "test/*.test.mjs"
+      ],
+      "project": ["**/*.{ts,tsx,mjs}"]
+    },
+    "packages/github-sync": {
+      "project": ["src/**/*.ts"]
+    }
+  }
+}

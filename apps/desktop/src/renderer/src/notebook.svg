@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 420" fill="none">
+  <defs>
+    <linearGradient id="cover" x2="1" y2="1">
+      <stop stop-color="#7191ed"/>
+      <stop offset=".55" stop-color="#4566c9"/>
+      <stop offset="1" stop-color="#2c4699"/>
+    </linearGradient>
+    <linearGradient id="spine">
+      <stop stop-color="#29428e"/>
+      <stop offset=".4" stop-color="#506dc5"/>
+      <stop offset="1" stop-color="#3653a9"/>
+    </linearGradient>
+    <pattern id="cloth" width="3" height="3" patternUnits="userSpaceOnUse">
+      <path d="M0 0h3M0 0v3" stroke="#fff" stroke-opacity=".1" stroke-width=".8"/>
+    </pattern>
+    <pattern id="lines" width="10" height="3" patternUnits="userSpaceOnUse">
+      <path d="M0 0h10" stroke="#bbad99" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="400" height="440">
+      <feDropShadow dx="1" dy="16" stdDeviation="13" flood-color="#101b47" flood-opacity=".26"/>
+      <feDropShadow dx="2" dy="3" stdDeviation="3" flood-color="#121641" flood-opacity=".18"/>
+    </filter>
+  </defs>
+  <g transform="rotate(-12 174 212)" filter="url(#shadow)">
+    <rect x="76" y="77" width="201" height="274" rx="13" fill="#203677"/>
+    <rect x="82" y="78" width="191" height="267" rx="10" fill="#fff6e3"/>
+    <rect x="82" y="78" width="191" height="267" rx="10" fill="url(#lines)"/>
+    <path d="M198 334h17v40l-8.5-7-8.5 7z" fill="#c17626"/>
+    <path d="M198 338h17v36l-8.5-7-8.5 7z" fill="#fabc59"/>
+    <rect x="257" y="127" width="30" height="38" rx="5" fill="#f7b653"/>
+    <rect x="257" y="170" width="30" height="38" rx="5" fill="#96cbb7"/>
+    <rect x="76" y="60" width="201" height="271" rx="12" fill="url(#cover)" stroke="#354f9e"/>
+    <rect x="76" y="60" width="201" height="271" rx="12" fill="url(#cloth)"/>
+    <path d="M98 60v271H88q-12 0-12 12V72q0-12 12-12z" fill="url(#spine)"/>
+    <path d="M102 61v268" stroke="#c9d7ff" stroke-opacity=".44"/>
+    <rect x="124" y="113" width="108" height="68" rx="5" fill="#263f91"/>
+    <rect x="124" y="111" width="108" height="68" rx="5" fill="#fffbec"/>
+    <path d="M139 132h78m-78 13h78m-78 13h56" stroke="#acbad4" stroke-width="2" stroke-linecap="round"/>
+    <path d="M245 61v270" stroke="#233a82" stroke-width="11"/>
+    <path d="M245 61v270" stroke="#304b99" stroke-width="7"/>
+  </g>
+  <g transform="rotate(14 310 214)" filter="url(#shadow)">
+    <rect x="303" y="100" width="17" height="44" rx="7" fill="#d58171"/>
+    <path d="M303 120h17v180h-17z" fill="#323d58"/>
+    <path d="M306 120h5v180h-5z" fill="#56627c"/>
+    <path d="M303 300h17l-8.5 30z" fill="#ecc18c"/>
+    <path d="M309 321h5l-2.5 9z" fill="#30394c"/>
+    <path d="M303 114h17v14h-17z" fill="#e4b868"/>
+    <path d="M303 117h17m-17 8h17" stroke="#9e7235"/>
+  </g>
+</svg>

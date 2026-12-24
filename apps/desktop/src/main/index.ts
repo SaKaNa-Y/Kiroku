@@ -1,0 +1,88 @@
+import type { LanguageResult } from '../shared/bridge'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import process from 'node:process'
+import { pathToFileURL } from 'node:url'
+import '@kiroku/github-sync'
+import { app, BrowserWindow, session } from 'electron'
+import { languageChannel } from '../shared/bridge'
+import { resolveLanguage } from '../shared/language'
+import { profilePath } from './profile'
+
+const dev = !app.isPackaged && import.meta.env.DEV
+const profile = profilePath(
+  app.getPath('appData'),
+  app.isPackaged,
+  dev,
+  process.env.KIROKU_DATA_DIR,
+)
+mkdirSync(profile, { recursive: true })
+app.setPath('userData', profile)
+app.setPath('sessionData', profile)
+app.setPath('crashDumps', join(profile, 'Crashpad'))
+app.setAppLogsPath(join(profile, 'Logs'))
+
+const entry = dev
+  ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
+  : pathToFileURL(join(import.meta.dirname, '../renderer/index.html'))
+
+if (dev && (entry.protocol !== 'http:' || entry.hostname !== '127.0.0.1'))
+  throw new Error('Expected a local renderer server')
+
+function createWindow() {
+  const window = new BrowserWindow({
+    title: 'Kiroku',
+    width: 920,
+    height: 590,
+    minWidth: 640,
+    minHeight: 480,
+    show: false,
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  })
+
+  const contents = window.webContents
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('will-navigate', (event) => event.preventDefault())
+  contents.on('will-redirect', (event) => event.preventDefault())
+  contents.ipc.handle(languageChannel, (event, ...args): LanguageResult => {
+    if (
+      event.senderFrame !== contents.mainFrame ||
+      event.senderFrame.url !== entry.href ||
+      args.length !== 0
+    )
+      return { ok: false, error: 'invalid-request' }
+
+    return { ok: true, data: resolveLanguage(app.getPreferredSystemLanguages(), app.getLocale()) }
+  })
+
+  window.once('ready-to-show', () => window.show())
+  void window.loadURL(entry.href)
+}
+
+app.whenReady().then(() => {
+  const browser = session.defaultSession
+  browser.setPermissionCheckHandler(() => false)
+  browser.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  const assets = new URL('.', entry).href
+  browser.webRequest.onBeforeRequest(({ url }, callback) => {
+    const allowed =
+      url.startsWith(assets) ||
+      url.startsWith('data:') ||
+      (dev && url.startsWith(`ws://${entry.host}/`))
+    callback({ cancel: !allowed })
+  })
+
+  createWindow()
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
