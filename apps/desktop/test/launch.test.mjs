@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -40,7 +40,12 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   })
   assert.deepEqual(state, { profile, session: profile, sandbox: true, isolated: true, node: false })
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
-  assert.deepEqual(await page.evaluate(() => Object.keys(window.kiroku)), ['getSystemLanguage'])
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.kiroku)), [
+    'getSystemLanguage',
+    'openCollection',
+    'cancelImport',
+    'onImportProgress',
+  ])
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
   assert.equal(language.ok, true)
   assert.equal(await page.locator('html').getAttribute('lang'), language.data)
@@ -72,6 +77,52 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .click()
   await page.waitForFunction((value) => document.documentElement.lang === value, language.data)
 
+  await radio('English').click()
+  const examples = join(home, 'examples')
+  await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
+  // Only the native picker is replaced. Use the real sandbox, filesystem and worker.
+  await application.evaluate(
+    ({ dialog }, paths) => {
+      dialog.showOpenDialog = async (_owner, options) => {
+        if (options.properties.join() !== 'openDirectory')
+          throw new Error('Expected a folder picker')
+        const selected = paths.shift()
+        return { canceled: !selected, filePaths: selected ? [selected] : [] }
+      }
+    },
+    [
+      null,
+      join(examples, 'records'),
+      join(examples, 'invalid/unsupported-version'),
+      join(examples, 'projects/empty'),
+    ],
+  )
+  assert.deepEqual(await page.evaluate(() => window.kiroku.openCollection({ path: 'forbidden' })), {
+    status: 'error',
+    error: { code: 'INVALID_REQUEST' },
+  })
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.kiroku.cancelImport({ importId: crypto.randomUUID(), path: 'forbidden' }),
+    ),
+    { status: 'error', error: { code: 'INVALID_REQUEST' } },
+  )
+  assert.deepEqual(await page.evaluate(() => window.kiroku.openCollection()), {
+    status: 'canceled',
+  })
+  const open = page.getByRole('button', { name: 'Open Existing Collection' })
+  await open.click()
+  await page.getByText('example-workspace', { exact: true }).waitFor()
+  assert.deepEqual(await page.locator('.totals dd').allTextContents(), ['3', '2', '1', '2'])
+  await open.click()
+  await page
+    .getByRole('alert')
+    .getByText(/version 2.*version 1/)
+    .waitFor()
+  assert.equal(await page.getByText('example-workspace', { exact: true }).isVisible(), true)
+  await open.click()
+  await page.getByText('This collection has no projects.').waitFor()
+  assert.equal(await page.getByRole('alert').count(), 0)
   assert.equal(
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
     true,

@@ -4,10 +4,14 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import '@kiroku/github-sync'
-import { app, BrowserWindow, session } from 'electron'
+import { app, BrowserWindow, dialog, session } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
+import { registerImports } from './ipc'
+import { ParserWorker } from './parser-worker'
 import { profilePath } from './profile'
+import workerEntry from './worker?modulePath'
+import { Workspace } from './workspace'
 
 const dev = !app.isPackaged && import.meta.env.DEV
 const profile = profilePath(
@@ -46,6 +50,15 @@ function createWindow() {
   })
 
   const contents = window.webContents
+  const parser = new ParserWorker(workerEntry)
+  const workspace = new Workspace((batch) => parser.parse(batch))
+  registerImports(contents, entry.href, workspace, async () => {
+    const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
+    return result.canceled ? undefined : result.filePaths[0]
+  })
+  contents.once('destroyed', () => {
+    void parser.close()
+  })
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   contents.on('will-navigate', (event) => event.preventDefault())
   contents.on('will-redirect', (event) => event.preventDefault())

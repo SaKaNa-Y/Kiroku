@@ -1,0 +1,45 @@
+import type { IpcRenderer, IpcRendererEvent } from 'electron'
+import type { ImportApi, ImportProgress, Requests } from '../shared/bridge'
+import { channels } from '../shared/bridge'
+
+export function importBridge(
+  ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>,
+): ImportApi {
+  let active: string | undefined
+
+  async function invoke<K extends keyof Requests>(
+    name: K,
+    ...args: Parameters<Requests[K]>
+  ): Promise<
+    Awaited<ReturnType<Requests[K]>> | { status: 'error'; error: { code: 'IPC_FAILURE' } }
+  > {
+    try {
+      return await ipc.invoke(channels[name], ...args)
+    } catch {
+      return { status: 'error', error: { code: 'IPC_FAILURE' } }
+    }
+  }
+
+  return {
+    async openCollection(...args) {
+      if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
+      if (active) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
+      active = globalThis.crypto.randomUUID()
+      try {
+        return await invoke('openCollection', { importId: active })
+      } finally {
+        active = undefined
+      }
+    },
+    cancelImport: (...args) => invoke('cancelImport', ...args),
+    onImportProgress(listener) {
+      const forward = (_event: IpcRendererEvent, update: ImportProgress) => {
+        if (active && update.importId === active) listener(update)
+      }
+      ipc.on(channels.progress, forward)
+      return () => {
+        ipc.removeListener(channels.progress, forward)
+      }
+    },
+  }
+}

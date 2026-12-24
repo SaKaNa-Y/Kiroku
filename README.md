@@ -1,10 +1,16 @@
 # Kiroku
 
-Kiroku is a desktop app for reading engineering records offline. This first build opens a window where you can switch between English and Simplified Chinese and try light, dark or system appearance. Both choices reset when you close the window. Opening a Records folder and checking GitHub status come later.
+Kiroku is a desktop app for reading engineering records offline. Choose **Open Existing Collection** and select the folder that contains `records.json`. Try the [Calendar example](examples/records/records/). The import report shows the projects, the number of records in each category, warnings and skipped items.
+
+Kiroku leaves the files unchanged. If you cancel an import or the folder fails validation, the previous collection stays open. This build supports Records v1. Reading an individual record and checking GitHub status come later.
+
+Choose English or Simplified Chinese and a light, dark or system appearance. Both choices reset when you close the window.
 
 ## Run on macOS
 
-Use Node.js 26.15.1 from [`.node-version`](.node-version) and pnpm 12.21.0 from [`package.json`](package.json). Run these commands from the repository root. The first install needs network access to download dependencies and the Electron runtime.
+Use Node.js 26.15.1 from [`.node-version`](.node-version) and pnpm 12.21.0 from [`package.json`](package.json). Install the Xcode Command Line Tools or Xcode. The reader uses Clang and the headers in the Node.js distribution to build a native module for read-only folder access.
+
+Run these commands from the repository root. The first install needs network access to download dependencies and the Electron runtime.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,7 +32,7 @@ git status --porcelain
 
 The first command restores the three translation skills from the installed `@x18n/cli` package using [`skills-lock.json`](skills-lock.json). It writes project links under `.agents/skills/`. Running the app does not require an agent. After changing a skill provider, use `pnpm skills:sync` and review the sources, versions and hashes before committing both lockfiles.
 
-`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The last test opens the built window in a temporary profile, checks the preload API, keyboard controls and navigation restrictions, then closes it. Run it after a build. The final Git command should print nothing in a clean checkout.
+`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The last test opens the built window in a temporary profile, checks the preload API, keyboard controls and navigation restrictions, and imports disposable copies of the examples. It replaces the native folder picker with fixed selections. Run it after a build. The final Git command should print nothing in a clean checkout.
 
 | Command           | Purpose                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |
