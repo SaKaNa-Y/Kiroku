@@ -1,5 +1,6 @@
 # Local documentation and design decisions
 /docs/
+/.agents/skills/
 
 # Dependencies and tool caches
 node_modules/
@@ -12,6 +13,7 @@ node_modules/
 # Desktop builds, packages and test output
 /dist/
 /out/
+/apps/desktop/out/
 /release/
 coverage/
 
@@ -24,7 +26,9 @@ coverage/
 
 # Editors and operating systems
 .idea/
-.vscode/
+**/.vscode/*
+!/.vscode/settings.json
+!/.vscode/extensions.json
 *.swp
 *.swo
 *~

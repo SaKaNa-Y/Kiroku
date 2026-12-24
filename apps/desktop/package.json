@@ -1,0 +1,37 @@
+{
+  "name": "@kiroku/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "postinstall": "install-electron",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test:e2e": "node --test test/launch.test.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "catalog:frontend",
+    "i18next": "catalog:frontend",
+    "react": "catalog:frontend",
+    "react-dom": "catalog:frontend",
+    "react-i18next": "catalog:frontend"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "catalog:frontend",
+    "@kiroku/github-sync": "workspace:*",
+    "@types/node": "catalog:types",
+    "@types/react": "catalog:types",
+    "@types/react-dom": "catalog:types",
+    "@vitejs/plugin-react": "catalog:frontend",
+    "electron": "catalog:desktop",
+    "electron-vite": "catalog:desktop",
+    "playwright-core": "catalog:testing",
+    "typescript": "catalog:types",
+    "unocss": "catalog:frontend",
+    "vite": "catalog:desktop"
+  },
+  "productName": "Kiroku"
+}

@@ -1,0 +1,39 @@
+packages:
+  - apps/*
+  - packages/*
+
+minimumReleaseAge: 1440
+minimumReleaseAgeStrict: true
+minimumReleaseAgeExcludePrune: true
+trustPolicy: no-downgrade
+allowBuilds:
+  electron: false
+
+catalogs:
+  desktop:
+    electron: 45.8.2
+    electron-vite: 6.0.0
+    vite: 8.4.5
+  frontend:
+    '@base-ui/react': 1.10.0
+    '@iconify-json/lucide': 1.2.169
+    '@unocss/eslint-plugin': 66.14.0
+    '@vitejs/plugin-react': 6.4.0
+    i18next: 27.2.16
+    react: 19.3.1
+    react-dom: 19.3.1
+    react-i18next: 18.0.4
+    unocss: 66.14.0
+  testing:
+    playwright-core: 1.66.1
+    vitest: 5.1.2
+  tools:
+    '@x18n/cli': 0.3.1
+    knip: 6.57.0
+    skills: 1.12.2
+    vite-plus: 1.11.1
+  types:
+    '@types/node': 24.19.5
+    '@types/react': 19.3.4
+    '@types/react-dom': 19.3.0
+    typescript: 6.0.3

@@ -1,0 +1,13 @@
+{
+  "title": "Kiroku",
+  "intro": "Choose a language and appearance.",
+  "language": "Language",
+  "resolved": "Using {{language}}",
+  "system": "System",
+  "english": "English",
+  "chinese": "简体中文",
+  "appearance": "Appearance",
+  "light": "Light",
+  "dark": "Dark",
+  "note": "These choices reset when you close the window."
+}

@@ -1,0 +1,13 @@
+{
+  "title": "Kiroku",
+  "intro": "选择界面语言和外观。",
+  "language": "语言",
+  "resolved": "当前使用{{language}}",
+  "system": "跟随系统",
+  "english": "English",
+  "chinese": "简体中文",
+  "appearance": "外观",
+  "light": "浅色",
+  "dark": "深色",
+  "note": "关闭窗口后，这些选项将恢复默认设置。"
+}

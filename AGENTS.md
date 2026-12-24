@@ -2,16 +2,20 @@
 
 ## Project language
 
-Use English for project documentation, examples and user-facing text.
+Use English for documentation, examples and source messages. Keep translations
+and their test expectations in the target language.
 
 ## Roadmap
 
-Before starting or resuming a Kiroku planning or design discussion, read the
-local roadmap at `docs/design/roadmap.md` and the design notes linked from the topic.
+The root `docs/` directory stays local. In a clean checkout, use the agreed
+task, the tracked README and the examples. Skip missing local guides.
 
-Before asking the next question or ending the discussion, update the roadmap
-and affected design notes with each decision, change of scope, future idea
-and open question from the round. Move settled questions into decisions.
+If `docs/design/roadmap.md` is available, read it and the linked notes
+before starting or resuming a Kiroku planning or design discussion.
+
+Before asking the next question or ending the discussion, update the local
+roadmap and affected design notes if available. Record decisions, changes of
+scope, future ideas and open questions. Move settled questions into decisions.
 Keep first-release commitments, later plans and options to revisit distinct.
 Check that the roadmap and linked notes agree on scope and what remains open.
 

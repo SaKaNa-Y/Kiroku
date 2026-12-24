@@ -1,0 +1,143 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  color-scheme: light dark;
+  --surface: light-dark(#fcfcfe, #191c24);
+  --text: light-dark(#192238, #f4f5fc);
+  --secondary: light-dark(#59637a, #b1bbd1);
+  --accent: light-dark(#314fa8, #b7caff);
+  grid-template-columns: 42fr 58fr;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.shell[data-theme='light'] {
+  color-scheme: light;
+}
+
+.shell[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+.art {
+  background:
+    radial-gradient(light-dark(#536fb626, #c6d5ff1a) 0.8px, transparent 1px) center / 16px 16px,
+    linear-gradient(150deg, light-dark(#eef2ff, #303951), light-dark(#d5def7, #202738));
+}
+
+.art img {
+  width: min(96%, 430px);
+}
+
+.panel {
+  width: min(78%, 396px);
+  margin-inline: auto;
+  padding-block: 38px;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 44px;
+  line-height: 1.1;
+  font-weight: 730;
+  letter-spacing: -0.05em;
+}
+
+.intro {
+  margin-top: 11px;
+  font-size: 16px;
+  color: var(--secondary);
+}
+
+.label {
+  margin: 30px 0 10px;
+}
+
+h2 {
+  font-size: 14px;
+  font-weight: 610;
+}
+
+.resolved,
+.note {
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+[role='radiogroup'] {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  background: light-dark(#edf0f6, #10131b);
+  border-radius: 12px;
+}
+
+[role='radio'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  border-radius: 9px;
+  color: var(--secondary);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 520;
+  user-select: none;
+}
+
+[role='radio']:hover {
+  color: var(--text);
+}
+
+[role='radio'][data-checked] {
+  background: light-dark(white, #343b4d);
+  color: var(--accent);
+  font-weight: 630;
+  box-shadow:
+    0 1px 4px #10193520,
+    0 0 0 1px #10193509;
+}
+
+[role='radio']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+[role='radio'] span,
+.note span {
+  font-size: 17px;
+}
+
+.note {
+  margin-top: 36px;
+  line-height: 1.5;
+}
+
+@media (width < 780px) {
+  .shell {
+    grid-template-columns: 33fr 67fr;
+  }
+
+  .panel {
+    width: 86%;
+  }
+}
+@media (width < 560px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .art {
+    display: none;
+  }
+}
