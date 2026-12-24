@@ -30,6 +30,12 @@
   "ignored": "Skipped items",
   "not-primary": "Outside the record folders",
   "unknown-item": "Unrecognized item",
+  "reference": {
+    "unknown-case": "Kiroku could not match “{{reference}}” to a single case in this decision.",
+    "unknown-decision": "Kiroku could not resolve the decision “{{reference}}”.",
+    "unknown-predecessor": "This decision cannot replace “{{reference}}”. Check the earlier decision and its scope.",
+    "missing-owner": "No record in this project defines the shared result “{{reference}}”."
+  },
   "diagnostic": {
     "READER_UNAVAILABLE": "Kiroku cannot load its folder reader. Rebuild the app before opening a collection.",
     "ROOT_UNAVAILABLE": "Kiroku cannot read this folder. Select an accessible folder.",

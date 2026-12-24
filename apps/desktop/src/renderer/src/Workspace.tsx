@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { CollectionView, ImportProgress, ImportReport, OpenResult } from '../../shared/bridge'
+import { isReferenceReason } from '../../shared/bridge'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import notebook from './notebook.svg'
@@ -11,16 +12,30 @@ function Diagnostics({ report }: { report: ImportReport }) {
     <ul className="diagnostics">
       {report.diagnostics.map(
         (
-          { code, file, projectId, line, field, reason, declaredVersion, supportedVersion },
+          {
+            code,
+            file,
+            projectId,
+            line,
+            field,
+            reason,
+            reference,
+            declaredVersion,
+            supportedVersion,
+          },
           index,
         ) => (
           <li key={index}>
             <small>
-              {[line ? `${file}:${line}` : file, projectId, field, reason]
+              {[line ? `${file}:${line}` : file, projectId, field, reference ? undefined : reason]
                 .filter(Boolean)
                 .join(' · ')}
             </small>
-            <p>{t(`diagnostic.${code}`, { declaredVersion, supportedVersion })}</p>
+            <p>
+              {reference && isReferenceReason(reason)
+                ? t(`reference.${reason}`, { reference })
+                : t(`diagnostic.${code}`, { declaredVersion, supportedVersion })}
+            </p>
           </li>
         ),
       )}

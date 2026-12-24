@@ -30,6 +30,12 @@
   "ignored": "已跳过的项目",
   "not-primary": "不属于记录目录",
   "unknown-item": "无法识别的项目",
+  "reference": {
+    "unknown-case": "无法在此决策中找到唯一匹配“{{reference}}”的用例。",
+    "unknown-decision": "无法确定引用的决策“{{reference}}”。",
+    "unknown-predecessor": "此决策无法替代“{{reference}}”。请检查之前的决策及其适用范围。",
+    "missing-owner": "此项目中没有记录定义共享结果“{{reference}}”。"
+  },
   "diagnostic": {
     "READER_UNAVAILABLE": "Kiroku 无法加载文件夹读取模块。请重新构建应用后再打开集合。",
     "ROOT_UNAVAILABLE": "无法读取此文件夹。请选择有权访问的文件夹。",

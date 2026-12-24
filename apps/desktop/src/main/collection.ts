@@ -3,6 +3,7 @@ import type { RecordFacts, RecordInput } from '../shared/records/facts'
 import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
+import { isReferenceReason } from '../shared/bridge'
 import { resolveInventory } from '../shared/records/inventory'
 import { declaration, ImportFailure } from './declaration'
 import { directoryChain, listDirectory, readSourceFile } from './source'
@@ -212,7 +213,7 @@ async function scan(
   for (const { projectId, records } of inventory.projects) {
     for (const fact of records) {
       const file = files.get(fact.recordRef)!.path
-      for (const { at, field, code } of fact.diagnostics)
+      for (const { at, field, code, value } of fact.diagnostics)
         report.diagnostics.push({
           code: 'RECORD_FIELD',
           file,
@@ -220,6 +221,7 @@ async function scan(
           line: at.line,
           field,
           reason: code,
+          reference: isReferenceReason(code) ? value : undefined,
         })
     }
   }

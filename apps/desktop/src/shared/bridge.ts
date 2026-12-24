@@ -16,6 +16,16 @@ export type Progress =
   | { stage: 'parsing'; processed: number; total: number }
 export type ImportProgress = Progress & { importId: string }
 
+// These inventory diagnostics carry validated local IDs. Other values can contain private text.
+export function isReferenceReason(reason?: string) {
+  return (
+    reason === 'unknown-case' ||
+    reason === 'unknown-decision' ||
+    reason === 'unknown-predecessor' ||
+    reason === 'missing-owner'
+  )
+}
+
 export interface ImportDiagnostic {
   code:
     | 'ROOT_UNAVAILABLE'
@@ -43,6 +53,7 @@ export interface ImportDiagnostic {
   projectId?: string
   field?: string
   reason?: string
+  reference?: string
   declaredVersion?: number
   supportedVersion?: number
 }
