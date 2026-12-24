@@ -433,6 +433,42 @@ it('reports only the last choice in a valid chain when another choice competes',
   ])
 })
 
+it('reads shared references in the body without turning other prose sections into events', () => {
+  const owner = parse(
+    '## Undated\n### `patch`\n- **Check** [report](#report)\n  - `passed` `tool=print` `share=layout`',
+  )
+  const receiver = parseRecord({
+    recordRef: 'other',
+    directory: 'findings',
+    number: '002',
+    text: [
+      summary.replace('5b668870', 'a1668870'),
+      '- **Shared result** `summary-example`',
+      '## Undated',
+      '- **Decision** `selected` `id=paper` Print the date.',
+      '## Related diagnostics',
+      '- **Shared result** `layout` `for=paper`',
+      '- **Decision** `pending` `id=example`',
+      '- **Check** [example](#example)',
+    ].join('\n'),
+  })
+  const resolve = (...records: (typeof owner)[]) =>
+    resolveInventory('tickets', [{ projectId: 'web', records: [receiver, ...records] }]).projects[0]
+      .records[0]
+  const record = resolve(owner)
+  expect(record.sharedResults).toMatchObject([
+    {
+      name: 'layout',
+      decisionId: 'paper',
+      owner: { recordRef: 'ticket', at: owner.checks[0].results[0].at },
+    },
+  ])
+  expect(record.diagnostics).toEqual([])
+  expect(record.decisions).toHaveLength(1)
+  expect(record.checks).toEqual([])
+  expect(resolve().diagnostics).toMatchObject([{ code: 'missing-owner', value: 'layout' }])
+})
+
 it.each(['commit/', 'pull/5/commits/'])(
   'recognizes full %s revisions with a query or fragment',
   (path) => {

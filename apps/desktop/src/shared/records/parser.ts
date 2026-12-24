@@ -23,7 +23,7 @@ const summaryFields = [
   'Delivery',
   'Next action',
 ]
-const events = ['Check', 'Decision', 'Shared result']
+const events = ['Check', 'Decision']
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function parseRecord({ text, recordRef, directory, number }: RecordInput): RecordFacts {
@@ -63,11 +63,11 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
       continue
     }
     const { label } = block
-    if (
-      !label ||
-      !((inSummary && summaryFields.includes(label)) || (day && events.includes(label)))
-    )
-      continue
+    if (!label) continue
+    const recognized = inSummary
+      ? summaryFields.includes(label)
+      : label === 'Shared result' || (day && events.includes(label))
+    if (!recognized) continue
     if (block.type === 'paragraph') {
       if (field.values.length || field.links.length)
         problem(issues, field, label, 'missing-list-marker')
