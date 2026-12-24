@@ -92,6 +92,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     },
     [
       null,
+      join(examples, 'invalid/unsupported-version'),
+      join(examples, 'records'),
       join(examples, 'records'),
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'projects/empty'),
@@ -111,6 +113,29 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     status: 'canceled',
   })
   const open = page.getByRole('button', { name: 'Open Existing Collection' })
+  await open.press('Enter')
+  await page
+    .getByRole('alert')
+    .getByText(/version 2.*version 1/)
+    .waitFor()
+  // Stop at the first progress event so the test does not race a small import.
+  const stop = await open.evaluate(
+    (button) =>
+      new Promise((resolve) => {
+        const unsubscribe = window.kiroku.onImportProgress(({ importId }) => {
+          unsubscribe()
+          resolve(window.kiroku.cancelImport({ importId }))
+        })
+        button.click()
+      }),
+  )
+  assert.deepEqual(stop, {
+    status: 'ok',
+    data: { accepted: true },
+  })
+  await open.and(page.locator(':enabled')).waitFor()
+  assert.equal(await page.getByRole('alert').count(), 0)
+  assert.equal(await page.locator('.totals').count(), 0)
   await open.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   assert.deepEqual(await page.locator('.totals dd').allTextContents(), ['3', '2', '1', '2'])

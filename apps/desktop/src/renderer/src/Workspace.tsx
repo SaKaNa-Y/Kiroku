@@ -119,10 +119,10 @@ export function Workspace({ children }: { children: ReactNode }) {
 
   async function open() {
     setBusy(true)
+    setError(undefined)
     const result = await window.kiroku.openCollection()
     if (result.status === 'ok') {
       setView(result.data)
-      setError(undefined)
     } else if (result.status === 'error' && result.error.code !== 'IMPORT_CANCELED') {
       setError(result.error)
       if (result.error.code === 'IPC_FAILURE') setView(undefined)
