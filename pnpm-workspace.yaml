@@ -24,6 +24,11 @@ catalogs:
     react-dom: 19.3.1
     react-i18next: 18.0.4
     unocss: 66.14.0
+  records:
+    mdast-util-definitions: 6.0.0
+    mdast-util-to-string: 4.0.0
+    remark-parse: 11.0.0
+    unified: 11.0.5
   testing:
     playwright-core: 1.66.1
     vitest: 5.1.2
@@ -33,6 +38,7 @@ catalogs:
     skills: 1.12.2
     vite-plus: 1.11.1
   types:
+    '@types/mdast': 4.0.4
     '@types/node': 24.19.5
     '@types/react': 19.3.4
     '@types/react-dom': 19.3.0

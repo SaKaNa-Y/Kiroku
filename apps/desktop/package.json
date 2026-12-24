@@ -15,13 +15,18 @@
   "dependencies": {
     "@base-ui/react": "catalog:frontend",
     "i18next": "catalog:frontend",
+    "mdast-util-definitions": "catalog:records",
+    "mdast-util-to-string": "catalog:records",
     "react": "catalog:frontend",
     "react-dom": "catalog:frontend",
-    "react-i18next": "catalog:frontend"
+    "react-i18next": "catalog:frontend",
+    "remark-parse": "catalog:records",
+    "unified": "catalog:records"
   },
   "devDependencies": {
     "@iconify-json/lucide": "catalog:frontend",
     "@kiroku/github-sync": "workspace:*",
+    "@types/mdast": "catalog:types",
     "@types/node": "catalog:types",
     "@types/react": "catalog:types",
     "@types/react-dom": "catalog:types",

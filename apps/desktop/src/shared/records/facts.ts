@@ -1,0 +1,104 @@
+export interface RecordInput {
+  recordRef: string
+  directory: 'findings' | 'improvements' | 'explorations' | 'archive'
+  number: string
+  text: string
+}
+
+// Lines start at 1. Use text.slice(start, end) on the exact original string.
+export interface Location {
+  line: number
+  start: number
+  end: number
+  section?: string
+}
+
+export interface Citation {
+  at: Location
+  url: string
+  label: string
+}
+
+export interface Diagnostic {
+  at: Location
+  field: string
+  code: string
+  value?: string
+}
+
+export interface Field {
+  at: Location
+  values: string[]
+  links: Citation[]
+}
+
+// An omitted reference has no value. Null marks an explicit but invalid reference.
+type OptionalReference = string | null
+
+export interface Decision extends Field {
+  day?: string
+  choice?: string
+  id?: string
+  scope?: OptionalReference
+  by?: string
+  replaces?: OptionalReference
+  predecessor?: Location
+  cases: (Field & { id?: string })[]
+}
+
+export interface Group extends Field {
+  day: string
+  phase?: string
+  decisionId?: string
+  commit?: Citation
+}
+
+interface Disposition extends Field {
+  stage?: string
+  action?: string
+  reason?: string
+  by?: string
+  on?: string
+  basis?: Citation
+}
+
+export interface Result extends Field {
+  status?: string
+  covers: string[]
+  resolvedCases: Location[]
+  tool?: string
+  share?: string
+  errors?: number
+  dispositions: Disposition[]
+}
+
+interface Check extends Field {
+  group?: Group
+  results: Result[]
+}
+
+interface SharedResult extends Field {
+  name?: string
+  decisionId?: OptionalReference
+  owner?: { recordRef: string; at: Location }
+}
+
+export interface RecordFacts extends Omit<RecordInput, 'text'> {
+  title?: string
+  headings: { at: Location; depth: number; text: string }[]
+  ids: Field[]
+  uuid?: string
+  assessment?: Field & { status?: string; recommendation?: string; scope?: string }
+  archive?: Field & { kind?: string; outcome?: string; on?: string }
+  priority?: Field
+  risk?: Field
+  options?: Field
+  work?: Field & { decisionId?: string }
+  deliveries: (Field & { role?: string; ownership?: string; target?: Citation })[]
+  nextActions: (Field & { when?: string })[]
+  decisions: Decision[]
+  checks: Check[]
+  sharedResults: SharedResult[]
+  links: Citation[]
+  diagnostics: Diagnostic[]
+}
