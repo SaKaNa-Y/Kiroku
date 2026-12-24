@@ -24,6 +24,7 @@ const summaryFields = [
   'Next action',
 ]
 const events = ['Check', 'Decision']
+const fieldLabels = new Set([...summaryFields, ...events, 'Shared result', 'Case', 'Disposition'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function parseRecord({ text, recordRef, directory, number }: RecordInput): RecordFacts {
@@ -72,6 +73,12 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
       if (field.values.length || field.links.length)
         problem(issues, field, label, 'missing-list-marker')
       continue
+    }
+    if (inSummary && label !== 'Options') {
+      for (const child of block.children) {
+        if (child.label && fieldLabels.has(child.label))
+          problem(issues, child.field, label, 'invalid-child')
+      }
     }
     if (label === 'Decision' && day) facts.decisions.push(readDecision(issues, block, day))
     else if (label === 'Check') facts.checks.push(readCheck(issues, block, group))

@@ -433,6 +433,24 @@ it('reports only the last choice in a valid chain when another choice competes',
   ])
 })
 
+it('flags a misplaced action under Work but leaves Options and ordinary lists alone', () => {
+  const record = parse(
+    [
+      '- **Work** `for=trip` Compare the tickets.',
+      '  ' + action,
+      '  - Example',
+      '- **Options** Alternatives',
+      '  ' + action,
+      action,
+    ].join('\n'),
+  )
+  expect(record.diagnostics).toMatchObject([
+    { code: 'invalid-child', field: 'Work', at: { line: 9 } },
+  ])
+  expect(record.nextActions).toMatchObject([{ when: 'now', at: { line: 13 } }])
+  expect(record.work?.decisionId).toBe('trip')
+})
+
 it('reads shared references in the body without turning other prose sections into events', () => {
   const owner = parse(
     '## Undated\n### `patch`\n- **Check** [report](#report)\n  - `passed` `tool=print` `share=layout`',
