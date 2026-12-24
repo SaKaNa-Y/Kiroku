@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@base-ui/react": "catalog:frontend",
+    "@fontsource-variable/geist": "catalog:frontend",
     "i18next": "catalog:frontend",
     "jsonc-parser": "catalog:records",
     "mdast-util-definitions": "catalog:records",

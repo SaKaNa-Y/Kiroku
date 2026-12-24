@@ -1,10 +1,16 @@
-# Kiroku
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/8df95c5e-7175-4e28-b9ad-6f7aa37c9320" width="96" height="96" alt="Kiroku logo">
+</p>
 
-Kiroku is a desktop app for reading engineering records offline. Choose **Open Existing Collection** and select the folder that contains `records.json`. Try the [Calendar example](examples/records/records/). The import report shows the projects, the number of records in each category, warnings and skipped items.
+<h1 align="center">Kiroku</h1>
+
+<p align="center">A visual workspace for tracking and managing engineering records in your repository.</p>
+
+Choose **Open Existing Collection** and select the folder that contains `records.json`. Try the [Calendar example](examples/records/records/). Kiroku opens a single project directly. For larger collections, search by project name or folder and press Enter to open a match. Choose **Import report** to see counts, warnings and skipped items.
 
 Kiroku leaves the files unchanged. If you cancel an import or the folder fails validation, the previous collection stays open. This build supports Records v1. Reading an individual record and checking GitHub status come later.
 
-Choose English or Simplified Chinese and a light, dark or system appearance. Both choices reset when you close the window.
+Open **Settings** to change the language or appearance. Both follow your system by default. You can choose English or Simplified Chinese and preview light or dark mode. Both choices reset when you close the window.
 
 ## Run on macOS
 

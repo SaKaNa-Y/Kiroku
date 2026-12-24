@@ -3,7 +3,10 @@ import type { CollectionView, ImportProgress, ImportReport, OpenResult } from '.
 import { isReferenceReason } from '../../shared/bridge'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import notebook from './notebook.svg'
+import { Button } from '@base-ui/react/button'
+import { Dialog } from '@base-ui/react/dialog'
+import { Projects } from './Projects'
+import { Wave } from './Wave'
 
 function Diagnostics({ report }: { report: ImportReport }) {
   const { t } = useTranslation()
@@ -50,9 +53,7 @@ function Report({ view }: { view: CollectionView }) {
   return (
     <section className="collection">
       <header>
-        <p className="eyebrow">
-          {t('importReport')} · Records v{report.version}
-        </p>
+        <p className="eyebrow">Records v{report.version}</p>
         <h2>{collection.label}</h2>
         <p className="source">{collection.sourceId}</p>
       </header>
@@ -111,11 +112,22 @@ export function Workspace({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<ImportProgress>()
   const [canceling, setCanceling] = useState(false)
+  const [visibleImport, setVisibleImport] = useState<string>()
+  const restoreFocus = useRef(false)
   const openButton = useRef<HTMLButtonElement>(null)
   useEffect(() => window.kiroku.onImportProgress(setProgress), [])
+  const importId = progress?.importId
   useEffect(() => {
-    if (!busy && (view || error)) openButton.current?.focus()
-  }, [busy, error, view])
+    if (!importId) return
+    const timer = window.setTimeout(() => setVisibleImport(importId), 180)
+    return () => window.clearTimeout(timer)
+  }, [importId])
+  useEffect(() => {
+    if (!busy && restoreFocus.current) {
+      restoreFocus.current = false
+      if (document.activeElement === document.body) openButton.current?.focus()
+    }
+  }, [busy])
 
   async function open() {
     setBusy(true)
@@ -127,6 +139,7 @@ export function Workspace({ children }: { children: ReactNode }) {
       setError(result.error)
       if (result.error.code === 'IPC_FAILURE') setView(undefined)
     }
+    restoreFocus.current = result.status !== 'ok'
     setBusy(false)
     setProgress(undefined)
     setCanceling(false)
@@ -138,52 +151,111 @@ export function Workspace({ children }: { children: ReactNode }) {
     void window.kiroku.cancelImport({ importId: progress.importId })
   }
 
+  const importing = progress && visibleImport === progress.importId
+  const action = importing ? (
+    <div className="progress">
+      <span role="status">
+        {progress.stage === 'parsing'
+          ? t('parsing', { processed: progress.processed, total: progress.total })
+          : progress.stage === 'scanning'
+            ? t('scanning')
+            : t('checking')}
+      </span>
+      <Button onClick={cancel} disabled={canceling}>
+        {canceling ? t('canceling') : t('cancel')}
+      </Button>
+    </div>
+  ) : (
+    <Button
+      className="open"
+      ref={openButton}
+      onClick={open}
+      disabled={busy}
+      aria-label={t('open')}
+      title={t('open')}
+    >
+      {view ? (
+        <span aria-hidden="true" className="icon i-lucide-folder-open" />
+      ) : (
+        <>
+          {t('open')}
+          <span aria-hidden="true" className="icon i-lucide-arrow-right" />
+        </>
+      )}
+    </Button>
+  )
+
+  const failure = error && (
+    <div role="alert" className="problem">
+      {error.code === 'IMPORT_FAILED' ? (
+        <>
+          <strong>
+            {t('failed')} · {error.report.root}
+          </strong>
+          <Diagnostics report={error.report} />
+        </>
+      ) : (
+        t(error.code === 'IMPORT_BUSY' ? 'busy' : 'reopen')
+      )}
+      {view && <p>{t('retained')}</p>}
+    </div>
+  )
+
+  if (!view)
+    return (
+      <section className="launch">
+        <Wave />
+        {children}
+        <div className="brand">
+          <div className="mark" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
+          <h1>{t('title')}</h1>
+          <p>{t('intro')}</p>
+        </div>
+        <div className="slot">
+          {action}
+          {failure}
+        </div>
+      </section>
+    )
+
+  const warnings = view.report.diagnostics.length > 0
   return (
     <>
-      {!view && (
-        <div className="art grid place-items-center" aria-hidden="true">
-          <img src={notebook} alt="" draggable={false} />
-        </div>
-      )}
-      <section className="panel self-center">
-        <h1>{t('title')}</h1>
-        <p className="intro">{t('intro')}</p>
-        <button type="button" className="open" ref={openButton} onClick={open} disabled={busy}>
-          <span aria-hidden="true" className="i-lucide-folder-open" />
-          {t('open')}
-        </button>
-        {progress && (
-          <div className="progress">
-            <span role="status">
-              {progress.stage === 'parsing'
-                ? t('parsing', { processed: progress.processed, total: progress.total })
-                : progress.stage === 'scanning'
-                  ? t('scanning')
-                  : t('checking')}
-            </span>
-            <button type="button" onClick={cancel} disabled={canceling}>
-              {canceling ? t('canceling') : t('cancel')}
-            </button>
-          </div>
-        )}
-        {error && (
-          <div role="alert" className="problem">
-            {error.code === 'IMPORT_FAILED' ? (
-              <>
-                <strong>
-                  {t('failed')} · {error.report.root}
-                </strong>
-                <Diagnostics report={error.report} />
-              </>
+      <header className="toolbar">
+        <strong>{view.collection.label}</strong>
+        {action}
+        <Dialog.Root key={view.viewId}>
+          <Dialog.Trigger className="report">
+            {warnings ? (
+              <span
+                role="img"
+                aria-label={t('warnings')}
+                className="icon i-lucide-triangle-alert"
+              />
             ) : (
-              t(error.code === 'IMPORT_BUSY' ? 'busy' : 'reopen')
+              <span aria-hidden="true" className="icon i-lucide-clipboard-list" />
             )}
-            {view && <p>{t('retained')}</p>}
-          </div>
-        )}
+            {t('importReport')}
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Backdrop className="shade" />
+            <Dialog.Popup className="popup">
+              <Dialog.Title>{t('importReport')}</Dialog.Title>
+              <Dialog.Close aria-label={t('close')} className="close">
+                <span aria-hidden="true" className="icon i-lucide-x" />
+              </Dialog.Close>
+              <Report view={view} />
+            </Dialog.Popup>
+          </Dialog.Portal>
+        </Dialog.Root>
         {children}
-      </section>
-      {view && <Report key={view.viewId} view={view} />}
+      </header>
+      {failure}
+      <Projects key={view.viewId} view={view} />
     </>
   )
 }
