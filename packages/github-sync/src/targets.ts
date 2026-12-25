@@ -6,15 +6,20 @@ function webHost(value: string) {
   return URL.parse('https://' + value)?.host
 }
 
-export function targetResolver(host = 'github.com') {
+export function connection(host: string) {
   const instance = webHost(host)
   if (!instance) {
     throw new TypeError('Expected a GitHub host.')
   }
-  const web = github({
+  return {
+    instance,
     baseUrl: instance === 'github.com' ? 'https://api.github.com' : `https://${instance}/api/v3`,
-  })
+  }
+}
 
+export function targetResolver(host = 'github.com') {
+  const { instance, baseUrl } = connection(host)
+  const web = github({ baseUrl })
   return (input: GitHubTarget): TargetRef | null => {
     let ref
     if (typeof input === 'string' || input instanceof URL) {
@@ -34,7 +39,8 @@ export function targetResolver(host = 'github.com') {
       (ref.kind !== 'pull_request' && ref.kind !== 'issue') ||
       typeof ref.number !== 'string' ||
       !/^[1-9][0-9]*$/.test(ref.number) ||
-      !Number.isSafeInteger(Number(ref.number)) ||
+      // GraphQL Int is signed and 32-bit. One oversized variable would reject the whole batch.
+      Number(ref.number) > 2_147_483_647 ||
       typeof ref.repo.owner !== 'string' ||
       typeof ref.repo.name !== 'string' ||
       !/^[a-z0-9_-]+$/i.test(ref.repo.owner) ||

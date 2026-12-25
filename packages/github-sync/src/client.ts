@@ -18,6 +18,7 @@ import type {
   TargetRef,
   SyncError,
 } from '#src/index'
+import { readStatus } from '#src/status'
 import { targetResolver } from '#src/targets'
 
 type Outcome = TargetResult & { ref: TargetRef }
@@ -38,9 +39,8 @@ function isForge(provider: RequestProvider): provider is GitHubProvider {
   )
 }
 
-/** The private contract stage injects the batch reader. */
-export function createGitHubSync<O extends SyncOptions>(options: O, read: Reader): ClientFor<O>
-export function createGitHubSync(options: SyncOptions, read: Reader): GitHubSync {
+export function createGitHubSync<O extends SyncOptions>(options: O, read?: Reader): ClientFor<O>
+export function createGitHubSync(options: SyncOptions, read: Reader = readStatus): GitHubSync {
   if (typeof read !== 'function') throw new TypeError('Supply a batch reader.')
   if ((options.token !== undefined) === (options.provider !== undefined))
     throw new TypeError('Supply either a token or a provider.')
