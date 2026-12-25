@@ -169,6 +169,7 @@ export default function RecordView({
     jump(target ?? original.current)
   }
 
+  const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
     <header className="record-status">
       <h1>{record.title || t('untitled')}</h1>
@@ -185,6 +186,11 @@ export default function RecordView({
           </span>
         )}
         {record.conflict && <span className="hold">{t('conflict')}</span>}
+        {current && (
+          <span>
+            {t('currentBuild')} · {current.label}
+          </span>
+        )}
         {record.archiveOutcome && <span>{t(`outcome.${record.archiveOutcome}`)}</span>}
         {record.decisionPending && <span>{t('decisionPending')}</span>}
         {record.reviewHold && (

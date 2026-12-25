@@ -371,7 +371,7 @@ export function readReuse(list: Diagnostic[], item: Item, group?: Group): Reuse 
     basis.length === 2 &&
     basis[0].label === 'Change' &&
     basis[1].label === 'Reason' &&
-    basis.every((child) => child.field.description)
+    basis.every((child) => child.hasProse)
   const comparison = basis.length === 1 && !basis[0].label && links.length === 1
   if (
     !group?.decisionId ||

@@ -273,6 +273,15 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
               </Button>
               <p>{reuse.text}</p>
               {props.links(reuse.citationIds)}
+              {reuse.sections.map(({ fragment, label }, index) => (
+                <Button
+                  className="build-link"
+                  key={index}
+                  onClick={() => props.onHeading(fragment)}
+                >
+                  {label || fragment}
+                </Button>
+              ))}
               {props.links(original.citationIds)}
               {original.checkTarget?.startsWith('#') && (
                 <Button
