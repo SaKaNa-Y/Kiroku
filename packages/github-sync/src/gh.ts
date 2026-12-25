@@ -7,7 +7,15 @@ import type { RequestProvider } from '#src/index'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
-const readers = new WeakMap<RequestProvider, RequestProvider>()
+const readers = new WeakMap<
+  RequestProvider,
+  RequestProvider & { recheck: () => Promise<void> | undefined }
+>()
+
+// Joining an active request bypasses the token callback. Recheck an expired binding first.
+export function recheckAccess(provider: RequestProvider) {
+  return readers.get(provider)?.recheck()
+}
 
 // Only library-owned status queries can be replayed. Direct forge calls keep their own semantics.
 export function statusProvider(provider: RequestProvider) {
@@ -141,6 +149,10 @@ export function gh({
   })
   readers.set(forge, {
     instance: forge.instance,
+    recheck() {
+      if (!account || (cached && Date.now() < cached.expires)) return
+      return acquire().then(() => undefined)
+    },
     async request(method, path, options) {
       let denied: string | undefined
       for (let attempt = 0; ; attempt++) {
@@ -162,6 +174,7 @@ export function gh({
           options?.signal?.throwIfAborted()
           continue
         }
+        if (pending) await pending
         if (cached !== credential) throw unauthorized()
         return response
       }

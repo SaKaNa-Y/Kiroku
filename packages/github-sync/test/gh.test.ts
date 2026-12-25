@@ -69,6 +69,11 @@ exit ${code}
   return state
 }
 
+// Exercise concurrent authentication on one adapter without coalescing the status requests.
+function independentRead(provider: GitHubProvider) {
+  return createGitHubSync({ provider }).fetch(url)
+}
+
 test('resolves lazily, shares lookups with details and expires two minutes after verification', async (t) => {
   const f = fixture(t)
   f.install('first')
@@ -76,13 +81,13 @@ test('resolves lazily, shares lookups with details and expires two minutes after
   const sync = createGitHubSync({ provider: gh() })
   const forge: GitHubProvider = sync.forge
   assert.deepEqual(f.calls(), [])
-  const results = await Promise.all([sync.fetch(url), sync.fetch(url)])
+  const results = await Promise.all([sync.fetch(url), independentRead(sync.forge)])
   assert.ok(results.every((r) => r.ok))
   t.mock.timers.tick(119_000)
   await forge.request('GET', '/user')
   t.mock.timers.tick(1000)
   assert.deepEqual(f.calls(), ['auth token --hostname github.com'])
-  await Promise.all([sync.fetch(url), sync.fetch(url)])
+  await Promise.all([sync.fetch(url), independentRead(sync.forge)])
   assert.deepEqual(f.calls().slice(1), ['auth token --hostname github.com --user alice'])
   t.mock.timers.tick(120_000)
   f.install('sensitive-output', 1)
@@ -117,7 +122,7 @@ test('shares one refresh after concurrent 401s and ignores a late rejection of t
     return new Response(null, { status: 401 })
   }
   const first = sync.fetch(url)
-  const results = await Promise.all([sync.fetch(url), sync.fetch(url)])
+  const results = await Promise.all([independentRead(sync.forge), independentRead(sync.forge)])
   release(new Response(null, { status: 401 }))
   assert.ok((await first).ok && results.every((r) => r.ok))
   assert.equal(count, 3)
@@ -179,7 +184,8 @@ test('cancelling a caller during shared verification leaves the other read activ
   const sync = createGitHubSync({ provider: gh() })
   const controller = new AbortController()
   const first = sync.fetch(url, { signal: controller.signal })
-  const second = sync.fetch(url)
+  const second = independentRead(sync.forge)
+  await Promise.resolve()
   controller.abort()
   await assert.rejects(first, (e) => e === controller.signal.reason)
   assert.ok((await second).ok)
@@ -225,8 +231,8 @@ test('never replays a late 401 with the original token after two rotations', asy
     return success()
   }
   const first = sync.fetch(url)
-  assert.ok((await sync.fetch(url)).ok)
-  assert.ok((await sync.fetch(url)).ok)
+  assert.ok((await independentRead(sync.forge)).ok)
+  assert.ok((await independentRead(sync.forge)).ok)
   release(new Response(null, { status: 401 }))
   const result = await first
   assert.deepEqual(sent, ['first', 'first', 'second', 'second', 'first'])
@@ -242,7 +248,7 @@ test('does not resend a rejected credential after a concurrent rotation during t
     sent.push(auth.split(' ').at(-1)!)
     if (sent.length === 1) {
       f.install('second')
-      const rotated = await sync.fetch(url)
+      const rotated = await independentRead(sync.forge)
       assert.ok(rotated.ok)
       return new Response(null, { status: 429, headers: { 'retry-after': '0' } })
     }
@@ -268,3 +274,39 @@ test('binds both verification and status requests to the selected Enterprise hos
     'https://git.example.org/api/graphql',
   ])
 })
+
+for (const elapsed of [119_999, 120_000]) {
+  test('checks the CLI binding when joining an active read at ' + elapsed + ' ms', async (t) => {
+    const f = fixture(t)
+    f.install('first')
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+    const sync = createGitHubSync({ provider: gh() })
+    await sync.fetch(url)
+    t.mock.timers.tick(119_000)
+    let sent!: () => void
+    const started = new Promise<void>((resolve) => {
+      sent = resolve
+    })
+    let release!: (value: Response) => void
+    f.status = async () =>
+      new Promise<Response>((resolve) => {
+        release = resolve
+        sent()
+      })
+    const first = sync.fetch(url)
+    await started
+    t.mock.timers.tick(elapsed - 119_000)
+    f.id++
+    const second = sync.fetch(url)
+    release(success())
+    const results = await Promise.all([first, second])
+    if (elapsed === 120_000) {
+      assert.ok(results.every((r) => !r.ok && r.error.code === 'unauthorized'))
+      assert.equal(f.calls().length, 2)
+    } else {
+      assert.ok(results.every((r) => r.ok))
+      assert.equal(f.calls().length, 1)
+    }
+    assert.equal(f.requests.filter((path) => path.endsWith('/graphql')).length, 2)
+  })
+}
