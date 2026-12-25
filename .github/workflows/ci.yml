@@ -31,6 +31,7 @@ jobs:
           SKILLS_NO_TELEMETRY: '1'
       - run: pnpm run ci
       - run: pnpm test:e2e
+      - run: pnpm test:e2e:native
       - name: Check for unexpected files or edits
         run: |
           changes=$(git status --porcelain)

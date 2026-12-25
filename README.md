@@ -48,7 +48,14 @@ git status --porcelain
 
 The first command restores the three translation skills from the installed `@x18n/cli` package using [`skills-lock.json`](skills-lock.json). It writes project links under `.agents/skills/`. Running the app does not require an agent. After changing a skill provider, use `pnpm skills:sync` and review the sources, versions and hashes before committing both lockfiles.
 
-`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The last test opens the built window in a temporary profile, checks the preload API, keyboard controls and navigation restrictions, and imports disposable copies of the examples. It replaces the native folder picker with fixed selections. After reading both real 001 records, the test controls the order of replies to check that older responses cannot replace the current record. Run it after a build. The final Git command should print nothing in a clean checkout.
+`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The final Git command should print nothing in a clean checkout.
+
+After `pnpm run ci` or `pnpm build`, run `pnpm test:e2e` to exercise the built app with hidden windows and temporary profiles. The tests check the preload API, keyboard controls and navigation restrictions. They replace the native folder picker with fixed selections and import disposable copies of the examples. After reading both 001 records, the tests control the order of replies to check that older responses cannot replace the current record.
+
+- `pnpm test:e2e:headed` shows the same workflows for debugging.
+- `pnpm test:e2e:native` opens visible windows and enters full screen. It checks Calendar creation and reconnection with native focus, then verifies full-screen restoration after a restart.
+
+CI runs both the hidden and native suites. Only GitHub-hosted runners repeat the copy tests with the system clipboard. Local runs use a test clipboard.
 
 | Command           | Purpose                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |

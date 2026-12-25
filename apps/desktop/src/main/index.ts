@@ -25,10 +25,6 @@ import workerEntry from './worker?modulePath'
 import { Workspace } from './workspace'
 
 const dev = !app.isPackaged && import.meta.env.DEV
-// Only the unpackaged test build with its own profile can suppress native windows.
-const hiddenTest =
-  !app.isPackaged && !dev && !!process.env.KIROKU_DATA_DIR && process.env.KIROKU_E2E_HIDDEN === '1'
-if (hiddenTest && process.platform === 'darwin') app.setActivationPolicy('accessory')
 const profile = profilePath(
   app.getPath('appData'),
   app.isPackaged,
@@ -87,7 +83,6 @@ function createWindow() {
     ...minimum,
     show: false,
     webPreferences: {
-      backgroundThrottling: !hiddenTest,
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -176,7 +171,6 @@ function createWindow() {
   })
 
   window.once('ready-to-show', () => {
-    if (hiddenTest) return
     window.show()
     if (saved?.fullScreen) window.setFullScreen(true)
   })
