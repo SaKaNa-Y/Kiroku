@@ -1416,9 +1416,7 @@ test(
     await mkdir(profile)
     const panes = { sidebar: 280, results: 420, collapsed: false }
     await writeFile(join(profile, 'layout.json'), JSON.stringify({ version: 1, panes }))
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
+    const app = await launchApp({
       env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
     })
     t.after(async () => {
