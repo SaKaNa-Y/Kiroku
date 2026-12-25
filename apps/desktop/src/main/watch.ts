@@ -28,15 +28,14 @@ function observe({ root }: ActiveCollection, projects: string[]) {
     ignored: (path) => {
       const file = relative(root.path, path)
       if (!file || file === 'records.json') return false
+      if (parents.has(file) || allowed.has(file)) return false
+      const name = posix.basename(file)
       if (
-        file
-          .split('/')
-          .some(
-            (part) => part === '.git' || part === '.DS_Store' || /^\.?#|~$|\.(swp|tmp)$/.test(part),
-          )
+        file.split('/').includes('.git') ||
+        name === '.DS_Store' ||
+        /^\.?#|~$|\.(swp|tmp)$/.test(name)
       )
         return true
-      if (parents.has(file)) return false
       for (let p = file; p !== '.'; p = posix.dirname(p)) if (allowed.has(p)) return false
       return true
     },

@@ -128,7 +128,7 @@ it('observes a newly declared folder after an incomplete checkout and ignores un
     await workspace.open('one', async () => root, silent)
     const id = workspace.current!.view.viewId
     await vi.waitFor(() => expect(notices).toContain(id), { timeout: 3000 })
-    await writeFile(file, manifest(['travel']))
+    await writeFile(file, manifest(['travel.tmp']))
     const result = await workspace.refresh('partial', id, silent)
     expect(result.status).toBe('error')
     await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(2))
@@ -138,23 +138,23 @@ it('observes a newly declared folder after an incomplete checkout and ignores un
     await mkdir(join(root, 'other'))
     await new Promise((resolve) => setTimeout(resolve, 750))
     expect(notices).toEqual([])
-    await mkdir(join(root, 'shared'))
-    await mkdir(join(root, 'travel/findings/001-plan'), { recursive: true })
+    await mkdir(join(root, 'shared.tmp'))
+    await mkdir(join(root, 'travel.tmp/findings/001-plan'), { recursive: true })
     await writeFile(
-      join(root, 'travel/findings/001-plan/record.md'),
-      '# Plan\n\n[Report](../../../shared/report.md)',
+      join(root, 'travel.tmp/findings/001-plan/record.md'),
+      '# Plan\n\n[Report](../../../shared.tmp/report.md)',
     )
     await vi.waitFor(() => expect(notices).toContain(id), { timeout: 3500 })
     expect(await workspace.refresh('complete', id, silent)).toMatchObject({
       status: 'ok',
-      data: { projects: [{ path: 'travel' }] },
+      data: { projects: [{ path: 'travel.tmp' }] },
     })
     const active = workspace.current!
     await vi.waitFor(() => expect(ready.mock.calls.length).toBeGreaterThanOrEqual(3))
     await workspace.refresh('ready', active.view.viewId, silent)
     notices.length = 0
     const current = workspace.current!
-    await writeFile(join(root, 'shared/report.md'), 'Changed')
+    await writeFile(join(root, 'shared.tmp/report.md'), 'Changed')
     await vi.waitFor(() => expect(notices).toContain(current.view.viewId), { timeout: 3000 })
     await writeFile(file, manifest([]).replace('"one"', '"replacement"'))
     const recordRef = Array.from(current.files.keys())[0]
