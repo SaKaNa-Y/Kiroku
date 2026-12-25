@@ -193,12 +193,13 @@ export class Connections {
       if (move && (!old || old.path !== move.path || old.sourceId !== sourceId)) return
       if (old && (old.path !== root.path || old.identity !== root.identity)) {
         state.retired.push(old.cacheKey)
-        const origin = state.examples?.find(
-          (row) => row.identity === old.identity && row.sourceId === sourceId,
-        )
-        if (origin && origin.identity === root.identity) origin.path = root.path
         Object.assign(old, root, { cacheKey: randomUUID() })
       }
+      // A disconnected copy can return through Open Existing without an old binding.
+      const origin = state.examples?.find(
+        (row) => row.identity === root.identity && row.sourceId === sourceId,
+      )
+      if (origin) origin.path = root.path
       const row = old ?? { ...root, id: randomUUID(), cacheKey: randomUUID(), sourceId }
       if (!old) state.bindings.push(row)
       state.last = row.id

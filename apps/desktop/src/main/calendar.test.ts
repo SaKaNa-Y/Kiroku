@@ -198,3 +198,30 @@ it('revokes a pending launch when the document is replaced', async () => {
   await expect(readdir(parent)).rejects.toMatchObject({ code: 'ENOENT' })
   expect((await connections.list()).firstUse).toBe(true)
 })
+
+it('remembers the new location when a disconnected example is opened as an existing collection', async () => {
+  const { run, workspace, root, home, launch } = await setup()
+  const first = await run('open')
+  if (first.status !== 'ok') throw new Error('Missing example')
+  await workspace.disconnect(first.data.connectionId!)
+  const moved = join(home, 'renamed')
+  await rename(root, moved)
+  const reopened = await workspace.open(
+    'manual',
+    async () => moved,
+    () => {},
+  )
+  if (reopened.status !== 'ok') throw new Error('Missing moved example')
+  expect(reopened.data.collection.label).toBe('Calendar Example')
+  await workspace.disconnect(reopened.data.connectionId!)
+  const next = launch()
+  expect(await next.run('open')).toMatchObject({
+    status: 'prompt',
+    data: { kind: 'existing', path: moved },
+  })
+  expect(await next.connections.mayCreate(join(moved, 'calendar', 'examples'))).toBe(false)
+  expect(await next.run('reconnect')).toMatchObject({
+    data: { collection: { sourceId: first.data.collection.sourceId } },
+  })
+  await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
+})
