@@ -1351,6 +1351,19 @@ test(
   },
 )
 
+// Use the system clipboard only on disposable GitHub-hosted runners.
+const systemClipboard =
+  process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+
+async function checkCopy(app, page, button, expected) {
+  await button.click()
+  await button.filter({ hasText: /Copied|已复制/ }).waitFor()
+  const copied = systemClipboard
+    ? await app.evaluate(({ clipboard }) => clipboard.readText())
+    : await page.evaluate(() => window.copiedText)
+  assert.equal(copied, expected)
+}
+
 test(
   'reads attachments offline and only hands confirmed destinations to the system',
   { timeout: 30000 },
@@ -1387,6 +1400,18 @@ test(
     })
     const page = await app.firstWindow()
     page.setDefaultTimeout(5500)
+    if (systemClipboard) {
+      // Playwright page.evaluate can itself grant activation. Run from main instead.
+      const denied = await app.evaluate(async ({ BrowserWindow, clipboard }) => {
+        const contents = BrowserWindow.getAllWindows()[0].webContents
+        const before = await clipboard.readText()
+        const result = await contents.executeJavaScript(
+          "navigator.userActivation.isActive ? 'active' : navigator.clipboard.writeText('non-gesture test').then(() => 'allowed', error => error.name)",
+        )
+        return result === 'NotAllowedError' && (await clipboard.readText()) === before
+      })
+      assert.equal(denied, true)
+    }
     const requests = []
     page.on('request', (request) => {
       if (/^https?:/.test(request.url())) requests.push(request.url())
@@ -1409,7 +1434,22 @@ test(
     })
     await writeFile(attachment('week.png'), Buffer.from(png, 'base64'))
     const actions = () => app.evaluate(() => globalThis.actions)
+    if (!systemClipboard) {
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async (text) => {
+          window.copiedText = text
+        }
+      })
+    }
+    // The initial watcher reconciliation invalidates open confirmation IDs.
+    await page.evaluate(() => {
+      window.kiroku.onCollectionChanged(() => {
+        window.reconciled = true
+      })
+    })
     await page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ }).click()
+    await page.waitForFunction(() => window.reconciled)
+    await page.locator('.refresh-controls button:enabled').first().waitFor()
     await page.locator('.rows button').filter({ hasText: '002' }).click()
     const body = page.locator('article .prose')
     await body.locator('.web-link').filter({ hasText: 'Calendar site' }).click()
@@ -1426,6 +1466,11 @@ test(
     await scale.filter({ hasText: '100%' }).waitFor({ state: 'hidden' })
     await page.keyboard.press('Escape')
     await page.locator('.image-preview:focus').waitFor()
+    await page.locator('.image-meta button').click()
+    await page.locator('.image-controls button').last().click()
+    await page.locator('.quick-look[data-expanded=true]').waitFor()
+    await page.keyboard.press('Space')
+    await page.locator('.image-preview:focus').waitFor()
     const select = async (name) => page.locator('.file-entry').filter({ hasText: name }).click()
     await select('replay.log')
     await page.locator('.evidence-omission').waitFor()
@@ -1434,8 +1479,20 @@ test(
     assert.ok(parts[0].startsWith('first line') && parts[1].endsWith('last line'))
     await select('trace.md')
     const link = page.locator('.document .web-link')
-    await link.click()
+    await link.press('Enter')
     await page.locator('.link-popup').waitFor()
+    await checkCopy(app, page, page.locator('.link-actions button').first(), url)
+    assert.equal(
+      await page.evaluate(async () => {
+        try {
+          await navigator.clipboard.readText()
+          return 'allowed'
+        } catch (error) {
+          return error.name
+        }
+      }),
+      'NotAllowedError',
+    )
     await page.keyboard.press('Escape')
     await page.locator('.link-popup').waitFor({ state: 'hidden' })
     await link.click()
