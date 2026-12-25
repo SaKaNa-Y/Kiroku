@@ -3,12 +3,19 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#src/*": "./src/*.ts"
+  },
   "exports": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --input-type=module -e \"await import('@kiroku/github-sync')\""
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "forges": "catalog:github"
   },
   "devDependencies": {
+    "@types/node": "catalog:types",
     "typescript": "catalog:types"
   }
 }

@@ -31,6 +31,8 @@ catalogs:
     react-markdown: 10.1.0
     remark-gfm: 4.0.1
     unocss: 66.14.0
+  github:
+    forges: 0.4.1
   records:
     jsonc-parser: 3.3.1
     mdast-util-definitions: 6.0.0
