@@ -1,6 +1,12 @@
 import { codeLanguages } from './apps/desktop/code-languages'
 import { builtinModules } from 'node:module'
 import { defineConfig } from 'vite-plus'
+import { configDefaults } from 'vite-plus/test/config'
+
+// These suites open collections through the macOS source.node binding.
+const nativeTests = [
+  'apps/desktop/src/main/{calendar,collection,connections,evidence,parse-cache,watch,web-links,workspace}.test.ts',
+]
 
 const ignored = [
   'docs/**',
@@ -25,6 +31,15 @@ function restrict(files: string[], patterns: string[]) {
 
 export default defineConfig({
   define: codeLanguages,
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: { name: 'portable', exclude: [...configDefaults.exclude, ...nativeTests] },
+      },
+      { extends: true, test: { name: 'macos', include: nativeTests } },
+    ],
+  },
   fmt: {
     ignorePatterns: ignored,
     singleQuote: true,

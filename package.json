@@ -15,11 +15,14 @@
     "staged": "vp staged",
     "typecheck": "tsc --noEmit && pnpm --recursive typecheck",
     "knip": "knip",
-    "test": "pnpm --filter @kiroku/github-sync test && pnpm --filter @kiroku/desktop build:native && vp test run apps/desktop/src",
+    "test:portable": "pnpm --filter @kiroku/github-sync test && vp test run apps/desktop/src --project portable",
+    "test:macos": "pnpm --filter @kiroku/desktop build:native && vp test run apps/desktop/src --project macos",
+    "test": "pnpm test:portable && pnpm test:macos",
     "test:e2e:headed": "KIROKU_E2E_HEADED=1 pnpm test:e2e",
     "test:e2e:native": "pnpm --filter @kiroku/desktop test:e2e:native",
     "test:e2e": "pnpm --filter @kiroku/desktop test:e2e",
-    "ci": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:i18n && pnpm knip && pnpm test && pnpm build"
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:i18n && pnpm knip",
+    "ci": "pnpm run check && pnpm test && pnpm build"
   },
   "devDependencies": {
     "@types/node": "catalog:types",
