@@ -243,6 +243,7 @@ export function Projects({
       key={selected.projectId}
       viewId={view.viewId}
       projectId={selected.projectId}
+      projectPath={selected.path}
       initialDuplicate={
         duplicate?.projectId === selected.projectId ? duplicate.record : view.initialRecord
       }

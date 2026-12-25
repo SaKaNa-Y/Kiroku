@@ -10,6 +10,7 @@ export const events = {
   IMPORT_FAILED: ['import', 'choose-folder'],
   IMPORT_WARNING: ['import', 'review'],
   REFRESH_FAILED: ['refresh', 'retry'],
+  SOURCE_REVOKED: ['connections', 'locate'],
   WATCH_FAILED: ['watch', 'retry'],
   CACHE_REBUILT: ['cache', 'review'],
   RECORD_FAILED: ['record', 'refresh'],

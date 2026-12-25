@@ -549,6 +549,15 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await page.locator('.focus-toggle').click()
   await page.locator('.outline').waitFor()
   await page.locator('.rows').waitFor({ state: 'hidden' })
+  await tab.focus()
+  await page.locator('.edge').hover()
+  await sidebar.waitFor()
+  await page.keyboard.press('Escape')
+  await sidebar.waitFor({ state: 'hidden' })
+  await tab.and(page.locator(':focus')).waitFor()
+  await page.locator('.outline').waitFor()
+  await page.mouse.move(600, 200)
+  await page.locator('.focus-toggle').focus()
   await page.keyboard.press('Escape')
   await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
   for (const width of [1200, 800, 650, 1200, 920]) {
@@ -1594,6 +1603,99 @@ test(
     await page.locator('.code-tip').waitFor({ state: 'hidden' })
     await blocks.last().locator('.code-plain:focus').waitFor()
     assert.deepEqual(requests, [])
+  },
+)
+
+test(
+  'keeps reader state across layout changes and exposes list failures',
+  { timeout: 30000 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'kiroku-panes-'))
+    const profile = join(home, 'profile')
+    const sample = join(home, 'sample')
+    await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+      recursive: true,
+    })
+    await mkdir(profile)
+    const panes = { sidebar: 280, results: 420, collapsed: false }
+    await writeFile(join(profile, 'layout.json'), JSON.stringify({ version: 1, panes }))
+    const app = await _electron.launch({
+      executablePath: electron,
+      args: ['.'],
+      env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
+    })
+    t.after(async () => {
+      await app.close()
+      await rm(home, { recursive: true, force: true })
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(5000)
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    }, sample)
+    await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+    await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+    await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+    const resize = async (width) => {
+      await app.evaluate(
+        ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 480),
+        width,
+      )
+      await page.waitForFunction((w) => window.innerWidth === w, width)
+    }
+    await resize(1200)
+    const list = page.locator('.rows')
+    await list.locator('button').first().click()
+    const focus = page.locator('.focus-toggle')
+    await focus.waitFor()
+    const top = await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop
+    })
+    assert.ok(top > 0)
+    await focus.click()
+    await list.waitFor({ state: 'hidden' })
+    await page.locator('.toolbar-path').filter({ hasText: 'calendar' }).waitFor()
+    await focus.click()
+    await list.waitFor()
+    assert.equal(await list.evaluate((el) => el.scrollTop), top)
+    const divider = page.getByRole('separator', { name: 'Results width' })
+    await resize(900)
+    await divider.and(page.locator('[aria-valuenow="220"]')).waitFor()
+    assert.equal(await list.evaluate((el) => el.parentElement.offsetWidth), 220)
+    await divider.press('ArrowRight')
+    await resize(1200)
+    await divider.and(page.locator('[aria-valuenow="420"]')).waitFor()
+    assert.equal(await list.evaluate((el) => el.parentElement.offsetWidth), 420)
+    assert.deepEqual(await page.evaluate(() => window.kiroku.getLayout()), {
+      status: 'ok',
+      data: panes,
+    })
+    await resize(600)
+    await page.getByRole('button', { name: 'Results', exact: true }).click()
+    const focused = list.locator('button:focus')
+    await focused.waitFor()
+    assert.ok(
+      await focused.evaluate((row) => {
+        const bounds = row.parentElement.getBoundingClientRect()
+        const rect = row.getBoundingClientRect()
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom
+      }),
+    )
+    assert.equal(await list.locator('button').first().getAttribute('aria-current'), 'true')
+    // Full-width rows wrap less. The old offset is now past the end of the list.
+    const remaining = await list.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)
+    assert.ok(Math.abs(remaining) <= 1, 'Results must stay at the bottom')
+    await page.keyboard.press('Escape')
+    await list.waitFor({ state: 'hidden' })
+    // Only the refreshed list fails. Keep the active selection and real refresh path.
+    await app.evaluate(({ BrowserWindow }) => {
+      const ipc = BrowserWindow.getAllWindows()[0].webContents.ipc
+      ipc.removeHandler('kiroku:list-records')
+      ipc.handle('kiroku:list-records', () => ({ status: 'error', error: { code: 'STALE_VIEW' } }))
+    })
+    await page.getByRole('button', { name: 'Refresh collection' }).click()
+    await page.getByRole('alert').filter({ hasText: 'Cannot read records' }).waitFor()
   },
 )
 

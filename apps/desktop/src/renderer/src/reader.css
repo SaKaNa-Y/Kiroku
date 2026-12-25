@@ -428,6 +428,19 @@
   font-size: 12px;
   color: var(--sub);
 }
+.reader-tools:has(.toolbar-path) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.toolbar-path {
+  margin-inline: 4px;
+  max-width: 24vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.toolbar .reader-tools button {
+  flex: none;
+}
 .reader-tools:empty {
   display: none;
 }

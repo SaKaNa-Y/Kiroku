@@ -114,8 +114,10 @@ export function Divider({ pane, value, limit, onAdjust }: Props) {
       onPointerMove={(e) => {
         const d = drag.current
         if (d && e.currentTarget.hasPointerCapture(e.pointerId)) {
-          d.current = clamp(d.start + e.clientX - d.x)
-          set(d.current, false)
+          const next = clamp(d.start + e.clientX - d.x)
+          if (next === (d.current ?? d.start)) return
+          d.current = next
+          set(next, false)
         }
       }}
       onLostPointerCapture={(e) => {
@@ -136,7 +138,7 @@ export function Divider({ pane, value, limit, onAdjust }: Props) {
         const next = keys[e.key]
         if (typeof next === 'number') {
           e.preventDefault()
-          set(next)
+          if (next !== value || e.key === 'Enter') set(next)
         }
       }}
     >
