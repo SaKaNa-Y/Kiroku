@@ -165,3 +165,27 @@ it('retains the live grant during an incomplete save and revokes it for a new so
   expect(revoke).toHaveBeenCalledOnce()
   expect(workspace.current).toBeUndefined()
 })
+
+it('preserves invalid UTF-8 in a saved path and accepts a literal replacement character', async () => {
+  const { a, b, file, profile, open } = await setup()
+  await open(a)
+  const bytes = await readFile(file)
+  const offset = bytes.indexOf('/Records')
+  expect(offset).toBeGreaterThan(0)
+  bytes[offset + 1] = 0xff
+  await writeFile(file, bytes)
+
+  const restart = new Connections(profile)
+  await expect(restart.list()).rejects.toThrow()
+  const workspace = new Workspace(async () => [], undefined, restart)
+  const result = await workspace.open(
+    'new',
+    async () => b,
+    () => {},
+  )
+  expect(result).toMatchObject({ error: { code: 'SAVE_FAILED' } })
+  expect(await readFile(file)).toEqual(bytes)
+
+  await writeFile(file, bytes.toString('utf8'))
+  expect((await restart.list()).items[0].path).toBe(a.replace('/Records', '/�ecords'))
+})

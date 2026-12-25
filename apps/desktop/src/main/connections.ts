@@ -67,7 +67,8 @@ export class Connections {
     })
     if (!stat) return
     if (!stat.isFile()) throw new Error('Unsafe workspace file')
-    return readFile(this.path, 'utf8')
+    const bytes = await readFile(this.path)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   }
 
   private async load() {
