@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import type { RecordInput } from '../shared/records/facts'
 import { resolveInventory } from '../shared/records/inventory'
 import { parseRecord } from '../shared/records/parser'
+import { hasReviewHold, projectReading } from '../shared/records/reading'
 
 const examples = new URL('../../../../examples/records/', import.meta.url)
 function read(path: string) {
@@ -253,3 +254,58 @@ it.each([
     if (name === 'missing-archive') expect(record.archive).toBeUndefined()
   },
 )
+
+it('projects only the recorded Calendar observations and keeps a retry separate from a hold', () => {
+  const calendar = records('records').sort((a, b) => a.number.localeCompare(b.number))
+  expect(calendar.filter(hasReviewHold).map((record) => record.number)).toEqual(['002'])
+  const [, agenda, travel, print, today, , week] = calendar.map(projectReading)
+  expect(agenda).toMatchObject({
+    assessment: { line: 6, text: expect.stringMatching(/^A reader looking/) },
+    implementation: [
+      {
+        role: 'fix',
+        ownership: 'ours',
+        text: expect.stringMatching(/^Calendar preview B restores/),
+      },
+      { text: expect.stringMatching(/^Ada added/) },
+    ],
+    nextActions: [{ line: 9, when: 'now', text: expect.stringMatching(/^Capture the order/) }],
+    builds: [],
+    cases: [
+      { id: 'wide', reviewHold: false, attempts: [{ status: 'passed' }] },
+      {
+        id: 'compact',
+        text: 'The evening train stays at the top in a compact window.',
+        reviewHold: true,
+        attempts: [
+          {
+            line: 23,
+            day: '2001-03-13',
+            phase: 'patch',
+            status: 'failed',
+            reviewHold: true,
+            dispositions: [{ reason: 'intermittent-reset', text: 'Review note', line: 24 }],
+          },
+          { line: 26, status: 'passed', reviewHold: false, dispositions: [] },
+        ],
+      },
+    ],
+  })
+  expect(agenda.currentBuild).toBeUndefined()
+  expect(travel.builds).toEqual([])
+  expect(travel.cases[0].attempts.map(({ status, build }) => [status, build])).toEqual([
+    ['failed', undefined],
+    ['passed', undefined],
+  ])
+  expect(print.cases.map((item) => item.attempts)).toEqual([[], []])
+  expect(today.cases).toEqual([])
+  expect(week.builds.map(({ label }) => label)).toEqual([
+    'Calendar print build C',
+    'Original print build',
+  ])
+  expect(week.currentBuild).toBe(week.builds[0].id)
+  expect(week.cases[0].attempts).toMatchObject([
+    { build: week.builds[1].id, phase: 'baseline', status: 'failed' },
+    { build: week.currentBuild, phase: 'integrated', status: 'passed' },
+  ])
+})

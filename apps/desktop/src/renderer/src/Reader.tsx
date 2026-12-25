@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import './reader.css'
 
-const Body = lazy(() => import('./Body'))
+const RecordView = lazy(() => import('./RecordView'))
 const assessments = {
   confirmed: 'i-lucide-circle-check',
   proposed: 'i-lucide-lightbulb',
@@ -59,9 +59,6 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
   const loading = <p role="status">{t('loadingRecords')}</p>
   return (
     <article tabIndex={0}>
-      <header>
-        <Status record={record} />
-      </header>
       {!result ? (
         loading
       ) : result.status === 'error' ? (
@@ -70,7 +67,7 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
         </p>
       ) : (
         <Suspense fallback={loading}>
-          <Body text={result.data.text} />
+          <RecordView detail={result.data} record={record} status={<Status record={record} />} />
         </Suspense>
       )}
     </article>
@@ -258,6 +255,12 @@ export function Reader({
                   <small>
                     <span aria-hidden="true" className="icon i-lucide-archive" />
                     {t(`outcome.${record.archiveOutcome}`)}
+                  </small>
+                )}
+                {record.reviewHold && (
+                  <small className="hold">
+                    <span aria-hidden="true" className="icon i-lucide-circle-pause" />
+                    {t('reviewHold')}
                   </small>
                 )}
                 {record.decisionPending && (
