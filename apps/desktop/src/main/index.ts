@@ -9,6 +9,7 @@ import { channels } from '../shared/bridge'
 import { app, screen, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
+import { Diagnostics } from './diagnostics'
 import { Connections } from './connections'
 import { registerImports } from './ipc'
 import { ParseCache } from './parse-cache'
@@ -37,6 +38,20 @@ app.setAppLogsPath(join(profile, 'Logs'))
 const layout = new LayoutStore(profile)
 let saveWindow: (() => void) | undefined
 const preferences = new Preferences(profile)
+const diagnostics = new Diagnostics(app.getVersion())
+preferences.subscribe(({ problem }) => {
+  if (problem)
+    diagnostics.record(
+      (
+        {
+          damaged: 'DAMAGED_PREFERENCES',
+          denied: 'PREFERENCES_DENIED',
+          newer: 'NEWER_PREFERENCES',
+          write: 'SAVE_FAILED',
+        } as const
+      )[problem],
+    )
+})
 const connections = new Connections(profile)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
@@ -86,9 +101,11 @@ function createWindow() {
   const contents = window.webContents
   saveWindow = trackLayout(window, entry.href, layout)
   readers.add(contents)
+  diagnostics.register(contents, entry.href)
   registerPreferences(contents, entry.href, preferences)
   const parser = new ParserWorker(workerEntry)
   const cache = new ParseCache(profile, parser, connections, () => {
+    diagnostics.record('CACHE_REBUILT')
     if (contents.isDestroyed()) return
     const frame = contents.mainFrame
     if (!frame.detached && frame.url === entry.href) frame.send(channels.cacheRebuilt)
@@ -126,8 +143,10 @@ function createWindow() {
       })
       return result.response === 1
     },
+    diagnostics,
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
+    if (failed) diagnostics.record('WATCH_FAILED')
     if (contents.isDestroyed()) return
     const frame = contents.mainFrame
     if (frame.detached || frame.url !== entry.href) return

@@ -12,8 +12,10 @@ export interface PreferenceState {
   revision: number
   values: Preferences
   problem?: PreferenceProblem
+  retry?: PreferenceUpdate
 }
-export type PreferenceUpdate =
+type PreferenceUpdate =
+  | { kind: 'reset' }
   | { kind: 'set'; language: Preferences['language'] }
   | { kind: 'set'; appearance: Preferences['appearance'] }
 export type PreferenceRequest = { kind: 'read' } | PreferenceUpdate
