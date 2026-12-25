@@ -221,3 +221,78 @@ test('preserves retry hints from JSON providers without treating every 403 as th
     assert.deepEqual(result.error.retryAt, retryAt)
   }
 })
+
+test('separates missing scopes and secondary limits from malformed responses', async () => {
+  const { client } = fixture({
+    data: { t0: { target: open }, t1: null, t2: null, t3: null },
+    errors: [
+      { path: ['t1'], type: 'INSUFFICIENT_SCOPES', message: 'private' },
+      { path: ['t2'], message: 'You have exceeded a secondary rate limit.' },
+      { path: ['t3'], message: 'private' },
+    ],
+  })
+  const results = await client.fetch([pr, issue, issue + '3', issue + '4'])
+  assert.deepEqual(
+    results.map((r) => (r.ok ? r.data.state : r.error.code)),
+    ['open', 'forbidden', 'rate_limited', 'provider_error'],
+  )
+  assert.doesNotMatch(JSON.stringify(results), /private|secondary rate limit/)
+})
+
+test('uses the applicable retry deadline for GraphQL errors in HTTP 200', async (t) => {
+  const now = Date.UTC(2026, 0, 1)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const reset = String(now / 1000 + 1800)
+  for (const [remaining, after, seconds] of [
+    ['800', '90', 90],
+    ['0', null, 1800],
+    ['0', '90', 1800],
+    ['800', null, undefined],
+  ] as const) {
+    const headers = new Headers({ 'x-ratelimit-remaining': remaining, 'x-ratelimit-reset': reset })
+    if (after) headers.set('retry-after', after)
+    const client = createGitHubSync({
+      provider: {
+        async request() {
+          return { status: 200, headers, data: { errors: [{ type: 'RATE_LIMITED' }] } }
+        },
+      },
+    })
+    const result = await client.fetch(issue)
+    assert.ok(!result.ok && result.error.code === 'rate_limited')
+    assert.deepEqual(result.error.retryAt, seconds && new Date(now + seconds * 1000))
+  }
+})
+
+test('honors the same secondary limit on token reads with HTTP 200 and 429', async (t) => {
+  const now = Date.UTC(2026, 0, 1)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  for (const status of [200, 429]) {
+    const provider = github({
+      readOnly: true,
+      auth: { type: 'token', token: 'fixture' },
+      async fetch() {
+        return Response.json(
+          {
+            errors: [
+              { type: 'RATE_LIMITED', message: 'You have exceeded a secondary rate limit.' },
+            ],
+          },
+          {
+            status,
+            headers: {
+              'retry-after': '90',
+              'x-ratelimit-limit': '5000',
+              'x-ratelimit-remaining': '800',
+              'x-ratelimit-reset': String(now / 1000 + 1800),
+              'x-ratelimit-resource': 'graphql',
+            },
+          },
+        )
+      },
+    })
+    const result = await createGitHubSync({ provider }).fetch(issue)
+    assert.ok(!result.ok && result.error.code === 'rate_limited')
+    assert.deepEqual(result.error.retryAt, new Date(now + 90_000))
+  }
+})

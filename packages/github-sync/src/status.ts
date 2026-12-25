@@ -55,6 +55,7 @@ function failure(type: unknown, retryAt?: Date): SyncError {
       return { code: 'unauthorized', message: 'GitHub authentication failed.' }
     case 403:
     case 'FORBIDDEN':
+    case 'INSUFFICIENT_SCOPES':
       return { code: 'forbidden', message: 'GitHub denied access.' }
     case 404:
     case 'NOT_FOUND':
@@ -116,9 +117,10 @@ function endpoint(provider: RequestProvider) {
   return '/graphql'
 }
 
-// A JSON provider can return an HTTP failure instead of throwing a forges error.
-function httpFailure({ status, headers, rateLimit }: ForgeResponse<unknown>) {
-  if (status !== 403 && status !== 429) return failure(status)
+function allowance(
+  { headers, rateLimit }: ForgeResponse<unknown>,
+  budget?: Record<string, unknown>,
+) {
   const after = headers.get('retry-after')
   const retry =
     after && /^\d+$/.test(after)
@@ -126,14 +128,25 @@ function httpFailure({ status, headers, rateLimit }: ForgeResponse<unknown>) {
       : after?.endsWith('GMT')
         ? Date.parse(after)
         : NaN
-  const exhausted =
-    (rateLimit?.remaining ?? headers.get('x-ratelimit-remaining'))?.toString() === '0'
-  const retryAt = new Date(retry)
-  if (Number.isFinite(retryAt.getTime())) return failure(429, retryAt)
-  if (status === 403 && !exhausted) return failure(403)
-  const reset = headers.get('x-ratelimit-reset')
-  const date = new Date(reset && /^\d+$/.test(reset) ? Number(reset) * 1000 : NaN)
-  return failure(429, rateLimit?.resetAt ?? (Number.isFinite(date.getTime()) ? date : undefined))
+  const delay = new Date(retry)
+  const resource = rateLimit?.resource ?? headers.get('x-ratelimit-resource')
+  const graphql = !resource || resource === 'graphql'
+  const header = headers.get('x-ratelimit-reset')
+  const reset = new Date(header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN)
+  const resetAt =
+    timestamp(budget?.resetAt) ??
+    (graphql
+      ? (rateLimit?.resetAt ?? (Number.isFinite(reset.getTime()) ? reset : undefined))
+      : undefined)
+  const remaining =
+    budget?.remaining ??
+    (graphql ? (rateLimit?.remaining ?? headers.get('x-ratelimit-remaining')) : undefined)
+  const exhausted = remaining === 0 || remaining === '0'
+  const retryAfter = Number.isFinite(delay.getTime()) ? delay : undefined
+  // A balance can reset long after a secondary restriction ends.
+  const retryAt =
+    exhausted && resetAt && (!retryAfter || resetAt > retryAfter) ? resetAt : retryAfter
+  return { exhausted, retryAt, limitReset: remaining == null ? resetAt : undefined }
 }
 
 export async function readStatus(
@@ -147,19 +160,27 @@ export async function readStatus(
     body: statusQuery(targets),
   })
   const failAll = (error: SyncError): Outcome[] => targets.map((ref) => ({ ref, ok: false, error }))
-  const { status, data: envelope, rateLimit } = response
-  if (status !== 200) return failAll(httpFailure(response))
-  if (!object(envelope)) return failAll(invalid())
-  const { data, errors = [] } = envelope
-  if (!Array.isArray(errors)) return failAll(invalid())
+  const { status, data: envelope } = response
+  const data = object(envelope) ? envelope.data : undefined
   const budget = object(data) && object(data.rateLimit) ? data.rateLimit : undefined
-  const retryAt = timestamp(budget?.resetAt) ?? rateLimit?.resetAt
+  const { exhausted, retryAt, limitReset } = allowance(response, budget)
+  if (status !== 200) {
+    const throttled = status === 429 || (status === 403 && (exhausted || retryAt))
+    return failAll(throttled ? failure(429, retryAt ?? limitReset) : failure(status))
+  }
+  if (!object(envelope)) return failAll(invalid())
+  const { errors = [] } = envelope
+  if (!Array.isArray(errors)) return failAll(invalid())
   const aliases = new Set(targets.map((_, i) => `t${i}`))
   const failures = new Map<string, SyncError>()
   for (const error of errors) {
     if (!object(error)) return failAll(invalid())
     const code = error.type ?? (object(error.extensions) ? error.extensions.code : undefined)
-    const reason = failure(code, retryAt)
+    // GitHub can report a secondary limit only in the GraphQL error message.
+    const secondary =
+      typeof error.message === 'string' &&
+      /secondary rate limit|abuse detection|submitted too quickly/i.test(error.message)
+    const reason = secondary ? failure(429, retryAt) : failure(code, retryAt ?? limitReset)
     const alias = Array.isArray(error.path) ? error.path[0] : undefined
     if (alias === 'rateLimit') continue
     // A pathless error cannot establish which observations are still trustworthy.
