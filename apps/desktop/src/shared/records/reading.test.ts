@@ -156,3 +156,75 @@ it('keeps the delivery target when a tool cites it again and scopes the hold to 
   expect(reading.cases[0].reviewHold).toBe(false)
   expect(hasReviewHold(record)).toBe(false)
 })
+
+const preview = '[Editor preview A](#editor-preview-a)'
+const delivery = '- **Delivery** `fix` `ours` ' + preview
+const other = '[Editor preview B](#editor-preview-b)'
+const headings = ['## Editor preview A', '## Editor preview B', '## Run log']
+
+it('keeps the hold on the build when the failed run also links its log', () => {
+  const { record, reading } = read(
+    [
+      group,
+      '- **Check** ' + preview + ' with [log](#run-log)',
+      '  - `failed` `covers=file`',
+      '    - **Disposition** `review=hold` `reset` `by=reviewer` `on=2001-03-13` [log](#run-log)',
+      '- **Check** ' + preview,
+      pass,
+      ...headings,
+    ],
+    delivery,
+  )
+  expect(record.diagnostics).toEqual([])
+  expect(hasReviewHold(record)).toBe(true)
+  expect(reading.cases[0].reviewHold).toBe(true)
+  expect(reading.cases[0].attempts.map((a) => a.build)).toEqual([
+    'section:#editor-preview-a',
+    'section:#editor-preview-a',
+  ])
+})
+
+it.each([false, true])('leaves competing builds unidentified (repeated link: %s)', (repeat) => {
+  const { reading } = read(
+    [
+      group,
+      '- **Check** ' + preview + ' and ' + other,
+      pass,
+      ...(repeat ? [group, '- **Check** ' + other, pass] : []),
+      ...headings,
+    ],
+    delivery,
+  )
+  expect(reading.cases[0].attempts[0].build).toBeUndefined()
+})
+
+it.each([
+  ['Retest on ' + other, 'section:#editor-preview-b'],
+  ['Retest the save operation.', undefined],
+  ['Compare ' + preview + ' and ' + other, undefined],
+] as const)('keeps the earlier delivery separate from the instruction %s', (task, target) => {
+  const { reading } = read(
+    [group, '- **Check** ' + preview, pass, ...headings],
+    delivery + '\n- **Next action** `now` ' + task,
+  )
+  expect(reading.currentBuild).toBe(target)
+  expect(reading.cases[0].attempts[0].build).toBe('section:#editor-preview-a')
+  expect(reading.builds.map((b) => b.id)).toContain('section:#editor-preview-a')
+})
+
+it('suppresses the disputed decision but preserves other scopes', () => {
+  const { record, reading } = read([
+    group,
+    check,
+    pass,
+    '- **Decision** `selected` `id=first` `replaces=save` First.',
+    '- **Decision** `selected` `id=second` `replaces=save` Second.',
+    '- **Decision** `selected` `id=open` `scope=opening` Open.',
+    '  - **Case** `opened` The file opens.',
+  ])
+  expect(record.diagnostics.map((d) => d.code)).toEqual([
+    'competing-replacements',
+    'competing-replacements',
+  ])
+  expect(reading.cases.map((c) => c.id)).toEqual(['opened'])
+})
