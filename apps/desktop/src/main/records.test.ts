@@ -258,7 +258,7 @@ it.each([
 it('projects only the recorded Calendar observations and keeps a retry separate from a hold', () => {
   const calendar = records('records').sort((a, b) => a.number.localeCompare(b.number))
   expect(calendar.filter(hasReviewHold).map((record) => record.number)).toEqual(['002'])
-  const [, agenda, travel, print, today, , week] = calendar.map(projectReading)
+  const [, agenda, travel, print, today, , week] = calendar.map((record) => projectReading(record))
   expect(agenda).toMatchObject({
     assessment: { line: 6, text: expect.stringMatching(/^A reader looking/) },
     implementation: [

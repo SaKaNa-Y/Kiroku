@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
-import type { RecordDetail, RecordSummary } from '../../shared/bridge'
-import { useRef } from 'react'
+import type { EvidenceCitation, RecordDetail, RecordSummary } from '../../shared/bridge'
+import Evidence from './Evidence'
+import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import Body from './Body'
@@ -8,13 +9,34 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
+  viewId: string
   detail: RecordDetail
   record: RecordSummary
   status: ReactNode
 }
 
-export default function RecordView({ detail, record, status }: Props) {
+export default function RecordView({ viewId, detail, record, status }: Props) {
   const { t } = useTranslation()
+  const [selected, setSelected] = useState<EvidenceCitation>()
+  const [showEvidence, setShowEvidence] = useState(false)
+  const recordTab = useRef<HTMLButtonElement>(null)
+  const choose = useCallback((item: EvidenceCitation) => {
+    setSelected(item)
+    setShowEvidence(true)
+  }, [])
+  function links(ids?: string[]) {
+    return ids?.map((id) => {
+      const item = detail.citations.find((c) => c.citationId === id)
+      return (
+        item && (
+          <Button className="open-citation" key={id} onClick={() => choose(item)}>
+            <span className="icon i-lucide-file-text" aria-hidden="true" />
+            {item.label || item.name}
+          </Button>
+        )
+      )
+    })
+  }
   const verification = useRef<HTMLHeadingElement>(null)
   const original = useRef<HTMLDivElement>(null)
   const marked = useRef<HTMLElement | null>(null)
@@ -35,69 +57,98 @@ export default function RecordView({ detail, record, status }: Props) {
     jump(target ?? original.current)
   }
 
+  const header = (
+    <header className="record-status">
+      <h1>{record.title || t('untitled')}</h1>
+      <div className="signals">
+        {status}
+        {record.archiveOutcome && <span>{t(`outcome.${record.archiveOutcome}`)}</span>}
+        {record.decisionPending && <span>{t('decisionPending')}</span>}
+        {record.reviewHold && (
+          <span className="hold">
+            <span className="icon i-lucide-circle-pause" aria-hidden="true" />
+            {t('reviewHold')}
+          </span>
+        )}
+      </div>
+      {nextActions.length > 0 && (
+        <div className="compact-next">
+          {nextActions[0].when === 'after-merge' ? t('waitingFor') : t('nextAction')} ·{' '}
+          {nextActions[0].text}
+        </div>
+      )}
+    </header>
+  )
   return (
     <>
-      <header className="record-status">
-        <h1>{record.title || t('untitled')}</h1>
-        <div className="signals">
-          {status}
-          {record.archiveOutcome && <span>{t(`outcome.${record.archiveOutcome}`)}</span>}
-          {record.decisionPending && <span>{t('decisionPending')}</span>}
-          {record.reviewHold && (
-            <span className="hold">
-              <span className="icon i-lucide-circle-pause" aria-hidden="true" />
-              {t('reviewHold')}
-            </span>
+      <div className="view-tabs">
+        <Button ref={recordTab} aria-pressed={!showEvidence} onClick={() => setShowEvidence(false)}>
+          <span aria-hidden="true" className="icon i-lucide-book-open" />
+          {t('recordTab')}
+        </Button>
+        <Button aria-pressed={showEvidence} onClick={() => setShowEvidence(true)}>
+          <span aria-hidden="true" className="icon i-lucide-file-text" />
+          {t('evidenceTab')}
+        </Button>
+      </div>
+      {showEvidence && (
+        <div
+          className="source-view"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.defaultPrevented) {
+              setShowEvidence(false)
+              recordTab.current?.focus()
+            }
+          }}
+        >
+          {header}
+          <Evidence viewId={viewId} detail={detail} selected={selected} choose={choose} />
+        </div>
+      )}
+      <article hidden={showEvidence} tabIndex={0}>
+        {header}
+        <div className="record-sections">
+          {assessment?.text && <p>{assessment.text}</p>}
+          {nextActions.map((action) => (
+            <div key={action.line} className="next-action">
+              <b>{action.when === 'after-merge' ? t('waitingFor') : t('nextAction')}</b>
+              <p>{action.text}</p>
+            </div>
+          ))}
+          <div className="shortcuts">
+            <Button onClick={() => jump(verification.current)}>
+              <span aria-hidden="true" className="icon i-lucide-list-checks" />
+              {t('verification')}
+            </Button>
+            <Button onClick={() => source(assessment?.line)}>
+              <span className="icon i-lucide-file-text" aria-hidden="true" />
+              {t('originalRecord')}
+            </Button>
+          </div>
+          {implementation.length > 0 && (
+            <div className="implementation">
+              <h2>{t('implementation')}</h2>
+              {implementation.map((item) => (
+                <p key={item.line}>
+                  {item.role && (
+                    <small>
+                      {item.role} · {item.ownership}
+                    </small>
+                  )}
+                  {item.text}
+                </p>
+              ))}
+            </div>
           )}
-        </div>
-        {nextActions.length > 0 && (
-          <div className="compact-next">
-            {nextActions[0].when === 'after-merge' ? t('waitingFor') : t('nextAction')} ·{' '}
-            {nextActions[0].text}
-          </div>
-        )}
-      </header>
-      <div className="record-sections">
-        {assessment?.text && <p>{assessment.text}</p>}
-        {nextActions.map((action) => (
-          <div key={action.line} className="next-action">
-            <b>{action.when === 'after-merge' ? t('waitingFor') : t('nextAction')}</b>
-            <p>{action.text}</p>
-          </div>
-        ))}
-        <div className="shortcuts">
-          <Button onClick={() => jump(verification.current)}>
-            <span aria-hidden="true" className="icon i-lucide-list-checks" />
+          <h2 ref={verification} tabIndex={-1}>
             {t('verification')}
-          </Button>
-          <Button onClick={() => source(assessment?.line)}>
-            <span className="icon i-lucide-file-text" aria-hidden="true" />
-            {t('originalRecord')}
-          </Button>
+          </h2>
+          <Verification links={links} reading={detail.reading} onSource={source} />
         </div>
-        {implementation.length > 0 && (
-          <div className="implementation">
-            <h2>{t('implementation')}</h2>
-            {implementation.map((item) => (
-              <p key={item.line}>
-                {item.role && (
-                  <small>
-                    {item.role} · {item.ownership}
-                  </small>
-                )}
-                {item.text}
-              </p>
-            ))}
-          </div>
-        )}
-        <h2 ref={verification} tabIndex={-1}>
-          {t('verification')}
-        </h2>
-        <Verification reading={detail.reading} onSource={source} />
-      </div>
-      <div ref={original} tabIndex={-1}>
-        <Body text={detail.text} />
-      </div>
+        <div ref={original} tabIndex={-1}>
+          <Body text={detail.text} citations={detail.citations} choose={choose} />
+        </div>
+      </article>
     </>
   )
 }

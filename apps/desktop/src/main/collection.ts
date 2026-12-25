@@ -1,4 +1,10 @@
-import type { CollectionView, ImportReport, Progress, ProjectDeclaration } from '../shared/bridge'
+import type {
+  CollectionView,
+  EvidenceCitation,
+  ImportReport,
+  Progress,
+  ProjectDeclaration,
+} from '../shared/bridge'
 import type { RecordFacts, RecordInput } from '../shared/records/facts'
 import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
@@ -14,7 +20,7 @@ export interface ActiveCollection {
   root: SourceRoot
   view: CollectionView
   inventory: ReturnType<typeof resolveInventory>
-  files: Map<string, { path: string; digest: string }>
+  files: Map<string, { path: string; digest: string; size: number; citations?: EvidenceCitation[] }>
 }
 
 const categories = ['findings', 'improvements', 'explorations', 'archive'] as const
@@ -172,9 +178,9 @@ async function scan(
     const batch = discovered.slice(i, i + batchSize)
     const inputs = await Promise.all(
       batch.map(async ({ path, directory, number }) => {
-        const { text, digest } = await read(path)
+        const { text, digest, size } = await read(path)
         const recordRef = randomUUID()
-        files.set(recordRef, { path, digest })
+        files.set(recordRef, { path, digest, size })
         return { recordRef, directory, number, text }
       }),
     )

@@ -54,6 +54,22 @@ export function registerImports(
   handle('getRecord', z.strictObject({ viewId: z.uuidv4(), recordRef: z.uuidv4() }), (input) =>
     workspace.getRecord(input),
   )
+  handle(
+    'openEvidence',
+    z.strictObject({
+      viewId: z.uuidv4(),
+      recordRef: z.uuidv4(),
+      target: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('citation'), citationId: z.uuidv4() }),
+        z.strictObject({
+          kind: z.literal('file'),
+          fileId: z.uuidv4(),
+          atCitationId: z.optional(z.uuidv4()),
+        }),
+      ]),
+    }),
+    (input) => workspace.openEvidence(input),
+  )
   contents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) workspace.reset()
   })

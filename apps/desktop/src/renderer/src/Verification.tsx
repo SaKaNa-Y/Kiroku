@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Attempt, Reading, VerificationCase } from '../../shared/bridge'
 import { useRef, useState } from 'react'
 import { Button } from '@base-ui/react/button'
@@ -5,6 +6,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
+  links: (ids?: string[]) => ReactNode
   reading: Reading
   onSource: (line: number) => void
 }
@@ -32,7 +34,7 @@ function Outcome({ status }: { status: string }) {
   )
 }
 
-function Observation({ attempt, reading, onSource }: Props & { attempt: Attempt }) {
+function Observation({ attempt, reading, onSource, links }: Props & { attempt: Attempt }) {
   const { t } = useTranslation()
   const build = reading.builds.find((b) => b.id === attempt.build)
   return (
@@ -41,6 +43,7 @@ function Observation({ attempt, reading, onSource }: Props & { attempt: Attempt 
         {build?.label ?? t('buildUnknown')} · {attempt.day} · {attempt.phase}
       </div>
       <p>{attempt.text}</p>
+      {links(attempt.citationIds)}
       {attempt.dispositions.map((d) => (
         <div key={d.line} className="disposition">
           <b>
@@ -50,6 +53,7 @@ function Observation({ attempt, reading, onSource }: Props & { attempt: Attempt 
           </b>
           <div>{[d.by, d.on].filter(Boolean).join(' · ')}</div>
           <p>{[d.reason, d.text].filter(Boolean).join(' · ')}</p>
+          {links(d.citationIds)}
         </div>
       ))}
       <Button className="original-check" onClick={() => onSource(attempt.line)}>
@@ -198,7 +202,10 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
                       {a.dispositions
                         .filter((d) => d.stage === 'review')
                         .map((d) => (
-                          <div key={d.line}>{[d.reason, d.text].filter(Boolean).join(' · ')}</div>
+                          <div key={d.line}>
+                            {[d.reason, d.text].filter(Boolean).join(' · ')}
+                            {props.links(d.citationIds)}
+                          </div>
                         ))}
                     </div>
                   ),

@@ -33,6 +33,7 @@ export function importBridge(
     },
     cancelImport: (...args) => invoke('cancelImport', ...args),
     listRecords: (...args) => invoke('listRecords', ...args),
+    openEvidence: (...args) => invoke('openEvidence', ...args),
     getRecord: (...args) => invoke('getRecord', ...args),
     onImportProgress(listener) {
       const forward = (_event: IpcRendererEvent, update: ImportProgress) => {

@@ -96,8 +96,21 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
   const event = { sender: contents, senderFrame: frame }
   const input = { importId: randomUUID() }
   const viewId = randomUUID()
+  const evidence = {
+    viewId,
+    recordRef: randomUUID(),
+    target: { kind: 'citation', citationId: randomUUID() },
+  }
+  const preview = handlers.get(channels.openEvidence)!
+  expect(
+    await preview(event as unknown as IpcMainInvokeEvent, {
+      ...evidence,
+      target: { ...evidence.target, path: 'private' },
+    }),
+  ).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
   for (const [channel, request] of [
     [channels.openCollection, input],
+    [channels.openEvidence, evidence],
     [channels.cancelImport, input],
     [channels.listRecords, { viewId, projectId: 'calendar' }],
     [channels.getRecord, { viewId, recordRef: randomUUID() }],

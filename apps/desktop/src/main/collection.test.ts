@@ -611,6 +611,9 @@ it('lists only summary fields and reads the exact original Markdown on demand', 
     data: {
       recordRef,
       text,
+      citations: expect.arrayContaining([
+        expect.objectContaining({ label: 'Review note', line: 24 }),
+      ]),
       diagnostics: [],
       reading: expect.objectContaining({
         cases: [

@@ -1,4 +1,11 @@
-import type { Attempt, Build, Reading, ReadingText, VerificationCase } from '../bridge'
+import type {
+  Attempt,
+  Build,
+  EvidenceCitation,
+  Reading,
+  ReadingText,
+  VerificationCase,
+} from '../bridge'
 import type { Citation, Field, RecordFacts, Result } from './facts'
 import { commitIdentity } from './fields'
 
@@ -6,7 +13,9 @@ function prose(field: Field): ReadingText {
   return { text: field.description ?? '', line: field.at.line }
 }
 
-function dispositions(result: Result): Attempt['dispositions'] {
+type CitationIds = (links: Citation[]) => string[]
+
+function dispositions(result: Result, ids?: CitationIds): Attempt['dispositions'] {
   if (result.status !== 'failed' && result.status !== 'blocked') return []
   const counts = new Map<string, number>()
   for (const { stage } of result.dispositions) {
@@ -16,7 +25,7 @@ function dispositions(result: Result): Attempt['dispositions'] {
     const { stage, action, reason, by, on } = entry
     if (!stage || !action || !reason) return []
     if (counts.get(stage) !== 1) return []
-    return [{ ...prose(entry), stage, action, reason, by, on }]
+    return [{ ...prose(entry), citationIds: ids?.(entry.links), stage, action, reason, by, on }]
   })
 }
 
@@ -135,7 +144,13 @@ function targets(record: RecordFacts) {
   return { current, identify }
 }
 
-export function projectReading(record: RecordFacts): Reading {
+export function projectReading(record: RecordFacts, citations: EvidenceCitation[] = []): Reading {
+  const byStart = new Map(citations.map((item) => [item.start, item]))
+  const ids: CitationIds = (links) =>
+    links.flatMap(({ at }) => {
+      const citation = byStart.get(at.start)
+      return citation?.end === at.end ? [citation.citationId] : []
+    })
   const cases = agreedCases(record)
   const { current, identify } = targets(record)
   const builds = new Map<string, Build>()
@@ -146,7 +161,7 @@ export function projectReading(record: RecordFacts): Reading {
     const identified = identify(check)
     for (const result of check.results) {
       if (!result.status) continue
-      const judgments = dispositions(result)
+      const judgments = dispositions(result, ids)
       const reviewHold = judgments.some(reviewHeld)
       for (const occurrence of result.resolvedCases) {
         const row = cases.get(occurrence.start)
@@ -155,6 +170,7 @@ export function projectReading(record: RecordFacts): Reading {
         row.reviewHold ||= reviewHold && (!current || current.id === identified?.id)
         row.attempts.push({
           line: result.at.line,
+          citationIds: ids([...check.links, ...result.links]),
           name: check.links[0]?.label,
           text: [check.description, result.description].filter(Boolean).join(' '),
           day: group.day,

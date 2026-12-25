@@ -8,10 +8,13 @@ import type {
 import type { RecordFacts } from '../shared/records/facts'
 import { projectReading, hasReviewHold } from '../shared/records/reading'
 import type { ActiveCollection, ParseBatch } from './collection'
+import type { Locate } from './evidence'
+import { evidenceDirectory, previewEvidence, selectCitation } from './evidence'
+import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { importCollection } from './collection'
 import { ImportFailure } from './declaration'
-import { authorizeRoot, readSourceFile } from './source'
+import { authorizeRoot, readBoundedFile, readSourceFile } from './source'
 
 const stopped = { status: 'error', error: { code: 'IMPORT_CANCELED' } } as const
 
@@ -46,7 +49,11 @@ export class Workspace {
   current?: ActiveCollection
   private task?: { id: string; controller: AbortController; scanning: boolean }
 
-  constructor(private readonly parse: ParseBatch) {}
+  constructor(
+    private readonly parse: ParseBatch,
+    private readonly locate: Locate = async (text, fragment) =>
+      (await import('../shared/records/heading')).findHeading(text, fragment),
+  ) {}
 
   async open(
     id: string,
@@ -110,8 +117,9 @@ export class Workspace {
       for (const project of active.inventory.projects) {
         const record = project.records.find((candidate) => candidate.recordRef === recordRef)
         if (record) {
-          const reading = projectReading(record)
-          return { status: 'ok', data: { recordRef, text, diagnostics, reading } }
+          const citations = (file.citations ??= evidenceDirectory(file.path, record.links))
+          const reading = projectReading(record, citations)
+          return { status: 'ok', data: { recordRef, text, diagnostics, reading, citations } }
         }
       }
       return invalid
@@ -122,6 +130,35 @@ export class Workspace {
         return { status: 'error', error: { code: 'RECORD_MISSING' } }
       if (code === 'EACCES') return { status: 'error', error: { code: 'ACCESS_DENIED' } }
       if (code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return stale
+      return { status: 'error', error: { code: 'INTERNAL' } }
+    }
+  }
+
+  openEvidence: ReaderApi['openEvidence'] = async ({ viewId, recordRef, target }) => {
+    const active = this.current
+    if (!active || active.view.viewId !== viewId) return stale
+    const file = active.files.get(recordRef)
+    if (!file?.citations) return invalid
+    const citation = selectCitation(file.citations, target)
+    if (!citation) return invalid
+    let missing: 'RECORD_MISSING' | 'EVIDENCE_MISSING' = 'RECORD_MISSING'
+    try {
+      const owner = await readBoundedFile(active.root, file.path, file.size)
+      if (
+        active !== this.current ||
+        !owner?.bytes ||
+        createHash('sha256').update(owner.bytes).digest('hex') !== file.digest
+      )
+        return stale
+      missing = 'EVIDENCE_MISSING'
+      const result = await previewEvidence(active.root, citation, target, this.locate)
+      return active === this.current ? result : stale
+    } catch (error) {
+      if (active !== this.current) return stale
+      const { code } = error as NodeJS.ErrnoException
+      if (code === 'ENOENT' || code === 'ENOTDIR')
+        return { status: 'error', error: { code: missing } }
+      if (code === 'EACCES') return { status: 'error', error: { code: 'ACCESS_DENIED' } }
       return { status: 'error', error: { code: 'INTERNAL' } }
     }
   }
