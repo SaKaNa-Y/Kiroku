@@ -79,11 +79,17 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
     jump(target ?? original.current)
   }
 
+  const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
     <header className="record-status">
       <h1>{record.title || t('untitled')}</h1>
       <div className="signals">
         {status}
+        {current && (
+          <span>
+            {t('currentBuild')} · {current.label}
+          </span>
+        )}
         {record.archiveOutcome && <span>{t(`outcome.${record.archiveOutcome}`)}</span>}
         {record.decisionPending && <span>{t('decisionPending')}</span>}
         {record.reviewHold && (

@@ -816,7 +816,11 @@ async function checkComparison(page, examples, rows) {
       '- **Reuse** `build=preview-b`',
       '  - `covers=single` `from=reminder-a`',
       '  - **Change** Only the settings label changed.',
-      '  - **Reason** The reminder logic, inputs and environment stayed the same.',
+      '  - **Reason** The reminder logic, inputs and environment stayed the same. [Scope](#scope)',
+      '',
+      '## Scope',
+      '',
+      'The test covers local events.',
       '',
     ].join('\n')
   await writeFile(reminder, scenario)
@@ -848,6 +852,16 @@ async function checkComparison(page, examples, rows) {
     .getByRole('button', { name: 'Calendar preview A', exact: true })
     .click()
   await page.locator('article h2:focus').filter({ hasText: 'Calendar preview A' }).waitFor()
+  await page.locator('.reuse-note').getByRole('button', { name: 'Scope' }).click()
+  await page.locator('article h2:focus').filter({ hasText: 'Scope' }).waitFor()
+  await page.getByRole('button', { name: /View Calendar preview A/ }).click()
+  await page.locator('.build-summary').filter({ hasText: 'Calendar preview A' }).waitFor()
+  assert.match(
+    await page.locator('article .record-status').innerText(),
+    /Current build · preview-b/,
+  )
+  await page.getByText('Return to current task').click()
+  await page.locator('.case-row').first().click()
   const comparison = join(root, '001-duplicate-reminder/comparison.md')
   await writeFile(
     reminder,
