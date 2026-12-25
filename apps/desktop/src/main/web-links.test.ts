@@ -12,6 +12,11 @@ it('accepts only absolute web destinations without authority credentials', () =>
   expect(webDestination('http://example.org/path?q=1#part')).toBe(
     'http://example.org/path?q=1#part',
   )
+  for (const suffix of ['?q=@team', '#@team']) {
+    const href = 'https://example.org/' + suffix
+    expect(webDestination('https://example.org' + suffix)).toBe(href)
+    expect(webDestination(href)).toBe(href)
+  }
   for (const raw of [
     'file:///etc',
     'javascript:alert(1)',

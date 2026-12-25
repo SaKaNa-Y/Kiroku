@@ -6,7 +6,7 @@ export function webDestination(raw: string) {
   if (!/^https?:\/\/[^/\\?#]/i.test(raw) || /[\\\p{Cc}]/u.test(raw)) return
   try {
     const target = new URL(raw)
-    if (target.username || target.password || raw.split('/')[2].includes('@')) return
+    if (target.username || target.password || /^https?:\/\/[^/?#]*@/i.test(raw)) return
     return target.href
   } catch {
     return
