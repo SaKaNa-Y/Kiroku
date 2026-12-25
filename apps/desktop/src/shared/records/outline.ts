@@ -1,0 +1,111 @@
+import type { Field, RecordFacts } from './facts'
+import type { EvidenceCitation, Reading } from '../bridge'
+
+type Purpose =
+  | 'background'
+  | 'decisions'
+  | 'implementation'
+  | 'verification'
+  | 'reviewEvidence'
+  | 'relatedWork'
+  | 'history'
+  | 'actions'
+
+export function isHistory(title: string) {
+  return /^\d{4}-\d\d-\d\d$|^Undated$/.test(title)
+}
+
+function label(field?: Field) {
+  if (field) return [...field.values, field.description].filter(Boolean).join(' · ')
+}
+
+// Use parsed ownership, never a filename or a phrase in the surrounding prose.
+export function projectOutline(record: RecordFacts) {
+  const purposes: Record<number, Purpose> = {}
+  const owners: Record<number, number> = {}
+  const localTargets = record.deliveries.flatMap(({ at, target }) =>
+    target?.url.startsWith('#')
+      ? [{ line: at.line, fragment: target.url.slice(1), label: target.label }]
+      : [],
+  )
+  function assign(field: Field | undefined, purpose: Purpose) {
+    if (!field) return
+    for (const link of field.links) {
+      purposes[link.at.start] = purpose
+      owners[link.at.start] = field.at.line
+    }
+  }
+  assign(record.assessment, 'background')
+  assign(record.options, 'decisions')
+  assign(record.work, 'implementation')
+  for (const entry of record.deliveries) assign(entry, 'implementation')
+  for (const entry of record.nextActions) assign(entry, 'actions')
+  for (const entry of record.decisions) {
+    assign(entry, 'decisions')
+    for (const row of entry.cases) assign(row, 'decisions')
+  }
+  for (const entry of record.reuses) assign(entry, 'verification')
+  for (const check of record.checks) {
+    assign(check, 'verification')
+    for (const result of check.results) {
+      assign(result, 'verification')
+      for (const ruling of result.dispositions) assign(ruling, 'reviewEvidence')
+    }
+  }
+  for (const link of record.links) {
+    const range = record.options?.at
+    if (range && link.at.start >= range.start && link.at.end <= range.end) {
+      purposes[link.at.start] = 'decisions'
+      owners[link.at.start] = range.line
+    }
+    purposes[link.at.start] ??= isHistory(link.at.section ?? '') ? 'history' : 'background'
+  }
+  const decisions = record.decisions.map(({ day, choice, at, description, id, effective }) => ({
+    day,
+    choice,
+    line: at.line,
+    text: description,
+    id,
+    effective,
+  }))
+  return {
+    purposes,
+    owners,
+    localTargets,
+    decisions,
+    priority: label(record.priority),
+    risk: label(record.risk),
+    archiveReason: record.archive?.description,
+    workFor: record.work?.decisionId,
+    options: record.options?.at,
+    recommendation: record.assessment?.recommendation,
+    scope: record.assessment?.scope,
+    headings: record.headings
+      .filter((h) => h.depth <= 2)
+      .map(({ text, at }) => ({ title: text, ...at })),
+    connections: record.links.filter((link) =>
+      /^https:\/\/github\.com\/[^/]+\/[^/]+\/(issues|pull|commit)\//i.test(link.url),
+    ),
+  }
+}
+
+export type Outline = ReturnType<typeof projectOutline>
+
+export function purposeOf(outline: Outline, item: EvidenceCitation): Purpose {
+  if (item.recordRef) return 'relatedWork'
+  return outline.purposes[item.start] ?? 'background'
+}
+
+type Action = Reading['nextActions'][number]
+
+export function actionGroups(actions: Action[], archived: boolean) {
+  return {
+    now: archived ? [] : actions.filter((action) => action.when === 'now'),
+    waiting: archived ? [] : actions.filter((action) => action.when === 'after-merge'),
+  }
+}
+
+export function actionPreview(actions: Action[], target?: number) {
+  const selected = actions.findIndex((item) => item.line === target)
+  return selected >= 4 ? [...actions.slice(0, 3), actions[selected]] : actions.slice(0, 4)
+}

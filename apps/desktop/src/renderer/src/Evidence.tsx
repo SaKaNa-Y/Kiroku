@@ -1,5 +1,6 @@
 import { ComparisonRead } from './Comparison'
 import { useContext } from 'react'
+import { purposeOf } from '../../shared/records/outline'
 import type {
   EvidenceCitation,
   EvidencePreview,
@@ -16,7 +17,9 @@ interface Props {
   viewId: string
   detail: RecordDetail
   selected?: EvidenceCitation
-  choose: (citation: EvidenceCitation) => void
+  choose: (citation: EvidenceCitation, whole?: boolean) => void
+  whole: boolean
+  reveal: (citation: EvidenceCitation) => void
 }
 
 type Reply = Awaited<ReturnType<ReaderApi['openEvidence']>>
@@ -61,6 +64,7 @@ function Document({
   viewId,
   recordRef,
   citation,
+  whole,
   warn,
   onHeading,
 }: {
@@ -69,6 +73,7 @@ function Document({
   viewId: string
   recordRef: string
   citation: EvidenceCitation
+  whole: boolean
 }) {
   const { t } = useTranslation()
   const observe = useContext(ComparisonRead)
@@ -81,16 +86,19 @@ function Document({
       const request = { viewId, recordRef }
       let result = await window.kiroku.openEvidence({
         ...request,
-        target: { kind: 'citation', citationId: citation.citationId },
+        target: whole
+          ? { kind: 'file', fileId: citation.fileId }
+          : { kind: 'citation', citationId: citation.citationId },
       })
       if (!current) return
-      observe(
-        citation.citationId,
-        result.status === 'ok' &&
-          result.data.kind !== 'details' &&
-          !!result.data.text.trim() &&
-          (!citation.fragment || (result.data.kind === 'markdown' && !!result.data.heading)),
-      )
+      if (!whole)
+        observe(
+          citation.citationId,
+          result.status === 'ok' &&
+            result.data.kind !== 'details' &&
+            !!result.data.text.trim() &&
+            (!citation.fragment || (result.data.kind === 'markdown' && !!result.data.heading)),
+        )
       const unavailableHeading =
         result.status === 'error' && result.error.code === 'PASSAGE_NOT_FOUND'
       if (unavailableHeading) {
@@ -121,7 +129,7 @@ function Document({
     return () => {
       current = false
     }
-  }, [viewId, recordRef, citation, retry, warn, onHeading, observe])
+  }, [viewId, recordRef, citation, whole, retry, warn, onHeading, observe])
   if (!reply) return <p role="status">{t('loadingRecords')}</p>
   if (reply.status === 'error') {
     const denied = reply.error.code === 'ACCESS_DENIED'
@@ -167,10 +175,11 @@ function Document({
   )
 }
 
-export default function Evidence({ detail, viewId, selected, choose }: Props) {
+export default function Evidence({ detail, viewId, selected, choose, whole, reveal }: Props) {
   const { t } = useTranslation()
   const [heading, onHeading] = useState('')
   const [warning, warn] = useState('')
+  const [byPurpose, setByPurpose] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [previousRecord, setPreviousRecord] = useState(detail.recordRef)
   if (previousRecord !== detail.recordRef) {
@@ -178,16 +187,33 @@ export default function Evidence({ detail, viewId, selected, choose }: Props) {
     onHeading('')
     warn('')
   }
+  const labels = {
+    actions: t('actions'),
+    reviewEvidence: t('reviewEvidence'),
+    history: t('history'),
+    verification: t('verification'),
+    decisions: t('decisions'),
+    background: t('background'),
+    relatedWork: t('relatedWork'),
+    implementation: t('implementation'),
+  }
   const files = new Map<string, EvidenceCitation[]>()
+  const lines = detail.text.split(/\r?\n/)
   for (const citation of detail.citations) {
-    const group = files.get(citation.fileId)
+    const key = byPurpose ? labels[purposeOf(detail.outline, citation)] : citation.fileId
+    const group = files.get(key)
     if (group) group.push(citation)
-    else files.set(citation.fileId, [citation])
+    else files.set(key, [citation])
   }
   const toggle = useRef<HTMLButtonElement>(null)
   function close() {
     setDrawer(false)
     toggle.current?.focus()
+  }
+  function open(item: EvidenceCitation, file = false) {
+    if (item !== selected || file !== whole) onHeading('')
+    choose(item, file)
+    if (drawer) close()
   }
   if (!files.size) return <p role="status">{t('noEvidence')}</p>
   return (
@@ -215,11 +241,29 @@ export default function Evidence({ detail, viewId, selected, choose }: Props) {
       </div>
       <div className="evidence-layout">
         <div className="evidence-files">
+          <div className="evidence-group-mode">
+            <Button aria-pressed={!byPurpose} onClick={() => setByPurpose(false)}>
+              {t('byFile')}
+            </Button>
+            <Button aria-pressed={byPurpose} onClick={() => setByPurpose(true)}>
+              {t('byPurpose')}
+            </Button>
+          </div>
           {Array.from(files, ([id, items]) => (
             <div key={id}>
               <b>
-                <span aria-hidden="true" className="icon i-lucide-file-text" />
-                {items[0].name}
+                {byPurpose ? (
+                  id
+                ) : (
+                  <Button
+                    className="file-entry"
+                    aria-current={whole && selected?.fileId === id}
+                    onClick={() => open(items[0], true)}
+                  >
+                    <span aria-hidden="true" className="icon i-lucide-file-text" />
+                    {items[0].path.split('/').slice(-2).join('/')}
+                  </Button>
+                )}
                 {warning === id && (
                   <span
                     className="icon hold i-lucide-triangle-alert"
@@ -228,26 +272,37 @@ export default function Evidence({ detail, viewId, selected, choose }: Props) {
                   />
                 )}
               </b>
-              {items.map((item) => (
-                <Button
-                  key={item.citationId}
-                  aria-current={item === selected}
-                  onClick={() => {
-                    if (item !== selected) onHeading('')
-                    choose(item)
-                    if (drawer) close()
-                  }}
-                >
-                  {warning === item.citationId && (
-                    <span
-                      className="icon hold i-lucide-triangle-alert"
-                      role="img"
-                      aria-label={t('previewUnavailable')}
-                    />
-                  )}
-                  {item.label || item.fragment || item.name}
-                </Button>
-              ))}
+              <details
+                open={byPurpose || items.some((c) => c.fileId === selected?.fileId)}
+                className="citation-list"
+              >
+                <summary>{t('citationCount', { count: items.length })}</summary>
+                {items.map((item) => (
+                  <div className="evidence-use" key={item.citationId}>
+                    <Button aria-current={!whole && item === selected} onClick={() => open(item)}>
+                      {(warning === item.citationId || (byPurpose && warning === item.fileId)) && (
+                        <span
+                          className="icon hold i-lucide-triangle-alert"
+                          role="img"
+                          aria-label={t('previewUnavailable')}
+                        />
+                      )}
+                      {item.label || item.fragment || item.name}
+                    </Button>
+                    <small>
+                      {byPurpose ? item.name : t(purposeOf(detail.outline, item))} ·{' '}
+                      {t('sourceLine', { line: item.line })}
+                    </small>
+                    <details>
+                      <summary>{t('contextExcerpt')}</summary>
+                      <p>{lines[item.line - 1]}</p>
+                    </details>
+                    <Button className="reveal-use" onClick={() => reveal(item)}>
+                      {t('showInRecord')}
+                    </Button>
+                  </div>
+                ))}
+              </details>
             </div>
           ))}
         </div>
@@ -256,7 +311,8 @@ export default function Evidence({ detail, viewId, selected, choose }: Props) {
             <Document
               onHeading={onHeading}
               warn={warn}
-              key={selected.citationId}
+              whole={whole}
+              key={whole ? selected.fileId : selected.citationId}
               viewId={viewId}
               recordRef={detail.recordRef}
               citation={selected}

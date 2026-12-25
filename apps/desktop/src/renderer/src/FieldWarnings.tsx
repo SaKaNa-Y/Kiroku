@@ -124,6 +124,13 @@ export function WarningMenu() {
   )
 }
 
+export function WarningBadge({ section }: { section: Section }) {
+  const { issues } = useContext(Context)!
+  const { t } = useTranslation()
+  const total = issues.filter((i) => sectionOf(i) === section).length
+  return total ? <small className="hold">{t('fieldCount', { total })}</small> : null
+}
+
 export function WarningSection({ section }: { section: Section }) {
   const { detail, issues, open, onDuplicate } = useContext(Context)!
   const { t } = useTranslation()
@@ -239,7 +246,19 @@ function Source({ active, close }: { active: ImportDiagnostic | null; close: () 
           }}
         />
       )}
-      <pre>
+      <pre
+        onCopy={(event) => {
+          if (!active) return
+          const selection = window.getSelection()
+          if (selection?.rangeCount !== 1) return
+          const range = selection.getRangeAt(0)
+          if (!event.currentTarget.contains(range.commonAncestorContainer)) return
+          const copy = range.cloneContents()
+          copy.querySelector('.inline-issue')?.remove()
+          event.clipboardData.setData('text/plain', copy.textContent ?? '')
+          event.preventDefault()
+        }}
+      >
         {!active ? (
           detail.text
         ) : (
