@@ -1,0 +1,67 @@
+.reader .divider {
+  position: relative;
+  align-self: stretch;
+  width: 8px;
+  flex: 0 0 8px;
+  margin: 0 -4px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  user-select: none;
+  --rail: transparent;
+  --grip: var(--sub);
+}
+.reader .divider::before,
+.reader .divider i {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  transition:
+    background 0.12s ease,
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+.reader .divider::before {
+  inset: 0 4px 0 3px;
+  background: var(--rail);
+}
+.reader .divider i {
+  width: 3px;
+  height: 32px;
+  background: var(--grip);
+  top: 50%;
+  left: 2px;
+  border-radius: 8px;
+  opacity: 0;
+  transform: translateY(-50%) scaleY(0.7);
+}
+.reader .divider:is(:hover, :focus-visible, [data-drag]) {
+  --rail: color-mix(in srgb, var(--sub) 60%, var(--line));
+}
+.reader .divider:is(:hover, :focus-visible, [data-drag]) i {
+  opacity: 1;
+  transform: translateY(-50%);
+}
+.reader .divider:focus-visible i {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+.reader .divider[data-drag] {
+  --rail: var(--sub);
+  --grip: var(--fg);
+  z-index: 5;
+}
+.reader .divider[data-drag] i {
+  transform: translateY(-50%) scale(1.3333, 1.25);
+}
+body:has(.divider[data-drag]) * {
+  user-select: none !important;
+  cursor: col-resize !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader .divider i,
+  .reader .divider::before {
+    transition: none;
+  }
+}

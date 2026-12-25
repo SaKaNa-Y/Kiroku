@@ -1,0 +1,127 @@
+.view-tabs .focus-toggle {
+  margin-left: auto;
+}
+.reader[data-focus='true'] .reading {
+  position: relative;
+}
+.reader[data-focus='true'] article {
+  padding-inline: 30px;
+  scroll-padding-top: 20px;
+}
+.reader[data-focus='true'] article :is(.record-status, .record-sections) {
+  margin: auto;
+  width: 100%;
+  max-width: 660px;
+  max-height: none;
+  position: static;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  container-type: normal;
+}
+.reader[data-focus='true'] article .record-status {
+  padding: 42px 0 24px;
+  gap: 15px;
+}
+.reader[data-focus='true'] article h1 {
+  font-size: 30px;
+  letter-spacing: -0.033em;
+  text-wrap: balance;
+  line-height: 1.2;
+}
+.reader[data-focus='true'] .record-sections {
+  font-size: 16px;
+  line-height: 1.68;
+}
+.reader[data-focus='true'] .record-chapter {
+  border: none;
+  padding: 20px 0 0;
+}
+.reader[data-focus='true'] .record-chapter > summary {
+  list-style: none;
+  cursor: text;
+}
+.reader[data-focus='true'] .record-chapter > summary b {
+  font-size: 20px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+.reader[data-focus='true'] .record-chapter > :not(summary) {
+  margin: 7px 0 0;
+}
+.reader[data-focus='true'] .record-sections > .shortcuts + .shortcuts {
+  display: none;
+}
+.outline-position {
+  z-index: 5;
+}
+.outline-popup {
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 8px 22px #0002;
+}
+.outline {
+  width: 175px;
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+  padding: 4px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.outline strong {
+  color: var(--fg);
+  display: block;
+  margin-bottom: 12px;
+  font-weight: 580;
+}
+.outline button {
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  line-height: 20px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line);
+}
+.outline button[aria-current='location'] {
+  font-weight: 560;
+  color: var(--fg);
+  border-color: currentColor;
+}
+.outline button:hover {
+  background: var(--plate);
+}
+@media (width >= 900px) {
+  .reader[data-focus='true'] article {
+    padding-right: max(220px, calc((100vw - 540px) / 2));
+  }
+  .view-tabs aside {
+    position: absolute;
+    right: max(22px, calc((100vw - 1000px) / 2));
+    top: 82px;
+    z-index: 1;
+  }
+}
+@media (width >= 680px) and (width < 900px) {
+  .reader[data-focus='true'] article {
+    padding-right: 56px;
+  }
+  .view-tabs .outline-trigger {
+    position: absolute;
+    top: 90px;
+    right: 12px;
+    flex-direction: column;
+    gap: 9px;
+    height: auto;
+    z-index: 1;
+  }
+  .outline-trigger i {
+    width: 14px;
+    height: 2px;
+    background: var(--line);
+  }
+  .outline-trigger i[data-current='true'] {
+    background: var(--fg);
+  }
+}

@@ -55,6 +55,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
   assert.deepEqual(await page.evaluate(() => Object.keys(window.kiroku)), [
     'getSystemLanguage',
+    'getLayout',
+    'saveLayout',
     'listConnections',
     'disconnectCollection',
     'resumeCollection',
@@ -70,6 +72,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'onCollectionChanged',
     'onWatchStatus',
     'onImportProgress',
+    'preferences',
+    'onPreferences',
   ])
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
   assert.equal(language.ok, true)
@@ -85,6 +89,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   const dropdown = page.getByRole('combobox')
   async function choose(name) {
     await dropdown.click()
+    await page.locator('[role=option]:focus').waitFor()
     await page.getByRole('option', { name }).click()
   }
   await choose(/^English$/)
@@ -252,6 +257,11 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     )
   const [cache] = await cacheDirectories(profile, true)
   await waitForCache(cache, 8)
+  const divider = page.getByRole('separator', { name: 'Results width' })
+  await divider.press('ArrowRight')
+  assert.equal(await divider.getAttribute('aria-valuenow'), '258')
+  await divider.dblclick()
+  assert.equal(await divider.getAttribute('aria-valuenow'), '250')
   await checkVerification(page, resize, rows, sidebar, examples)
   await checkRefresh(page, examples, agenda, sidebar, resize, application)
   await checkFieldWarnings(page, examples, rows)
@@ -281,7 +291,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.keyboard.press('Escape')
   await toggle.and(page.locator(':focus')).waitFor()
   assert.equal(await article.evaluate((element) => element.scrollTop), position)
-  await page.getByRole('button', { name: 'Findings', exact: true }).click()
+  await page.getByRole('button', { name: 'Results', exact: true }).click()
   await agenda.click()
   await resize(920)
   await sidebar.waitFor()
@@ -482,6 +492,11 @@ async function checkLateReplies(application, page) {
     await page.locator('.rows button').click()
     await page.locator('article [role=status]').waitFor()
     await pending.evaluate((replies, index) => replies[index].promise.then(() => true), index)
+    if (index === 0) {
+      // The explicit sidebar choice survives opening another collection.
+      await page.getByRole('navigation').waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: '切换侧边栏' }).click()
+    }
     if (index < 2) await page.getByRole('button', { name: '返回项目列表' }).click()
   }
   await pending.evaluate(async (replies) => (await replies[2].promise)('Current visit'))
@@ -527,7 +542,12 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   const tab = verification.getByRole('tab', { selected: true })
   await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
   assert.match(await verification.innerText(), /Review on hold · Attempt 1/)
-  for (const width of [650, 1200, 920]) {
+  await page.locator('.focus-toggle').click()
+  await page.locator('.outline').waitFor()
+  await page.locator('.rows').waitFor({ state: 'hidden' })
+  await page.keyboard.press('Escape')
+  await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
+  for (const width of [1200, 800, 650, 1200, 920]) {
     await resize(width)
     await tab.press('ArrowLeft')
     await tab.filter({ hasText: 'Failed' }).waitFor()
@@ -549,6 +569,16 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   const preview = page.locator('.evidence-pane')
   await preview.locator('h2[data-cited]').waitFor()
   assert.equal(await preview.locator('h2[data-cited]').innerText(), 'Review note')
+  const index = page.locator('.results[data-index=true]')
+  await index.getByRole('button', { name: /002.*agenda/ }).hover()
+  await page
+    .locator('.record-peek')
+    .getByText(/agenda jumps/)
+    .waitFor()
+  await page.getByRole('button', { name: 'Show record titles' }).click()
+  await page.getByRole('separator', { name: 'Results width' }).waitFor()
+  await page.locator('.title-toggle').click()
+  await index.waitFor()
   assert.match(await preview.locator('p[data-cited]').innerText(), /hold review/)
   for (const label of ['first run', 'compact retry']) {
     const files = preview.getByRole('button', { name: 'Files', exact: true })
@@ -601,7 +631,7 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   assert.match(await cases.last().innerText(), hold)
   assert.match(await reading.locator('header').innerText(), hold)
   await reading.locator('.checks > summary').click()
-  await page.locator('.view-tabs button').last().click()
+  await page.locator('.view-tabs').getByRole('button', { name: 'Evidence', exact: true }).click()
   const files = preview.getByRole('button', { name: 'Files', exact: true })
   if (await files.isVisible()) await files.click()
   await preview.getByRole('button', { name: 'By purpose' }).click()
@@ -640,7 +670,7 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
     .getByText(/Unknown · No agreed cases/)
     .waitFor()
   assert.match(await reading.locator('header').innerText(), /Decision pending/)
-  await page.locator('.view-tabs button').last().click()
+  await page.locator('.view-tabs').getByRole('button', { name: 'Evidence', exact: true }).click()
   assert.match(
     await page.locator('.source-view header').innerText(),
     /Which shortcut can a writer use/,
@@ -658,7 +688,7 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await sidebar.getByRole('button', { name: /Archived/ }).click()
   await rows.filter({ hasText: '008' }).click()
   await reading.locator('header').filter({ hasText: 'Unresolved' }).waitFor()
-  await page.locator('.view-tabs button').last().click()
+  await page.locator('.view-tabs').getByRole('button', { name: 'Evidence', exact: true }).click()
   assert.match(
     await page.locator('.source-view header').innerText(),
     /Unresolved.*no live platform feed/s,
@@ -1560,5 +1590,50 @@ test(
     await page.locator('.code-tip').waitFor({ state: 'hidden' })
     await blocks.last().locator('.code-plain:focus').waitFor()
     assert.deepEqual(requests, [])
+  },
+)
+
+test(
+  'restores normal window bounds, reader widths and preferences in one profile',
+  { timeout: 30000 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'kiroku-restore-'))
+    const profile = join(home, 'profile')
+    const start = () =>
+      _electron.launch({
+        executablePath: electron,
+        args: ['.'],
+        env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
+      })
+    let app = await start()
+    t.after(async () => {
+      await app.close()
+      await rm(home, { recursive: true, force: true })
+    })
+    const first = await app.firstWindow()
+    await first.getByRole('heading', { name: 'Kiroku' }).waitFor()
+    const readBounds = ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getNormalBounds()
+    const initial = await app.evaluate(readBounds)
+    assert.equal(initial.width, 920)
+    assert.equal(initial.height, 590)
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setBounds({ x: 70, y: 90, width: 600, height: 520 }),
+    )
+    const saved = await app.evaluate(readBounds)
+    assert.equal(saved.width, 600)
+    const panes = { sidebar: 190, results: 305, collapsed: true }
+    await first.evaluate(async (layout) => {
+      await window.kiroku.saveLayout(layout)
+      await window.kiroku.preferences({ kind: 'set', language: 'zh-Hans' })
+      await window.kiroku.preferences({ kind: 'set', appearance: 'dark' })
+    }, panes)
+    await app.close()
+    app = await start()
+    const next = await app.firstWindow()
+    await next.getByRole('heading', { name: 'Kiroku' }).waitFor()
+    assert.deepEqual(await app.evaluate(readBounds), saved)
+    assert.deepEqual(await next.evaluate(() => window.kiroku.getLayout()), panes)
+    assert.equal(await next.locator('html').getAttribute('lang'), 'zh-Hans')
+    assert.equal(await next.locator('html').getAttribute('data-theme'), 'dark')
   },
 )

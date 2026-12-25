@@ -1,3 +1,8 @@
+import { createPortal } from 'react-dom'
+import { PreviewCard } from '@base-ui/react/preview-card'
+import { Divider, ReadingContext, useLayout, useWindowWidth } from './ReaderLayout'
+import { fitPanes } from './panes'
+import type { CSSProperties } from 'react'
 import type { ReactNode } from 'react'
 import type { ReaderApi, RecordSummary, DuplicateRecord } from '../../shared/bridge'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
@@ -111,8 +116,6 @@ interface ReaderProps {
   project: ReactNode
   back: ReactNode
   menu: boolean
-  collapsed: boolean
-  setCollapsed: (value: boolean) => void
   settings: ReactNode
 }
 
@@ -125,12 +128,17 @@ export function Reader({
   project,
   back,
   menu,
-  collapsed,
-  setCollapsed,
   settings,
 }: ReaderProps) {
   const { t } = useTranslation()
   const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['listRecords']>>>()
+  const { saved, change, beforeMenu, beforeRefresh } = useLayout()
+  const width = useWindowWidth()
+  const [titles, setTitles] = useState(false)
+  const [source, setSource] = useState(false)
+  const [browsing, browse] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const rowsRef = useRef<HTMLDivElement>(null)
   const [folder, setFolder] = useState<Folder>('records')
   const [fragment, setFragment] = useState<string>()
   const [choice, setSelected] = useState<RecordSummary | undefined>(initialDuplicate)
@@ -160,7 +168,7 @@ export function Reader({
     else setPeek(open)
   }
   useEffect(() => {
-    if (!peek || menu) return
+    if (menu || (!peek && !focus && !browsing)) return
     if (focusOnOpen.current) {
       panel.current?.querySelector('button')?.focus()
       focusOnOpen.current = false
@@ -172,12 +180,22 @@ export function Reader({
         document.querySelector('[role="dialog"]')
       )
         return
-      if (panel.current?.contains(document.activeElement)) toggle.current?.focus()
-      reveal(false)
+      if (peek) {
+        if (panel.current?.contains(document.activeElement)) toggle.current?.focus()
+        reveal(false)
+      } else if (browsing) {
+        browse(false)
+        requestAnimationFrame(() =>
+          beforeMenu?.querySelector<HTMLButtonElement>('.back-results')?.focus(),
+        )
+      } else {
+        setFocus(false)
+        document.querySelector<HTMLButtonElement>('.focus-toggle')?.focus()
+      }
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [peek, menu])
+  }, [peek, menu, focus, browsing, beforeMenu])
   const follow = useCallback(
     (id: string, heading?: string) => {
       if (result?.status !== 'ok') return
@@ -212,14 +230,121 @@ export function Reader({
     explorations: t('explorations'),
     archive: t('archive'),
   }
-  const visible = peek || menu
+  const focusing = focus && !!selected
+  const compact = source && width >= 680 && !titles
+  const { wide, narrow, sidebar, results, maxSidebar, maxResults } = fitPanes(width, saved, compact)
+  const collapsed = !sidebar || focusing
+  const visible = collapsed && (peek || menu)
+  const position = selected ? rows.indexOf(selected) : -1
+  const reading = !!choice && (!browsing || !narrow)
+  const titleLabel = titles ? t('showNumbers') : t('showTitles')
+  const resultsButton = useRef<HTMLButtonElement>(null)
+  if (!narrow && browsing) browse(false)
+  if (!collapsed && peek) setPeek(false)
+  useEffect(() => {
+    if (!collapsed) window.clearTimeout(timer.current)
+  }, [collapsed])
+  useEffect(() => {
+    if (!selected || focusing) return
+    rowsRef.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [compact, selected, focusing])
+  function selectRow(record: RecordSummary, fromList = true) {
+    setFragment(undefined)
+    if (record !== selected) {
+      setSource(false)
+      setTitles(false)
+    }
+    setSelected(record)
+    browse(false)
+    reveal(false)
+    if (narrow && fromList) requestAnimationFrame(() => resultsButton.current?.focus())
+  }
+  function showResults() {
+    browse(true)
+    requestAnimationFrame(() => {
+      const item = rowsRef.current?.querySelector<HTMLButtonElement>('[aria-current=true]')
+      item?.focus({ preventScroll: true })
+      item?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+  const mode = {
+    focus: focusing,
+    toggleFocus() {
+      setFocus(!focusing)
+      reveal(false)
+    },
+    showEvidence: source,
+    setShowEvidence: useCallback((open: boolean) => {
+      setSource(open)
+      if (!open) setTitles(false)
+    }, []),
+    sidebarOpen: visible,
+  }
   return (
     <section
       className="reader"
       data-collapsed={collapsed}
       data-peek={visible}
-      data-reading={!!choice}
+      data-reading={reading}
+      data-focus={focusing}
+      style={{ '--sidebar': saved.sidebar + 'px', '--list': results + 'px' } as CSSProperties}
     >
+      {beforeMenu &&
+        createPortal(
+          <>
+            <Button
+              ref={toggle}
+              aria-label={t('toggleNavigation')}
+              title={t('toggleNavigation')}
+              onClick={() => {
+                if (wide && !focusing) {
+                  change({ collapsed: !collapsed })
+                  reveal(false)
+                } else {
+                  focusOnOpen.current = !peek
+                  reveal(!peek)
+                }
+              }}
+            >
+              <span className="icon i-lucide-panel-left" aria-hidden="true" />
+            </Button>
+
+            {narrow && reading && selected && !focusing && (
+              <Button ref={resultsButton} className="back-results" onClick={showResults}>
+                <span className="icon i-lucide-chevron-left" aria-hidden="true" />
+                {t('resultsNav')}
+              </Button>
+            )}
+          </>,
+          beforeMenu,
+        )}
+      {beforeRefresh &&
+        narrow &&
+        reading &&
+        position >= 0 &&
+        !focusing &&
+        createPortal(
+          <>
+            <span aria-live="polite">
+              {t('resultPosition', { position: position + 1, total: rows.length })}
+            </span>
+            <Button
+              disabled={position === 0}
+              aria-label={t('previousResult')}
+              onClick={() => selectRow(rows[position - 1], false)}
+            >
+              <span className="icon i-lucide-arrow-up" aria-hidden="true" />
+            </Button>
+            <Button
+              disabled={position === rows.length - 1}
+              aria-label={t('nextResult')}
+              onClick={() => selectRow(rows[position + 1], false)}
+            >
+              <span className="icon i-lucide-arrow-down" aria-hidden="true" />
+            </Button>
+          </>,
+          beforeRefresh,
+        )}
       <div
         className="edge"
         onMouseEnter={() => reveal(true, 250)}
@@ -248,6 +373,10 @@ export function Reader({
               aria-current={folder === key}
               onClick={() => {
                 if (peek) toggle.current?.focus()
+                setSource(false)
+                setTitles(false)
+                setFocus(false)
+                browse(false)
                 setFolder(key)
                 setSelected(undefined)
                 reveal(false)
@@ -263,32 +392,25 @@ export function Reader({
           {settings}
         </footer>
       </nav>
-      <div className="results">
+      {!collapsed && <Divider pane="sidebar" value={sidebar} limit={maxSidebar} />}
+      <div className="results" data-index={compact}>
         <header>
-          <Button
-            ref={toggle}
-            aria-label={t('toggleNavigation')}
-            title={t('toggleNavigation')}
-            onClick={() => {
-              if (window.matchMedia('(min-width: 900px)').matches) {
-                setCollapsed(!collapsed)
-                reveal(false)
-              } else {
-                focusOnOpen.current = !peek
-                reveal(!peek)
-              }
-            }}
-          >
-            <span className="icon i-lucide-panel-left" aria-hidden="true" />
-          </Button>
           <h2>{labels[folder]}</h2>
-          {choice && (
-            <Button className="return-list" onClick={() => setSelected(undefined)}>
-              <span className="icon i-lucide-arrow-left" aria-hidden="true" />
-              {labels[folder]}
+          {result?.status === 'ok' && <span>{rows.length}</span>}
+          {source && !narrow && (
+            <Button
+              className="title-toggle"
+              aria-label={titleLabel}
+              title={titleLabel}
+              aria-expanded={titles}
+              onClick={() => setTitles(!titles)}
+            >
+              <span
+                aria-hidden="true"
+                className={titles ? 'icon i-lucide-chevrons-left' : 'icon i-lucide-list'}
+              />
             </Button>
           )}
-          {result?.status === 'ok' && <span>{rows.length}</span>}
         </header>
         {!result ? (
           <p role="status">{t('loadingRecords')}</p>
@@ -297,98 +419,172 @@ export function Reader({
         ) : !rows.length ? (
           <p role="status">{t('noRecords')}</p>
         ) : (
-          <div className="rows" key={folder}>
-            {rows.map((record) => (
+          <div
+            className="rows"
+            ref={rowsRef}
+            key={folder}
+            onKeyDown={(event) => {
+              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+              const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+              const i = buttons.findIndex((b) => b === event.target)
+              if (i < 0) return
+              event.preventDefault()
+              buttons[
+                event.key === 'Home'
+                  ? 0
+                  : event.key === 'End'
+                    ? buttons.length - 1
+                    : i + (event.key === 'ArrowDown' ? 1 : -1)
+              ]?.focus()
+            }}
+          >
+            {compact ? (
+              <PreviewCard.Root<RecordSummary>>
+                {({ payload }) => (
+                  <>
+                    {rows.map((record) => (
+                      <PreviewCard.Trigger
+                        key={record.recordRef}
+                        payload={record}
+                        render={<button type="button" />}
+                        delay={260}
+                        closeDelay={100}
+                        aria-current={selected === record}
+                        aria-label={[
+                          record.number,
+                          t(`kind.${record.type}`),
+                          record.title || t('untitled'),
+                          t(`assessment.${record.assessment}`),
+                          record.reviewHold && t('reviewHold'),
+                          record.decisionPending && t('decisionPending'),
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                        onClick={() => selectRow(record)}
+                      >
+                        {record.number}
+                      </PreviewCard.Trigger>
+                    ))}
+                    <PreviewCard.Portal>
+                      <PreviewCard.Positioner side="right" sideOffset={12} className="peek-pos">
+                        <PreviewCard.Popup className="record-peek">
+                          {payload && <Row record={payload} />}
+                        </PreviewCard.Popup>
+                      </PreviewCard.Positioner>
+                    </PreviewCard.Portal>
+                  </>
+                )}
+              </PreviewCard.Root>
+            ) : (
+              rows.map((record) => (
+                <Button
+                  key={record.recordRef}
+                  aria-current={selected === record}
+                  onClick={() => selectRow(record)}
+                >
+                  <Row record={record} />
+                </Button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+      {!focusing && !narrow && !compact && (
+        <Divider pane="results" value={results} limit={maxResults} />
+      )}
+      <ReadingContext.Provider value={mode}>
+        <div className="reading">
+          {selected ? (
+            <Detail
+              fragment={fragment}
+              follow={follow}
+              onDuplicate={(item) => {
+                setFragment(undefined)
+                if (item.projectId !== projectId) switchProject(item)
+                else {
+                  setFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
+                  setSelected(item.record)
+                }
+              }}
+              key={selected.uuid ?? selected.recordRef}
+              viewId={listedView}
+              record={selected}
+            />
+          ) : choice && result?.status === 'ok' ? (
+            <div className="missing-record" role="status">
+              <span className="i-lucide-file-question-mark" aria-hidden="true" />
+              <p>
+                {choice.number} · {choice.title || t('untitled')}
+              </p>
+              <b>{ambiguous ? t('ambiguousRecord') : t('lostRecord')}</b>
+              <p>{ambiguous ? t('ambiguousReason') : t('lostReason')}</p>
+              <Button onClick={refresh}>{t('refreshAgain')}</Button>
               <Button
-                key={record.recordRef}
-                aria-current={selected === record}
+                className="return-list"
                 onClick={() => {
-                  setFragment(undefined)
-                  setSelected(record)
-                  reveal(false)
+                  setSelected(undefined)
+                  setSource(false)
+                  setFocus(false)
                 }}
               >
-                <Status record={record} />
-                <span
-                  className="row-title"
-                  onMouseEnter={({ currentTarget: el }) => {
-                    el.title = el.scrollHeight > el.clientHeight ? el.textContent : ''
-                  }}
-                >
-                  {record.title || t('untitled')}
-                </span>
-                {record.duplicateUuid && (
-                  <small className="hold">
-                    <span className="icon i-lucide-triangle-alert" aria-hidden="true" />
-                    {t('duplicateId')}
-                  </small>
-                )}
-                {record.archiveOutcome && (
-                  <small>
-                    <span aria-hidden="true" className="icon i-lucide-archive" />
-                    {t(`outcome.${record.archiveOutcome}`)}
-                  </small>
-                )}
-                {record.conflict && (
-                  <small className="hold">
-                    <span aria-hidden="true" className="icon i-lucide-triangle-alert" />
-                    {t('conflict')}
-                  </small>
-                )}
-                {record.reviewHold && (
-                  <small className="hold">
-                    <span aria-hidden="true" className="icon i-lucide-circle-pause" />
-                    {t('reviewHold')}
-                  </small>
-                )}
-                {record.decisionPending && (
-                  <small>
-                    <span aria-hidden="true" className="icon i-lucide-clock" />
-                    {t('decisionPending')}
-                  </small>
-                )}
+                {t('backRecords')}
               </Button>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="reading">
-        {selected ? (
-          <Detail
-            fragment={fragment}
-            follow={follow}
-            onDuplicate={(item) => {
-              setFragment(undefined)
-              if (item.projectId !== projectId) switchProject(item)
-              else {
-                setFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
-                setSelected(item.record)
-              }
-            }}
-            key={selected.uuid ?? selected.recordRef}
-            viewId={listedView}
-            record={selected}
-          />
-        ) : choice && result?.status === 'ok' ? (
-          <div className="missing-record" role="status">
-            <span className="i-lucide-file-question-mark" aria-hidden="true" />
-            <p>
-              {choice.number} · {choice.title || t('untitled')}
-            </p>
-            <b>{ambiguous ? t('ambiguousRecord') : t('lostRecord')}</b>
-            <p>{ambiguous ? t('ambiguousReason') : t('lostReason')}</p>
-            <Button onClick={refresh}>{t('refreshAgain')}</Button>
-            <Button className="return-list" onClick={() => setSelected(undefined)}>
-              {t('backRecords')}
-            </Button>
-          </div>
-        ) : (
-          <div className="placeholder">
-            <span className="i-lucide-book-open" aria-hidden="true" />
-            {rows.length ? t('selectRecord') : labels[folder]}
-          </div>
-        )}
-      </div>
+            </div>
+          ) : (
+            <div className="placeholder">
+              <span className="i-lucide-book-open" aria-hidden="true" />
+              {rows.length ? t('selectRecord') : labels[folder]}
+            </div>
+          )}
+        </div>
+      </ReadingContext.Provider>
     </section>
+  )
+}
+
+function Row({ record }: { record: RecordSummary }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <Status record={record} />
+      <span
+        className="row-title"
+        onMouseEnter={({ currentTarget: el }) => {
+          el.title = el.scrollHeight > el.clientHeight ? el.textContent : ''
+        }}
+      >
+        {record.title || t('untitled')}
+      </span>
+      {record.duplicateUuid && (
+        <small className="hold">
+          <span className="icon i-lucide-triangle-alert" aria-hidden="true" />
+          {t('duplicateId')}
+        </small>
+      )}
+      {record.archiveOutcome && (
+        <small>
+          <span aria-hidden="true" className="icon i-lucide-archive" />
+          {t(`outcome.${record.archiveOutcome}`)}
+        </small>
+      )}
+      {record.conflict && (
+        <small className="hold">
+          <span aria-hidden="true" className="icon i-lucide-triangle-alert" />
+          {t('conflict')}
+        </small>
+      )}
+      {record.reviewHold && (
+        <small className="hold">
+          <span aria-hidden="true" className="icon i-lucide-circle-pause" />
+          {t('reviewHold')}
+        </small>
+      )}
+      {record.decisionPending && (
+        <small>
+          <span aria-hidden="true" className="icon i-lucide-clock" />
+          {t('decisionPending')}
+        </small>
+      )}
+    </>
   )
 }

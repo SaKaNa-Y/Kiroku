@@ -1,3 +1,5 @@
+import { usePassage } from './usePassage'
+import { Divider, useLayout } from './ReaderLayout'
 import { ComparisonRead } from './Comparison'
 import { useContext } from 'react'
 import { purposeOf } from '../../shared/records/outline'
@@ -218,6 +220,8 @@ function Document({
       current = false
     }
   }, [viewId, recordRef, citation, whole, retry, warn, onHeading, observe])
+  const documentRoot = useRef<HTMLDivElement>(null)
+  usePassage(documentRoot, reply?.status === 'ok' ? reply.data.kind : undefined)
   if (!reply) return <p role="status">{t('loadingRecords')}</p>
   if (reply.status === 'error') {
     const denied = reply.error.code === 'ACCESS_DENIED'
@@ -268,7 +272,12 @@ function Document({
           {t('sectionMissing', { section: citation.fragment ?? citation.label })}
         </div>
       )}
-      <div key={unresolved ? 'missing' : reply.data.kind} className="document" tabIndex={0}>
+      <div
+        key={unresolved ? 'missing' : reply.data.kind}
+        className="document"
+        ref={documentRoot}
+        tabIndex={0}
+      >
         <Preview key={reply.data.kind === 'image' ? loadedView : 'text'} preview={reply.data} />
       </div>
     </>
@@ -283,6 +292,20 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
   // A refresh replaces IPC IDs. Only a new navigation should reset the document.
   const [navigation, setNavigation] = useState(0)
   const [drawer, setDrawer] = useState(false)
+  const { hidden, setHidden, files: fileWidth } = useLayout()
+  const pane = useRef<HTMLDivElement>(null)
+  const fileList = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!pane.current) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width >= 740) setDrawer(false)
+    })
+    observer.observe(pane.current)
+    return () => observer.disconnect()
+  }, [detail])
+  useLayoutEffect(() => {
+    if (drawer) fileList.current?.querySelector('button')?.focus()
+  }, [drawer])
   const [previousRecord, setPreviousRecord] = useState(detail.recordRef)
   if (previousRecord !== detail.recordRef) {
     setPreviousRecord(detail.recordRef)
@@ -324,15 +347,25 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
   return (
     <div
       className="evidence-pane"
+      ref={pane}
       data-open={drawer}
       onKeyDown={(e) => {
-        if (drawer && e.key === 'Escape') {
+        if (drawer && !e.defaultPrevented && e.key === 'Escape') {
           e.preventDefault()
           close()
         }
       }}
     >
       <div className="evidence-tools">
+        <Button
+          className="files-wide"
+          aria-label={hidden ? t('showFiles') : t('hideFiles')}
+          aria-expanded={!hidden}
+          onClick={() => setHidden(!hidden)}
+        >
+          <span className="icon i-lucide-panel-left" aria-hidden="true" />
+          {t('files')}
+        </Button>
         <Button ref={toggle} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>
           <span className="icon i-lucide-panel-left" aria-hidden="true" />
           {t('files')}
@@ -344,8 +377,8 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
           </span>
         )}
       </div>
-      <div className="evidence-layout">
-        <div className="evidence-files">
+      <div className="evidence-layout" data-hidden={hidden}>
+        <div className="evidence-files" ref={fileList} style={{ width: fileWidth }}>
           <div className="evidence-group-mode">
             <Button aria-pressed={!byPurpose} onClick={() => setByPurpose(false)}>
               {t('byFile')}
@@ -411,7 +444,8 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
             </div>
           ))}
         </div>
-        <div className="evidence-preview">
+        <Divider pane="files" value={fileWidth} />
+        <div className="evidence-preview" inert={drawer}>
           {selected ? (
             <Document
               onHeading={onHeading}

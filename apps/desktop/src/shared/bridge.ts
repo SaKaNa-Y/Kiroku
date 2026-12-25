@@ -1,12 +1,21 @@
+import type { PreferenceBridge } from './preferences'
 import type { Outline } from './records/outline'
 import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
 import type { Language } from './language'
 
+export const layoutChannel = 'kiroku:layout'
+export interface ReaderLayout {
+  sidebar: number
+  results: number
+  collapsed: boolean
+}
 export const languageChannel = 'kiroku:system-language'
 
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
 
-export interface DesktopBridge extends ImportApi, ReaderApi {
+export interface DesktopBridge extends ImportApi, ReaderApi, PreferenceBridge {
+  getLayout: () => Promise<ReaderLayout>
+  saveLayout: (layout: ReaderLayout) => Promise<void>
   getSystemLanguage: () => Promise<LanguageResult>
 }
 
