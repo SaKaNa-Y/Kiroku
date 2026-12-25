@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
@@ -169,6 +169,49 @@ it('observes a newly declared folder after an incomplete checkout and ignores un
     expect(revoked).toBe(current.view.viewId)
   } finally {
     workspace.reset()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 12000)
+
+it('watches the same directory that the importer accepts on case-insensitive volumes', async ({
+  skip,
+}) => {
+  const root = await mkdtemp(join(tmpdir(), 'kiroku-case-'))
+  const workspace = new Workspace(async (batch) => batch.map((input) => parseRecord(input)))
+  const notify = vi.fn()
+  workspace.watch = new CollectionWatch(notify)
+  try {
+    const folder = join(root, 'Travel/findings/001-plan')
+    await mkdir(folder, { recursive: true })
+    if (!(await stat(join(root, 'travel')).catch(() => undefined))) return skip()
+    await writeFile(
+      join(root, 'Records.json'),
+      JSON.stringify({
+        type: 'records',
+        schemaVersion: 1,
+        id: 'one',
+        projects: [{ id: 'one', path: 'travel' }],
+      }),
+    )
+    const file = join(folder, 'record.md')
+    await writeFile(file, '# Plan')
+    await workspace.open('open', async () => root, silent)
+    const id = workspace.current!.view.viewId
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(id), { timeout: 3000 })
+    workspace.watch.consume()
+    notify.mockClear()
+    await writeFile(file, '# New plan')
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(id), { timeout: 3000 })
+    workspace.watch.consume()
+    notify.mockClear()
+    await rm(join(root, 'Travel'), { recursive: true })
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(id), { timeout: 3000 })
+    workspace.watch.consume()
+    notify.mockClear()
+    await rm(join(root, 'Records.json'))
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(id), { timeout: 3000 })
+  } finally {
+    await workspace.watch.close()
     await rm(root, { recursive: true, force: true })
   }
 }, 12000)
