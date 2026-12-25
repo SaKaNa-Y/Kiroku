@@ -11,6 +11,10 @@ const panes = z.strictObject({
   results: width(200, 420),
   collapsed: z.boolean(),
 })
+const request = z.union([
+  z.strictObject({ kind: z.literal('read') }),
+  z.strictObject({ kind: z.literal('save'), panes }),
+])
 const bounds = z.strictObject({
   x: z.int32(),
   y: z.int32(),
@@ -61,6 +65,21 @@ export class LayoutStore {
   }
   get panes() {
     return this.state.panes
+  }
+
+  async handle(...args: unknown[]) {
+    const input = request.safeParse(args[0])
+    if (args.length !== 1 || !input.success)
+      return { status: 'error', error: { code: 'INVALID_REQUEST' } } as const
+    if (input.data.kind === 'save') {
+      if (!this.writable) return { status: 'error', error: { code: 'ACCESS_DENIED' } } as const
+      try {
+        await this.savePanes(input.data.panes)
+      } catch {
+        return { status: 'error', error: { code: 'INTERNAL' } } as const
+      }
+    }
+    return { status: 'ok', data: this.panes } as const
   }
 
   savePanes(value: ReaderLayout) {

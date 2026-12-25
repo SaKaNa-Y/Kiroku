@@ -8,12 +8,13 @@ export function fitPanes(
   width: number,
   layout: { collapsed: boolean; sidebar: number; results: number },
   index: boolean,
+  heldResults?: number,
 ) {
   const wide = width >= 900
   const narrow = width < 680
   const sidebar = wide && !layout.collapsed ? layout.sidebar : 0
   const maxResults = Math.min(panes.results.max, width - sidebar - 400)
-  const results = index ? 64 : Math.min(maxResults, layout.results)
+  const results = index ? 64 : Math.min(maxResults, heldResults ?? layout.results)
   return {
     wide,
     narrow,

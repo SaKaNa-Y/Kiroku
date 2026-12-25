@@ -6,11 +6,15 @@ export function trackLayout(window: BrowserWindow, entry: string, store: LayoutS
   const contents = window.webContents
   contents.ipc.handle(layoutChannel, (event, ...args) => {
     const frame = event.senderFrame
-    if (frame && !frame.detached && frame === contents.mainFrame && frame.url === entry) {
-      if (args.length === 1 && args[0] === 'read') return store.panes
-      if (args.length === 2 && args[0] === 'save') return store.savePanes(args[1])
-    }
-    throw new Error('Invalid layout request')
+    if (
+      !frame ||
+      frame.detached ||
+      event.sender !== contents ||
+      frame !== contents.mainFrame ||
+      frame.url !== entry
+    )
+      return { status: 'error', error: { code: 'ACCESS_DENIED' } }
+    return store.handle(...args)
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   const save = () => {

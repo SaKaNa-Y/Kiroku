@@ -53,3 +53,22 @@ it.each(['{', '{"version":2}'])(
     expect(await readFile(path, 'utf8')).toBe(text)
   },
 )
+
+it('returns bounded layout errors for invalid requests and failed writes', async () => {
+  const store = new LayoutStore(join(await profile(), 'missing'))
+  expect(await store.handle({ kind: 'save', panes: { ...store.panes, sidebar: 0 } })).toEqual({
+    status: 'error',
+    error: { code: 'INVALID_REQUEST' },
+  })
+  expect(await store.handle({ kind: 'read' }, 'extra')).toMatchObject({
+    error: { code: 'INVALID_REQUEST' },
+  })
+  expect(await store.handle({ kind: 'save', panes: { ...store.panes, sidebar: 200 } })).toEqual({
+    status: 'error',
+    error: { code: 'INTERNAL' },
+  })
+  expect(await store.handle({ kind: 'read' })).toMatchObject({
+    status: 'ok',
+    data: { sidebar: 160 },
+  })
+})

@@ -32,3 +32,11 @@ it('keeps the index fixed while titles leave room for reading', () => {
   })
   expect(fitPanes(900, { ...saved, results: 320 }, false).maxSidebar).toBe(180)
 })
+
+it('holds the visible list during sidebar adjustments without replacing the preferred width', () => {
+  const saved = { collapsed: false, sidebar: 280, results: 420 }
+  const held = fitPanes(900, saved, false).results
+  const moved = { ...saved, sidebar: 272 }
+  expect(fitPanes(900, moved, false, held)).toMatchObject({ sidebar: 272, results: 220 })
+  expect(fitPanes(1200, moved, false).results).toBe(420)
+})

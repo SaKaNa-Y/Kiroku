@@ -4,10 +4,18 @@ import { languageChannel, layoutChannel } from '../shared/bridge'
 import { preferenceBridge } from './preferences'
 import { importBridge } from './imports'
 
+async function layout(...args: unknown[]) {
+  try {
+    return await ipcRenderer.invoke(layoutChannel, ...args)
+  } catch {
+    return { status: 'error', error: { code: 'IPC_FAILURE' } }
+  }
+}
+
 const bridge: DesktopBridge = {
   getSystemLanguage: (...args) => ipcRenderer.invoke(languageChannel, ...args),
-  getLayout: () => ipcRenderer.invoke(layoutChannel, 'read'),
-  saveLayout: (layout) => ipcRenderer.invoke(layoutChannel, 'save', layout),
+  getLayout: (...args) => layout({ kind: 'read' }, ...args),
+  saveLayout: (panes, ...extra) => layout({ kind: 'save', panes }, ...extra),
   ...importBridge(ipcRenderer),
   ...preferenceBridge(ipcRenderer),
 }

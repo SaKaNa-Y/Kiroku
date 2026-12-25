@@ -232,7 +232,15 @@ export function Reader({
   }
   const focusing = focus && !!selected
   const compact = source && width >= 680 && !titles
-  const { wide, narrow, sidebar, results, maxSidebar, maxResults } = fitPanes(width, saved, compact)
+  const [heldResults, holdResults] = useState<{ width: number; results: number }>()
+  if (heldResults && (heldResults.width !== width || compact || saved.collapsed))
+    holdResults(undefined)
+  const { wide, narrow, sidebar, results, maxSidebar, maxResults } = fitPanes(
+    width,
+    saved,
+    compact,
+    heldResults?.width === width ? heldResults.results : undefined,
+  )
   const collapsed = !sidebar || focusing
   const visible = collapsed && (peek || menu)
   const position = selected ? rows.indexOf(selected) : -1
@@ -392,7 +400,16 @@ export function Reader({
           {settings}
         </footer>
       </nav>
-      {!collapsed && <Divider pane="sidebar" value={sidebar} limit={maxSidebar} />}
+      {!collapsed && (
+        <Divider
+          pane="sidebar"
+          onAdjust={() => {
+            if (!compact) holdResults({ width, results })
+          }}
+          value={sidebar}
+          limit={maxSidebar}
+        />
+      )}
       <div className="results" data-index={compact}>
         <header>
           <h2>{labels[folder]}</h2>
@@ -490,7 +507,12 @@ export function Reader({
         )}
       </div>
       {!focusing && !narrow && !compact && (
-        <Divider pane="results" value={results} limit={maxResults} />
+        <Divider
+          pane="results"
+          onAdjust={() => holdResults(undefined)}
+          value={results}
+          limit={maxResults}
+        />
       )}
       <ReadingContext.Provider value={mode}>
         <div className="reading">

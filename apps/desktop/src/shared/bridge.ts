@@ -14,8 +14,8 @@ export const languageChannel = 'kiroku:system-language'
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
 
 export interface DesktopBridge extends ImportApi, ReaderApi, PreferenceBridge {
-  getLayout: () => Promise<ReaderLayout>
-  saveLayout: (layout: ReaderLayout) => Promise<void>
+  getLayout: () => Promise<Result<ReaderLayout, CommonError>>
+  saveLayout: (layout: ReaderLayout) => Promise<Result<ReaderLayout, CommonError>>
   getSystemLanguage: () => Promise<LanguageResult>
 }
 

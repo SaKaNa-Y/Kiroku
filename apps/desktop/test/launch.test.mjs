@@ -1632,7 +1632,10 @@ test(
     const next = await app.firstWindow()
     await next.getByRole('heading', { name: 'Kiroku' }).waitFor()
     assert.deepEqual(await app.evaluate(readBounds), saved)
-    assert.deepEqual(await next.evaluate(() => window.kiroku.getLayout()), panes)
+    assert.deepEqual(await next.evaluate(() => window.kiroku.getLayout()), {
+      status: 'ok',
+      data: panes,
+    })
     assert.equal(await next.locator('html').getAttribute('lang'), 'zh-Hans')
     assert.equal(await next.locator('html').getAttribute('data-theme'), 'dark')
   },

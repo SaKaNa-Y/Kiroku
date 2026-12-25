@@ -22,7 +22,7 @@ export function useReaderLayout() {
     void window.kiroku
       .getLayout()
       .then((layout) => {
-        if (current && !changed.current) setSaved(layout)
+        if (current && !changed.current && layout.status === 'ok') setSaved(layout.data)
       })
       .catch(() => {
         /* Use the default layout for this session. */
@@ -74,9 +74,10 @@ interface Props {
   pane: keyof typeof panes
   value: number
   limit?: number
+  onAdjust?: () => void
 }
 
-export function Divider({ pane, value, limit }: Props) {
+export function Divider({ pane, value, limit, onAdjust }: Props) {
   const { t } = useTranslation()
   const { change, setFiles } = useLayout()
   const { initial, min, max: cap } = panes[pane]
@@ -86,6 +87,7 @@ export function Divider({ pane, value, limit }: Props) {
   ]
   const drag = useRef<{ x: number; start: number; current?: number }>(null)
   function set(w: number, commit = true) {
+    onAdjust?.()
     if (pane === 'files') setFiles(w)
     else change({ [pane]: w }, commit)
   }
@@ -121,7 +123,7 @@ export function Divider({ pane, value, limit }: Props) {
         drag.current = null
         delete e.currentTarget.dataset.drag
       }}
-      onDoubleClick={() => set(initial)}
+      onDoubleClick={() => set(clamp(initial))}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 1 : 8
         const keys: Partial<Record<string, number>> = {
@@ -129,7 +131,7 @@ export function Divider({ pane, value, limit }: Props) {
           ArrowRight: clamp(value + step),
           Home: min,
           End: max,
-          Enter: initial,
+          Enter: clamp(initial),
         }
         const next = keys[e.key]
         if (typeof next === 'number') {
