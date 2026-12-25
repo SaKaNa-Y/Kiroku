@@ -111,21 +111,39 @@ export async function readSourceFile(root: SourceRoot, path: string, signal?: Ab
 const statFile = promisify(fstat)
 const readChunk = promisify(read)
 
+async function readRange(fd: number, start: number, length: number) {
+  const bytes = Buffer.alloc(length)
+  let offset = 0
+  while (offset < length) {
+    const { bytesRead } = await readChunk(fd, bytes, offset, length - offset, start + offset)
+    if (!bytesRead) return
+    offset += bytesRead
+  }
+  return bytes
+}
+
 // The native opener pins the root and excludes symlinks. Check exact spelling
 // too, since a case-insensitive volume can accept aliases the record never named.
-export async function readBoundedFile(root: SourceRoot, path: string, limit: number) {
+export async function readBoundedFile(
+  root: SourceRoot,
+  path: string,
+  limit: number,
+  overflow: 'details' | 'excerpt' = 'details',
+) {
   const { fd, identity } = await access(root, path, 'file')
   try {
     const before = await statFile(fd, { bigint: true })
     const size = Number(before.size)
-    const bytes = size <= limit ? Buffer.alloc(size) : undefined
-    if (bytes) {
-      let offset = 0
-      while (offset < size) {
-        const { bytesRead } = await readChunk(fd, bytes, offset, size - offset, offset)
-        if (!bytesRead) return
-        offset += bytesRead
-      }
+    let bytes, excerpt
+    if (size <= limit) {
+      bytes = await readRange(fd, 0, size)
+      if (!bytes) return
+    } else if (overflow === 'excerpt') {
+      const length = Math.floor(limit / 2)
+      const head = await readRange(fd, 0, length)
+      const tail = await readRange(fd, size - length, length)
+      if (!head || !tail) return
+      excerpt = { head, tail }
     }
     let parent = ''
     for (const part of path.split('/')) {
@@ -141,7 +159,7 @@ export async function readBoundedFile(root: SourceRoot, path: string, limit: num
       before.ctimeNs !== after.ctimeNs
     )
       return
-    return { size, bytes }
+    return { size, bytes, excerpt }
   } finally {
     await release(fd)
   }

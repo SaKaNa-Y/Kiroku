@@ -101,6 +101,19 @@ export function registerImports(
   handle('getRecord', z.strictObject({ viewId: z.uuidv4(), recordRef: z.uuidv4() }), (input) =>
     workspace.getRecord(input),
   )
+  const scope = { viewId: z.uuidv4(), recordRef: z.uuidv4() }
+  handle('revealEvidence', z.strictObject({ ...scope, fileId: z.uuidv4() }), (input) =>
+    workspace.revealEvidence(input),
+  )
+  handle(
+    'openWebLink',
+    z.strictObject({
+      ...scope,
+      fileId: z.optional(z.uuidv4()),
+      linkId: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
+    }),
+    (input) => workspace.openWebLink(input),
+  )
   handle(
     'openEvidence',
     z.strictObject({

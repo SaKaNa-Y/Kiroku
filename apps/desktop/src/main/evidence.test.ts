@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
@@ -10,10 +10,12 @@ import { Workspace } from './workspace'
 const calendar = resolve(import.meta.dirname, '../../../../examples/records/records')
 const owner = 'calendar/findings/002-lost-scroll-position/record.md'
 
-async function setup() {
+async function setup(attachments: string[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'kiroku-evidence-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await cp(calendar, root, { recursive: true })
+  for (const name of attachments)
+    await appendFile(join(root, owner), '\n\n[' + name + '](attachments/' + name + ')')
   const workspace = new Workspace(async (batch) => batch.map((input) => parseRecord(input)))
   await workspace.open(
     'calendar',
@@ -114,7 +116,7 @@ it('limits bytes before decoding and never treats source fallback as a missing p
     ['x'.repeat(65537), { kind: 'source' }],
     ['|'.repeat(4097), { kind: 'source' }],
     ['x'.repeat(262144), { kind: 'source' }],
-    ['x'.repeat(262145), { kind: 'details', reason: 'too-large' }],
+    ['x'.repeat(262145), { kind: 'excerpt' }],
     [Buffer.from([255]), { kind: 'details', reason: 'invalid-encoding' }],
   ] as const) {
     await writeFile(path, content)
@@ -166,4 +168,114 @@ it('does not disclose a case alias or follow a symlink through a parent director
   await rename(parent, parent + '-saved')
   await symlink(parent + '-saved', parent)
   expect(await preview()).toEqual({ status: 'error', error: { code: 'ACCESS_DENIED' } })
+})
+
+it('keeps two complete UTF-8 ranges around an unavailable passage and preserves the last failure', async () => {
+  const { preview, path } = await setup()
+  const head = 'Started\r\n'.padEnd(131071, 'a')
+  const tail = 'Failure\r\n'.padStart(131069, 'b')
+  await writeFile(path, head + '🚀\n## Review note\n🚀' + tail)
+  const reply = await preview()
+  expect(reply).toMatchObject({ status: 'ok', data: { kind: 'excerpt', head, tail } })
+  if (reply.status === 'ok') expect(reply.data).not.toHaveProperty('text')
+  await writeFile(path, Buffer.concat([Buffer.alloc(300000, 97), Buffer.from([0xc2])]))
+  expect(await preview()).toMatchObject({ data: { kind: 'details', reason: 'invalid-encoding' } })
+})
+
+it('keeps markup and logs inert and returns only details for unsupported or oversized files', async () => {
+  const names = ['view.svg', 'page.html', 'run.log', 'doc.pdf', 'large.png']
+  const { workspace, request, detail, root } = await setup(names)
+  const text = '<script>example()</script>\t\r\n\u001b[32m'
+  for (const name of names) {
+    const { path, citationId } = detail.citations.find((item) => item.name === name)!
+    const content = name === 'large.png' ? Buffer.alloc(8388609) : text
+    await writeFile(join(root, path), content)
+    const reply = await workspace.openEvidence({
+      ...request,
+      target: { kind: 'citation', citationId },
+    })
+    const reason =
+      name === 'doc.pdf' ? 'unsupported' : name === 'large.png' ? 'too-large' : undefined
+    if (reason)
+      expect(reply).toEqual({
+        status: 'ok',
+        data: { name, fileId: expect.any(String), size: content.length, kind: 'details', reason },
+      })
+    else expect(reply).toMatchObject({ data: { kind: 'source', text } })
+  }
+})
+
+it('only returns image bytes for a matching, structurally complete static raster', async () => {
+  const { workspace, request, detail, root } = await setup(['week.PNG', 'photo.jpg', 'chart.webp'])
+  async function open(name: string, bytes: Buffer) {
+    const { path, citationId } = detail.citations.find((item) => item.name === name)!
+    await writeFile(join(root, path), bytes)
+    const result = await workspace.openEvidence({
+      ...request,
+      target: { kind: 'citation', citationId },
+    })
+    if (result.status !== 'ok') throw new Error(result.error.code)
+    return result.data
+  }
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const webp = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64')
+  // One gray pixel with constant quantization and single-symbol Huffman tables.
+  const table = '01' + '00'.repeat(16)
+  const jpeg = Buffer.from(
+    'ffd8ffdb004300' +
+      '01'.repeat(64) +
+      'ffc0000b080001000101011100ffc4002600' +
+      table +
+      '10' +
+      table +
+      'ffda0008010100003f003fffd9',
+    'hex',
+  )
+  for (const [name, bytes, mime] of [
+    ['week.PNG', png, 'image/png'],
+    ['photo.jpg', jpeg, 'image/jpeg'],
+    ['chart.webp', webp, 'image/webp'],
+    [
+      'chart.webp',
+      Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64'),
+      'image/webp',
+    ],
+  ] as const) {
+    expect(await open(name, bytes)).toMatchObject({
+      kind: 'image',
+      mime,
+      width: 1,
+      height: 1,
+      bytes,
+    })
+    const truncated = await open(name, bytes.subarray(0, -1))
+    expect(truncated).toMatchObject({ kind: 'details', reason: 'invalid-image' })
+    expect(truncated).not.toHaveProperty('bytes')
+  }
+  expect(await open('photo.jpg', png)).toMatchObject({ reason: 'invalid-image' })
+  // A PNG animation control chunk before the first image.
+  const control = Buffer.from('000000086163544c0000000200000000f38d9370', 'hex')
+  expect(
+    await open('week.PNG', Buffer.concat([png.subarray(0, 33), control, png.subarray(33)])),
+  ).toMatchObject({ reason: 'animated' })
+  png[44] ^= 1
+  expect(await open('week.PNG', png)).toMatchObject({ reason: 'invalid-image' })
+  const animation = Buffer.concat([
+    webp.subarray(0, 12),
+    Buffer.from('565038580a00000002000000000000000000', 'hex'),
+    webp.subarray(12),
+  ])
+  animation.writeUInt32LE(animation.length - 8, 4)
+  expect(await open('chart.webp', animation)).toMatchObject({ reason: 'animated' })
+  animation[20] = 0
+  animation[24] = 1
+  expect(await open('chart.webp', animation)).toMatchObject({ reason: 'invalid-image' })
+  webp.writeUInt16LE(8193, 26)
+  expect(await open('chart.webp', webp)).toMatchObject({ reason: 'dimensions' })
+  webp.writeUInt16LE(4097, 26)
+  webp.writeUInt16LE(4096, 28)
+  expect(await open('chart.webp', webp)).toMatchObject({ reason: 'dimensions' })
 })

@@ -51,6 +51,8 @@ export function importBridge(
     cancelImport: (...args) => invoke('cancelImport', ...args),
     listRecords: (...args) => invoke('listRecords', ...args),
     openEvidence: (...args) => invoke('openEvidence', ...args),
+    revealEvidence: (...args) => invoke('revealEvidence', ...args),
+    openWebLink: (...args) => invoke('openWebLink', ...args),
     getRecord: (...args) => invoke('getRecord', ...args),
     onCacheRebuilt(listener) {
       const forward = () => listener()

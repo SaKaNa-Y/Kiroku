@@ -121,6 +121,8 @@ export const channels = {
   listRecords: 'kiroku:list-records',
   getRecord: 'kiroku:get-record',
   openEvidence: 'kiroku:open-evidence',
+  revealEvidence: 'kiroku:reveal-evidence',
+  openWebLink: 'kiroku:open-web-link',
 } as const
 
 export interface ImportApi {
@@ -239,11 +241,42 @@ export type EvidenceTarget =
   | { kind: 'citation'; citationId: string }
   | { kind: 'file'; fileId: string; atCitationId?: string }
 
+export interface WebRequest {
+  viewId: string
+  recordRef: string
+  fileId?: string
+  linkId: string
+}
+
+export interface WebLink {
+  start: number
+  end: number
+  href: string
+  request: WebRequest
+}
+
 export type HeadingLocation = { title: string; start: number; end: number; line: number }
 export type EvidencePreview = { fileId: string; name: string; size: number } & (
-  | { kind: 'markdown'; text: string; heading?: HeadingLocation }
+  | { kind: 'markdown'; webLinks?: WebLink[]; text: string; heading?: HeadingLocation }
   | { kind: 'source'; text: string }
-  | { kind: 'details'; reason: 'too-large' | 'invalid-encoding' }
+  | {
+      kind: 'image'
+      mime: 'image/png' | 'image/jpeg' | 'image/webp'
+      bytes: Uint8Array
+      width: number
+      height: number
+    }
+  | { kind: 'excerpt'; head: string; tail: string }
+  | {
+      kind: 'details'
+      reason:
+        | 'too-large'
+        | 'invalid-encoding'
+        | 'unsupported'
+        | 'invalid-image'
+        | 'animated'
+        | 'dimensions'
+    }
 )
 export type EvidenceError = RecordError | { code: 'EVIDENCE_MISSING' | 'PASSAGE_NOT_FOUND' }
 
@@ -254,6 +287,7 @@ export interface DuplicateRecord {
 }
 
 export interface RecordDetail {
+  webLinks?: WebLink[]
   outline: Outline
   duplicates?: DuplicateRecord[]
   citations: EvidenceCitation[]
@@ -267,6 +301,12 @@ type ViewError = CommonError | { code: 'STALE_VIEW' }
 type RecordError = ViewError | { code: 'RECORD_MISSING' }
 
 export interface ReaderApi {
+  revealEvidence(input: {
+    viewId: string
+    recordRef: string
+    fileId: string
+  }): Promise<Result<null, EvidenceError>>
+  openWebLink(input: WebRequest): Promise<Result<null, EvidenceError>>
   openEvidence(input: {
     viewId: string
     recordRef: string

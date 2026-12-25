@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import '@kiroku/github-sync'
 import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
-import { app, powerMonitor, BrowserWindow, dialog, session } from 'electron'
+import { app, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
 import { Connections } from './connections'
@@ -38,6 +38,26 @@ const entry = dev
 if (dev && (entry.protocol !== 'http:' || entry.hostname !== '127.0.0.1'))
   throw new Error('Expected a local renderer server')
 
+const readers = new WeakSet<Electron.WebContents>()
+
+async function canCopy(contents: Electron.WebContents) {
+  if (!readers.has(contents) || contents.isDestroyed() || !contents.isFocused()) return false
+  const frame = contents.mainFrame
+  if (frame.detached || frame.url !== entry.href) return false
+  // Read Chromium's transient activation without using the page's JS globals.
+  const active = await contents.executeJavaScriptInIsolatedWorld(1001, [
+    { code: 'navigator.userActivation.isActive' },
+  ])
+  return (
+    active === true &&
+    !contents.isDestroyed() &&
+    contents.isFocused() &&
+    !frame.detached &&
+    contents.mainFrame === frame &&
+    frame.url === entry.href
+  )
+}
+
 function createWindow() {
   const window = new BrowserWindow({
     title: 'Kiroku',
@@ -55,6 +75,7 @@ function createWindow() {
   })
 
   const contents = window.webContents
+  readers.add(contents)
   const parser = new ParserWorker(workerEntry)
   const cache = new ParseCache(profile, parser, connections, () => {
     if (contents.isDestroyed()) return
@@ -67,6 +88,8 @@ function createWindow() {
     (text, fragment) => parser.locate(text, fragment),
     connections,
     cache,
+    (text, preview) => parser.links(text, preview),
+    { reveal: (path) => shell.showItemInFolder(path), open: (url) => shell.openExternal(url) },
   )
   registerImports(
     contents,
@@ -135,7 +158,17 @@ else
     })
     const browser = session.defaultSession
     browser.setPermissionCheckHandler(() => false)
-    browser.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    browser.setPermissionRequestHandler((contents, permission, callback, details) => {
+      if (
+        permission !== 'clipboard-sanitized-write' ||
+        !details.isMainFrame ||
+        details.requestingUrl !== entry.href
+      ) {
+        callback(false)
+        return
+      }
+      void canCopy(contents).then(callback, () => callback(false))
+    })
     const assets = new URL('.', entry).href
     browser.webRequest.onBeforeRequest(({ url }, callback) => {
       const allowed =

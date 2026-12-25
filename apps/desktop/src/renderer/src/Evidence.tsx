@@ -11,6 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@base-ui/react/button'
 import { useTranslation } from 'react-i18next'
 import Body from './Body'
+import ImagePreview from './ImagePreview'
 import './evidence.css'
 
 interface Props {
@@ -24,8 +25,70 @@ interface Props {
 
 type Reply = Awaited<ReturnType<ReaderApi['openEvidence']>>
 
+function fileSize(bytes: number, language: string) {
+  const unit = bytes < 1024 ? 0 : bytes < 1024 ** 2 ? 1 : 2
+  return (
+    (bytes / 1024 ** unit).toLocaleString(language, { maximumFractionDigits: 1 }) +
+    ' ' +
+    ['B', 'KiB', 'MiB'][unit]
+  )
+}
+
+function Original({
+  stale,
+  viewId,
+  recordRef,
+  preview,
+}: {
+  viewId: string
+  recordRef: string
+  preview: EvidencePreview
+  stale: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string>()
+  const extension = /\.([a-z0-9]{1,16})$/i.exec(preview.name)?.[1].toUpperCase()
+  async function show() {
+    setPending(true)
+    setError(undefined)
+    const result = await window.kiroku.revealEvidence({ viewId, recordRef, fileId: preview.fileId })
+    if (result.status === 'error') setError(result.error.code)
+    setPending(false)
+  }
+  return (
+    <>
+      <div className="evidence-original">
+        <span title={preview.name}>{preview.name}</span>
+        {preview.kind !== 'image' && (
+          <small>
+            {extension ?? t('unknownFileType')} · {fileSize(preview.size, i18n.language)}
+          </small>
+        )}
+        <Button disabled={pending || stale} onClick={show}>
+          <span className="icon i-lucide-folder-search" aria-hidden="true" />
+          {t('showInFinder')}
+        </Button>
+      </div>
+      {error && (
+        <div role="alert" className="hold section-warning">
+          {error === 'ACCESS_DENIED'
+            ? t('accessDenied')
+            : error === 'RECORD_MISSING'
+              ? t('missingRecord')
+              : error === 'EVIDENCE_MISSING'
+                ? t('fileMissing')
+                : error === 'STALE_VIEW'
+                  ? t('changedRecord')
+                  : t('finderError')}
+        </div>
+      )}
+    </>
+  )
+}
+
 function Preview({ preview }: { preview: EvidencePreview }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const content = useRef<HTMLDivElement>(null)
   const positioned = useRef(false)
   const heading = preview.kind === 'markdown' ? preview.heading : undefined
@@ -44,22 +107,41 @@ function Preview({ preview }: { preview: EvidencePreview }) {
     if (!positioned.current) start.scrollIntoView({ block: 'center' })
     positioned.current = true
   }, [heading])
-  if (preview.kind === 'details')
+  if (preview.kind === 'details') {
+    const reasons = {
+      'too-large': t('largeEvidence'),
+      'invalid-encoding': t('invalidEvidence'),
+      unsupported: t('unsupportedEvidence'),
+      'invalid-image': t('invalidImage'),
+      animated: t('animatedImage'),
+      dimensions: t('imageDimensions'),
+    } as const
     return (
-      <p role="status">
-        {preview.reason === 'too-large' ? t('largeEvidence') : t('invalidEvidence')}
+      <p className="evidence-details" role="status">
+        {reasons[preview.reason]}
       </p>
     )
-  if (preview.kind === 'source')
+  }
+  if (preview.kind === 'image')
+    return <ImagePreview image={preview} size={fileSize(preview.size, i18n.language)} />
+  if (preview.kind === 'source' || preview.kind === 'excerpt')
     return (
-      <>
-        <p role="status">{t('evidenceSource')}</p>
-        <pre>{preview.text}</pre>
-      </>
+      <div className="evidence-source">
+        <p>{t('evidenceSource')}</p>
+        {preview.kind === 'excerpt' ? (
+          <>
+            <pre>{preview.head}</pre>
+            <p className="evidence-omission">{t('evidenceOmission')}</p>
+            <pre>{preview.tail}</pre>
+          </>
+        ) : (
+          <pre>{preview.text}</pre>
+        )}
+      </div>
     )
   return (
     <div ref={content}>
-      <Body text={preview.text} />
+      <Body text={preview.text} webLinks={preview.webLinks} />
     </div>
   )
 }
@@ -82,6 +164,7 @@ function Document({
   const { t } = useTranslation()
   const observe = useContext(ComparisonRead)
   const [reply, setReply] = useState<Reply>()
+  const [loadedView, setLoadedView] = useState('')
   const [retry, setRetry] = useState(0)
   const [unresolved, setUnresolved] = useState(false)
   useEffect(() => {
@@ -99,7 +182,7 @@ function Document({
         observe(
           citation.citationId,
           result.status === 'ok' &&
-            result.data.kind !== 'details' &&
+            'text' in result.data &&
             !!result.data.text.trim() &&
             (!citation.fragment || (result.data.kind === 'markdown' && !!result.data.heading)),
         )
@@ -126,6 +209,7 @@ function Document({
             : '',
         )
         setUnresolved(unavailableHeading)
+        setLoadedView(viewId)
         setReply(result)
       }
     }
@@ -167,13 +251,25 @@ function Document({
   }
   return (
     <>
+      <Original
+        key={loadedView}
+        stale={loadedView !== viewId}
+        viewId={loadedView}
+        recordRef={recordRef}
+        preview={reply.data}
+      />
+      {!whole && citation.fragment && reply.data.kind !== 'markdown' && (
+        <div className="hold section-warning" role="status">
+          {t('sectionUnverified', { section: citation.fragment })}
+        </div>
+      )}
       {unresolved && reply.data.kind === 'markdown' && (
         <div className="hold section-warning" role="status">
           {t('sectionMissing', { section: citation.fragment ?? citation.label })}
         </div>
       )}
       <div key={unresolved ? 'missing' : reply.data.kind} className="document" tabIndex={0}>
-        <Preview preview={reply.data} />
+        <Preview key={reply.data.kind === 'image' ? loadedView : 'text'} preview={reply.data} />
       </div>
     </>
   )
