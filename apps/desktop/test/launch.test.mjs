@@ -17,15 +17,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import electron from 'electron'
-import { _electron } from 'playwright-core'
+import { headed, launch as launchApp } from './launch.mjs'
 
 test('the built window runs offline in its own profile', { timeout: 45000 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'kiroku-test-'))
   const profile = join(home, 'profile')
-  const application = await _electron.launch({
-    executablePath: electron,
-    args: ['.'],
+  const application = await launchApp({
     env: {
       ...process.env,
       HOME: home,
@@ -87,6 +84,13 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     error: 'invalid-request',
   })
 
+  if (!headed) {
+    assert.deepEqual(await page.evaluate(() => window.kiroku.calendarExample({ action: 'open' })), {
+      status: 'error',
+      error: { code: 'ACCESS_DENIED' },
+    })
+    assert.equal(existsSync(join(home, 'Kiroku', 'examples')), false)
+  }
   const radio = (name) => page.getByRole('radio', { name, exact: true })
   const settings = page.getByRole('button', { name: /Settings|设置/ })
   await settings.click()
@@ -429,7 +433,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await checkLateReplies(application, page)
   assert.equal(
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
-    true,
+    headed,
   )
   await assert.rejects(
     application.evaluate(({ session }) => session.defaultSession.fetch('http://127.0.0.1:5173/')),
@@ -1335,9 +1339,7 @@ test(
         }),
       )
     }
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
+    const app = await launchApp({
       env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
     })
     t.after(async () => {
@@ -1445,9 +1447,7 @@ test(
       attachment('trace.md'),
       '# Trace\n\n[Notes](' + url + ') ![remote](https://example.org/remote.png)\n',
     )
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
+    const app = await launchApp({
       env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
     })
     t.after(async () => {
@@ -1604,9 +1604,7 @@ test(
     const home = await mkdtemp(join(tmpdir(), 'kiroku-restore-'))
     const profile = join(home, 'profile')
     const start = () =>
-      _electron.launch({
-        executablePath: electron,
-        args: ['.'],
+      launchApp({
         env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
       })
     let app = await start()
@@ -1655,9 +1653,7 @@ test(
     const marker = 'private-stack /Users/test/token=fictional'
     await mkdir(join(profile, 'workspace'), { recursive: true })
     await writeFile(path, marker)
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
+    const app = await launchApp({
       env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
     })
     t.after(async () => {
