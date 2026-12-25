@@ -47,7 +47,7 @@ export default function RecordView({
     : undefined
   const [whole, setWhole] = useState(false)
   const [target, setTarget] = useState<EvidenceCitation>()
-  const pendingReveal = useRef<EvidenceCitation | null>(null)
+  const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
   const [selected, setSelected] = useState<EvidenceCitation>()
   const [showEvidence, setShowEvidence] = useState(false)
@@ -72,6 +72,7 @@ export default function RecordView({
         follow(item.recordRef, item.fragment)
         return
       }
+      setPendingReveal(undefined)
       setWhole(file)
       setLost(false)
       setSelected(item)
@@ -107,19 +108,32 @@ export default function RecordView({
   const { assessment, nextActions } = detail.reading
   const { priority, risk } = detail.outline
   const archived = record.lifecycle === 'archived'
-  const first =
-    nextActions.find((item) => item.when === 'now') ??
-    nextActions.find((item) => item.when === 'after-merge')
+  const now = nextActions.find((item) => item.when === 'now')
+  const waiting = nextActions.find((item) => item.when === 'after-merge')
+  const summary = archived
+    ? [detail.outline.archiveReason]
+    : [
+        ...detail.outline.decisions
+          .filter((item) => item.effective && item.choice === 'pending')
+          .map((item) => item.text),
+        now && t('nextAction') + ' · ' + now.text,
+        waiting && t('waitingFor') + ' · ' + waiting.text,
+      ]
 
+  const activeHeading = useRef<string | undefined>(undefined)
+  function clearHeading() {
+    activeHeading.current = undefined
+    setMissing(undefined)
+  }
   function reveal(item: EvidenceCitation) {
-    pendingReveal.current = item
+    clearHeading()
+    setPendingReveal(item)
     setTarget(item)
     setShowEvidence(false)
   }
   useLayoutEffect(() => {
-    const item = pendingReveal.current
+    const item = pendingReveal
     if (!item || showEvidence) return
-    pendingReveal.current = null
     const selector = `[data-citation="${item.citationId}"]`
     const link =
       article.current?.querySelector<HTMLElement>('.checks .verification ' + selector) ??
@@ -133,25 +147,30 @@ export default function RecordView({
     link.dataset.marked = 'true'
     link.focus({ preventScroll: true })
     link.scrollIntoView({ block: 'center' })
-  }, [showEvidence])
+  }, [showEvidence, pendingReveal])
   const headingTarget = useCallback(
-    (fragment: string) => {
+    (fragment: string, navigate = true) => {
+      activeHeading.current = fragment
       const heading = findHeading(detail.text, fragment)
       const element =
         heading && original.current?.querySelector<HTMLElement>(`[data-heading="${heading.start}"]`)
       setMissing(element ? undefined : fragment)
-      if (!element) return
       marked.current?.removeAttribute('data-marked')
+      if (!element) return
       marked.current = element
       element.dataset.marked = 'true'
       element.tabIndex = -1
+      if (!navigate) return
       element.focus({ preventScroll: true })
       element.scrollIntoView({ block: 'center' })
     },
     [detail.text],
   )
+  const visited = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    if (fragment) headingTarget(fragment)
+    if (fragment && fragment !== visited.current) headingTarget(fragment)
+    else if (activeHeading.current) headingTarget(activeHeading.current, false)
+    visited.current = fragment
   }, [fragment, headingTarget])
 
   function jump(target: HTMLElement | null) {
@@ -159,6 +178,7 @@ export default function RecordView({
     target?.scrollIntoView({ block: 'start' })
   }
   function source(line?: number) {
+    clearHeading()
     const target = original.current?.querySelector<HTMLElement>(`[data-line="${line}"]`)
     marked.current?.removeAttribute('data-marked')
     if (target) {
@@ -169,6 +189,7 @@ export default function RecordView({
     jump(target ?? original.current)
   }
 
+  const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
     <header className="record-status">
       <h1>{record.title || t('untitled')}</h1>
@@ -185,6 +206,11 @@ export default function RecordView({
           </span>
         )}
         {record.conflict && <span className="hold">{t('conflict')}</span>}
+        {current && (
+          <span>
+            {t('currentBuild')} · {current.label}
+          </span>
+        )}
         {record.archiveOutcome && <span>{t(`outcome.${record.archiveOutcome}`)}</span>}
         {record.decisionPending && <span>{t('decisionPending')}</span>}
         {record.reviewHold && (
@@ -194,10 +220,13 @@ export default function RecordView({
           </span>
         )}
       </div>
-      {!archived && first && (
-        <div className="compact-next">
-          {first.when === 'after-merge' ? t('waitingFor') : t('nextAction')} · {first.text}
-        </div>
+      {summary.map(
+        (text, index) =>
+          text && (
+            <div className="compact-next" key={index}>
+              {text}
+            </div>
+          ),
       )}
     </header>
   )
@@ -208,7 +237,13 @@ export default function RecordView({
           <span aria-hidden="true" className="icon i-lucide-book-open" />
           {t('recordTab')}
         </Button>
-        <Button aria-pressed={showEvidence} onClick={() => setShowEvidence(true)}>
+        <Button
+          aria-pressed={showEvidence}
+          onClick={() => {
+            setPendingReveal(undefined)
+            setShowEvidence(true)
+          }}
+        >
           <span aria-hidden="true" className="icon i-lucide-file-text" />
           {t('evidenceTab')}
         </Button>
@@ -296,6 +331,7 @@ export default function RecordView({
                 </summary>
                 <WarningSection section="verification" />
                 <Verification
+                  revealId={pendingReveal?.citationId}
                   onHeading={headingTarget}
                   archived={archived}
                   links={links}

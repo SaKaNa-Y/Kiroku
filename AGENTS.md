@@ -5,33 +5,26 @@
 Use English for documentation, examples and source messages. Keep translations
 and their test expectations in the target language.
 
-## Local documentation
+## Roadmap
 
-The root \`docs/\` directory stays local. In a clean checkout, use the agreed
+The root `docs/` directory stays local. In a clean checkout, use the agreed
 task, the tracked README and the examples. Skip missing local guides.
 
 Before starting or resuming design, planning, prototyping or implementation,
-read \`docs/README.md\`, \`docs/roadmap.md\` and the relevant guides. Check settled
-decisions before asking about an open choice. Trace differences in prototypes
-or code first. Preserve agreed behavior unless the user changes it. Explain
-new evidence before reopening a decision.
+read `docs/design/roadmap.md` and the relevant linked design notes when
+available. Check earlier phases for decisions that still apply.
 
-Before the next question or the end of a discussion, update the guide that
-owns each change. Prefer an existing guide and link to it from other topics.
+Before each design question, separate settled behavior from the remaining
+choice. Ask only about the open part. If a prototype or implementation
+differs from the design, trace the discrepancy first. Preserve the agreed
+behavior unless the user changes it. If new evidence warrants revisiting a
+decision, explain what changed before asking.
 
-- Put feature behavior and interactions in \`docs/product/\`. Use \`docs/design.md\`
-  for conventions shared across features.
-- Put implementation details in \`docs/engineering/\` and significant architectural
-  trade-offs in \`docs/adr/\`.
-- Update \`docs/roadmap.md\` only when direction, milestones or phase progress
-  change. Keep unscheduled ideas in \`docs/backlog.md\` until they enter the plan.
-- Track task order and dependencies in \`docs/delivery/plan.md\`. Keep criteria,
-  build-specific results and remaining gaps in \`docs/delivery/acceptance.md\`.
-  Leave PR history in GitHub and Git. Keep temporary run artifacts out of docs.
-
-Fold resolved questions into the relevant section with the reasons that still
-matter. Distinguish observed behavior, first-release decisions, later plans
-and open choices. Check affected links and scope across guides before finishing.
+Before asking the next question or ending the discussion, update the local
+roadmap and affected design notes if available. Record decisions, changes of
+scope, future ideas and open questions. Move settled questions into decisions.
+Keep first-release commitments, later plans and options to revisit distinct.
+Check that the roadmap and linked notes agree on scope and what remains open.
 
 ## Research existing solutions first
 

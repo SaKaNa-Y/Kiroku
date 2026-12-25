@@ -109,6 +109,14 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
 
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
+  const duplicates = join(home, 'cross-project-duplicates')
+  await cp(join(examples, 'invalid/duplicate-id'), duplicates, { recursive: true })
+  await mkdir(join(duplicates, 'print'))
+  await rename(join(duplicates, 'calendar/improvements'), join(duplicates, 'print/improvements'))
+  const manifest = join(duplicates, 'records.json')
+  const collection = JSON.parse(await readFile(manifest, 'utf8'))
+  collection.projects.push({ id: 'example-print', path: 'print' })
+  await writeFile(manifest, JSON.stringify(collection))
   const aliases = join(home, 'aliases')
   const projects = [
     {
@@ -145,6 +153,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       null,
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'records'),
+      duplicates,
       join(examples, 'records'),
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'invalid/duplicate-id'),
@@ -192,7 +201,21 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await open.and(page.locator(':enabled')).waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
   assert.equal(await page.locator('.totals').count(), 0)
-  await open.click()
+  await openAndRecheck(open)
+  await page.locator('.project-row').filter({ hasText: 'calendar' }).click()
+  const badge = page.locator('.rows .hold')
+  assert.equal(await badge.evaluate((el) => getComputedStyle(el).color), 'rgb(237, 182, 117)')
+  await badge.click()
+  await page.locator('.field-warning button').filter({ hasText: '002' }).click()
+  await page.locator('article header h1').filter({ hasText: 'Add a city' }).waitFor()
+  await page.locator('.project-back').click()
+  const searchProject = page.locator('.project-search input')
+  await searchProject.fill('print')
+  await searchProject.press('Enter')
+  await badge.waitFor()
+  assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'false')
+  await page.locator('.collection-switch').click()
+  await openAndRecheck(open)
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
   await calendar.waitFor()
   await page.getByText('calendar · 8 records').waitFor()
@@ -285,6 +308,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .waitFor()
   assert.equal(await calendar.isVisible(), true)
   assert.equal(await body.isVisible(), true)
+  await refreshFromAnotherFile(page, examples)
+  assert.match(await page.getByRole('alert').innerText(), /version 2.*version 1/)
   await rows.first().click()
   await writeFile(
     join(examples, 'records/calendar/findings/002-lost-scroll-position/record.md'),
@@ -297,7 +322,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.getByText('example-workspace', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.collection-switch').click()
-  await open.click()
+  await openAndRecheck(open)
   await checkDuplicateWarnings(page, examples)
   await page.locator('.collection-switch').click()
   await open.click()
@@ -565,6 +590,19 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await cases.last().click()
   assert.match(await cases.last().innerText(), hold)
   assert.match(await reading.locator('header').innerText(), hold)
+  await reading.locator('.checks > summary').click()
+  await page.locator('.view-tabs button').last().click()
+  const files = preview.getByRole('button', { name: 'Files', exact: true })
+  if (await files.isVisible()) await files.click()
+  await preview.getByRole('button', { name: 'By purpose' }).click()
+  await preview
+    .locator('.evidence-use')
+    .filter({ hasText: 'Review note' })
+    .getByRole('button', { name: 'Show in Record' })
+    .click()
+  await verification.locator('[data-marked]').filter({ hasText: 'Review note' }).waitFor()
+  assert.equal(await cases.last().getAttribute('aria-expanded'), 'true')
+  assert.equal(await cases.first().getAttribute('aria-expanded'), 'false')
   await rows.filter({ hasText: '003' }).click()
   await page
     .locator('article .shortcuts')
@@ -585,14 +623,36 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
     await reading.locator('.implementation').innerText(),
     /Page header change.*Time zone label change/s,
   )
-  await checkPrintEvidence(page, resize, rows)
+  await checkPrintEvidence(page, resize, rows, examples)
   await rows.filter({ hasText: '005' }).click()
   await reading
     .locator('.checks > summary')
     .getByText(/Unknown · No agreed cases/)
     .waitFor()
   assert.match(await reading.locator('header').innerText(), /Decision pending/)
+  await page.locator('.view-tabs button').last().click()
+  assert.match(
+    await page.locator('.source-view header').innerText(),
+    /Which shortcut can a writer use/,
+  )
+  await page.locator('.view-tabs button').first().click()
+  await reading.getByRole('button', { name: 'Expand all' }).click()
+  const options = reading.locator('.record-chapter.decisions')
+  assert.match(await options.innerText(), /Use the T key.*Add a Today command/s)
+  await sidebar.getByRole('button', { name: /Explorations/ }).click()
+  await rows.filter({ hasText: '006' }).click()
+  await reading
+    .locator('.record-chapter.decisions > summary')
+    .filter({ hasText: 'No decision recorded' })
+    .waitFor()
   await sidebar.getByRole('button', { name: /Archived/ }).click()
+  await rows.filter({ hasText: '008' }).click()
+  await reading.locator('header').filter({ hasText: 'Unresolved' }).waitFor()
+  await page.locator('.view-tabs button').last().click()
+  assert.match(
+    await page.locator('.source-view header').innerText(),
+    /Unresolved.*no live platform feed/s,
+  )
   await rows.filter({ hasText: '007' }).click()
   await page
     .locator('article .shortcuts')
@@ -615,6 +675,18 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await sidebar.getByRole('button', { name: /Findings/ }).click()
 }
 
+// Wait for the new detail, not just the start of a scan.
+async function refreshFromAnotherFile(page, examples) {
+  const citation = page.locator('article [data-citation]').first()
+  const before = await citation.getAttribute('data-citation')
+  const file = join(examples, 'records/calendar/evidence/travel/README.md')
+  await writeFile(file, (await readFile(file, 'utf8')) + '\n')
+  await page.waitForFunction((id) => {
+    const next = document.querySelector('article [data-citation]')?.dataset.citation
+    return next && next !== id
+  }, before)
+}
+
 async function checkRefresh(page, examples, agenda, sidebar, resize, application) {
   const manifest = join(examples, 'records/records.json')
   const dir = join(examples, 'records/calendar/findings/002-lost-scroll-position')
@@ -634,7 +706,12 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
   await marked.waitFor()
   // A replaced attachment must update the open passage without a manual refresh.
-  await writeFile(report + '.tmp', markdown + '\nExternal save.\n')
+  await writeFile(
+    report + '.tmp',
+    markdown.replace('## Review note', 'Outside the citation.\n\n## Review note') +
+      '\nExternal save.\n' +
+      '\nExtra content.\n'.repeat(100),
+  )
   await rename(report + '.tmp', report)
   await preview
     .getByText(/External save/)
@@ -642,6 +719,16 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
     .waitFor()
   await marked.waitFor()
   assert.equal(await refresh.getAttribute('data-success'), 'false')
+  assert.equal(await preview.getByText('Outside the citation.').getAttribute('data-cited'), null)
+  const attachment = preview.locator('.document')
+  const position = await attachment.evaluate((el) => {
+    el.scrollTop = 1300
+    return el.scrollTop
+  })
+  assert.ok(position > 1000)
+  await refreshFromAnotherFile(page, examples)
+  await preview.locator('.evidence-tools').filter({ hasText: 'Review note' }).waitFor()
+  assert.equal(await attachment.evaluate((el) => el.scrollTop), position)
   await writeFile(report, markdown)
   await preview
     .getByText(/External save/)
@@ -807,7 +894,8 @@ async function checkFieldWarnings(page, examples, rows) {
     file,
     original
       .replace('covers=single', 'covers=recurring')
-      .replace('- **Assessment**', '\n**Assessment**'),
+      .replace('- **Assessment**', '\n**Assessment**') +
+      '\n[Report](../../evidence/travel/README.md)\n',
   )
   await refresh.click()
   await page.locator('.refresh-controls [data-success=true]').waitFor()
@@ -823,9 +911,65 @@ async function checkFieldWarnings(page, examples, rows) {
   await warning.getByRole('button').click()
   const source = page.locator('.warning-source')
   assert.match(await source.locator('mark').innerText(), /covers=recurring/)
+  await refreshFromAnotherFile(page, examples)
+  assert.match(await source.locator('mark').innerText(), /covers=recurring/)
+  const copied = await source.locator('pre').evaluate((el) => {
+    const selection = window.getSelection()
+    selection.selectAllChildren(el)
+    const clipboardData = new DataTransfer()
+    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }))
+    selection.removeAllRanges()
+    return clipboardData.getData('text/plain')
+  })
+  assert.equal(copied, await readFile(file, 'utf8'))
   await source.getByRole('button', { name: 'Previous warning' }).click()
   assert.match(await source.locator('mark').innerText(), /Assessment/)
   await source.getByRole('button', { name: 'Back to record' }).click()
+  await writeFile(
+    file,
+    original.replace(
+      'covers=single',
+      'covers=single,single`\n  - `passed` `covers=single` `errors=bad',
+    ),
+  )
+  await refresh.click()
+  await group.locator('summary').filter({ hasText: '2' }).waitFor()
+  await group
+    .locator('p')
+    .filter({ hasText: 'does not count toward any case' })
+    .waitFor({ state: 'attached' })
+  await group
+    .locator('p')
+    .filter({ hasText: 'ignored the invalid error count' })
+    .waitFor({ state: 'attached' })
+  const sentence = 'The reminder appears twice.'
+  await writeFile(
+    file,
+    original
+      .replace('## Current summary', sentence + '\n\n## Current summary')
+      .replace(/^- \*\*Assessment\*\*.*$/m, '- **Assessment** `unknown` ' + sentence)
+      .replace('`ours`', '`invalid-owner`')
+      .replace('`selected`', '`invalid-choice`'),
+  )
+  await refresh.click()
+  for (const [chapter, field] of [
+    ['decisions', 'Decision'],
+    ['implementation', 'Delivery'],
+  ]) {
+    await page.locator('.record-chapter.' + chapter + ' > summary .hold').waitFor()
+    await page.locator('.warning-count').click()
+    await page.locator('.warning-popup button').filter({ hasText: field }).first().click()
+    await page.locator('.record-chapter.' + chapter + '[open] .field-warning:focus').waitFor()
+  }
+  await page.locator('.record-chapter.background > summary').click()
+  assert.equal(
+    await page
+      .locator('.record-chapter.background')
+      .getByText(sentence, { exact: true })
+      .filter({ visible: true })
+      .count(),
+    1,
+  )
   await writeFile(file, original)
   await refresh.click()
   await page.locator('.warning-count').waitFor({ state: 'detached' })
@@ -859,7 +1003,11 @@ async function checkComparison(page, examples, rows) {
       '- **Reuse** `build=preview-b`',
       '  - `covers=single` `from=reminder-a`',
       '  - **Change** Only the settings label changed.',
-      '  - **Reason** The reminder logic, inputs and environment stayed the same.',
+      '  - **Reason** The reminder logic, inputs and environment stayed the same. [Scope](#scope)',
+      '',
+      '## Scope',
+      '',
+      'The test covers local events.',
       '',
     ].join('\n')
   await writeFile(reminder, scenario)
@@ -891,6 +1039,16 @@ async function checkComparison(page, examples, rows) {
     .getByRole('button', { name: 'Calendar preview A', exact: true })
     .click()
   await page.locator('article h2:focus').filter({ hasText: 'Calendar preview A' }).waitFor()
+  await page.locator('.reuse-note').getByRole('button', { name: 'Scope' }).click()
+  await page.locator('article h2:focus').filter({ hasText: 'Scope' }).waitFor()
+  await page.getByRole('button', { name: /View Calendar preview A/ }).click()
+  await page.locator('.build-summary').filter({ hasText: 'Calendar preview A' }).waitFor()
+  assert.match(
+    await page.locator('article .record-status').innerText(),
+    /Current build · preview-b/,
+  )
+  await page.getByText('Return to current task').click()
+  await page.locator('.case-row').first().click()
   const comparison = join(root, '001-duplicate-reminder/comparison.md')
   await writeFile(
     reminder,
@@ -932,7 +1090,7 @@ async function checkComparison(page, examples, rows) {
   assert.match(await row.innerText(), /Review on hold/)
 }
 
-async function checkPrintEvidence(page, resize, rows) {
+async function checkPrintEvidence(page, resize, rows, examples) {
   await resize(1320)
   const article = page.locator('article')
   const actions = article.locator('.next-action')
@@ -944,6 +1102,16 @@ async function checkPrintEvidence(page, resize, rows) {
     await delivery.getByRole('button', { name: label, exact: true }).click()
     await article.locator('.prose h2[data-marked]').filter({ hasText: label }).waitFor()
   }
+  const print = join(examples, 'records/calendar/improvements/004-print-time-zone/record.md')
+  const original = await readFile(print, 'utf8')
+  await writeFile(print, original.replace('## Time zone label change', '## Renamed label'))
+  await article.locator('.section-warning').filter({ hasText: 'time-zone-label-change' }).waitFor()
+  await writeFile(print, original)
+  await article
+    .locator('.prose h2[data-marked]')
+    .filter({ hasText: 'Time zone label change' })
+    .waitFor()
+  assert.equal(await article.locator('.section-warning').count(), 0)
   await delivery.locator('summary').click()
   const background = article.locator('details.background')
   await background.locator('summary').click()
@@ -954,6 +1122,10 @@ async function checkPrintEvidence(page, resize, rows) {
     const position = await article.evaluate((el) => el.scrollTop)
     await assessment.click()
     await pane.locator('h2[data-cited]').filter({ hasText: 'Printed itinerary' }).waitFor()
+    assert.match(
+      await page.locator('.source-view header').innerText(),
+      /Identify the pull request.*Once both.*build containing both/s,
+    )
     const files = pane.getByRole('button', { name: 'Files', exact: true })
     if (await files.isVisible()) await files.click()
     await pane.getByRole('button', { name: mode, exact: true }).click()
@@ -990,12 +1162,42 @@ async function checkPrintEvidence(page, resize, rows) {
   await related.getByRole('button', { name: 'print check', exact: true }).click()
   await article.locator('h2[data-marked]').filter({ hasText: 'Calendar print build C' }).waitFor()
   assert.match(await article.locator('header').innerText(), /Resolved/)
+  await article.evaluate((el) => {
+    el.scrollTop = 0
+  })
+  const archive = join(examples, 'records/calendar/archive/007-last-day/record.md')
+  const previous = await readFile(archive, 'utf8')
+  await writeFile(archive, previous + '\nUpdated footer.\n')
+  await article.locator('.prose').getByText('Updated footer.', { exact: true }).waitFor()
+  assert.equal(await article.evaluate((el) => el.scrollTop), 0)
+  await writeFile(archive, previous.replace('## Calendar print build C', '## Renamed build'))
+  await article.locator('.section-warning').waitFor()
+  await writeFile(archive, previous)
+  await article.locator('.section-warning').waitFor({ state: 'detached' })
   await page
     .getByRole('navigation')
     .getByRole('button', { name: /Improvements/ })
     .click()
   await rows.filter({ hasText: '004' }).click()
   await resize(920)
+}
+
+// The initial recheck replaces DOM nodes and invalidates ambiguous selections.
+async function openAndRecheck(open) {
+  await open.evaluate(
+    (button) =>
+      new Promise((resolve) => {
+        let first
+        const unsubscribe = window.kiroku.onWatchStatus(({ viewId, failed }) => {
+          if (failed) return
+          first ??= viewId
+          if (viewId === first) return
+          unsubscribe()
+          resolve()
+        })
+        button.click()
+      }),
+  )
 }
 
 async function checkDuplicateWarnings(page, examples) {

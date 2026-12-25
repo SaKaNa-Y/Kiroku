@@ -27,10 +27,13 @@ type Reply = Awaited<ReturnType<ReaderApi['openEvidence']>>
 function Preview({ preview }: { preview: EvidencePreview }) {
   const { t } = useTranslation()
   const content = useRef<HTMLDivElement>(null)
+  const positioned = useRef(false)
   const heading = preview.kind === 'markdown' ? preview.heading : undefined
   useLayoutEffect(() => {
     const root = content.current
-    if (!root || !heading) return
+    if (!root) return
+    for (const node of root.querySelectorAll('[data-cited]')) node.removeAttribute('data-cited')
+    if (!heading) return
     const start = root.querySelector<HTMLElement>(`[data-heading="${heading.start}"]`)
     if (!start) return
     const depth = Number(start.tagName.slice(1))
@@ -38,7 +41,8 @@ function Preview({ preview }: { preview: EvidencePreview }) {
       if (el !== start && /^H[1-6]$/.test(el.tagName) && Number(el.tagName.slice(1)) <= depth) break
       el.setAttribute('data-cited', '')
     }
-    start.scrollIntoView({ block: 'center' })
+    if (!positioned.current) start.scrollIntoView({ block: 'center' })
+    positioned.current = true
   }, [heading])
   if (preview.kind === 'details')
     return (
@@ -102,7 +106,6 @@ function Document({
       const unavailableHeading =
         result.status === 'error' && result.error.code === 'PASSAGE_NOT_FOUND'
       if (unavailableHeading) {
-        setUnresolved(true)
         result = await window.kiroku.openEvidence({
           ...request,
           target: { kind: 'file', fileId: citation.fileId },
@@ -122,6 +125,7 @@ function Document({
             ? (result.data.heading?.title ?? '')
             : '',
         )
+        setUnresolved(unavailableHeading)
         setReply(result)
       }
     }
@@ -168,7 +172,7 @@ function Document({
           {t('sectionMissing', { section: citation.fragment ?? citation.label })}
         </div>
       )}
-      <div className="document" tabIndex={0}>
+      <div key={unresolved ? 'missing' : reply.data.kind} className="document" tabIndex={0}>
         <Preview preview={reply.data} />
       </div>
     </>
@@ -180,6 +184,8 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
   const [heading, onHeading] = useState('')
   const [warning, warn] = useState('')
   const [byPurpose, setByPurpose] = useState(false)
+  // A refresh replaces IPC IDs. Only a new navigation should reset the document.
+  const [navigation, setNavigation] = useState(0)
   const [drawer, setDrawer] = useState(false)
   const [previousRecord, setPreviousRecord] = useState(detail.recordRef)
   if (previousRecord !== detail.recordRef) {
@@ -211,7 +217,10 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
     toggle.current?.focus()
   }
   function open(item: EvidenceCitation, file = false) {
-    if (item !== selected || file !== whole) onHeading('')
+    if (item !== selected || file !== whole) {
+      setNavigation((value) => value + 1)
+      onHeading('')
+    }
     choose(item, file)
     if (drawer) close()
   }
@@ -312,7 +321,7 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
               onHeading={onHeading}
               warn={warn}
               whole={whole}
-              key={whole ? selected.fileId : selected.citationId}
+              key={navigation}
               viewId={viewId}
               recordRef={detail.recordRef}
               citation={selected}

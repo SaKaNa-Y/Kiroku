@@ -1,7 +1,8 @@
 import type { ActiveCollection } from './collection'
 import type { FSWatcher } from 'chokidar'
 import { destination } from './evidence'
-import { relative, posix } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { join, relative, posix } from 'node:path'
 import { watch } from 'chokidar'
 
 function scope(active: ActiveCollection, projects: string[]) {
@@ -18,17 +19,44 @@ function scope(active: ActiveCollection, projects: string[]) {
   return [...paths].sort()
 }
 function observe({ root }: ActiveCollection, projects: string[]) {
-  const allowed = new Set(projects)
+  const allowed = new Set([...projects, 'records.json'])
   const parents = new Set<string>()
   for (const path of allowed)
     for (let p = posix.dirname(path); p !== '.'; p = posix.dirname(p)) parents.add(p)
+  // A case-insensitive volume can resolve a different spelling of a declared path.
+  // Only admit an alias when both names refer to the same filesystem entry.
+  const spellings = new Map<string, string[]>()
+  for (const path of [...allowed, ...parents]) {
+    const key = path.normalize().toLowerCase()
+    const names = spellings.get(key) ?? []
+    names.push(path)
+    spellings.set(key, names)
+  }
+  function matches(paths: Set<string>, file: string) {
+    if (paths.has(file)) return true
+    const names = spellings.get(file.normalize().toLowerCase())
+    if (!names || !names.some((name) => paths.has(name))) return false
+    try {
+      const entry = lstatSync(join(root.path, file), { bigint: true })
+      return names.some((name) => {
+        if (!paths.has(name)) return false
+        const target = lstatSync(join(root.path, name), { bigint: true, throwIfNoEntry: false })
+        if (target?.ino !== entry.ino || target.dev !== entry.dev) return false
+        // Chokidar checks the filter again after an unlink, when stat is no longer possible.
+        paths.add(file)
+        return true
+      })
+    } catch {
+      return false
+    }
+  }
   return watch(root.path, {
     ignoreInitial: true,
     followSymlinks: false,
     ignored: (path, stats) => {
       const file = relative(root.path, path)
-      if (!file || file === 'records.json') return false
-      if (parents.has(file) || allowed.has(file)) return false
+      if (!file) return false
+      if (matches(parents, file) || matches(allowed, file)) return false
       const name = posix.basename(file)
       if (
         file.split('/').includes('.git') ||
@@ -36,7 +64,8 @@ function observe({ root }: ActiveCollection, projects: string[]) {
         (stats?.isFile() && /^\.?#|~$|\.(swp|tmp)$/.test(name))
       )
         return true
-      for (let p = file; p !== '.'; p = posix.dirname(p)) if (allowed.has(p)) return false
+      for (let p = posix.dirname(file); p !== '.'; p = posix.dirname(p))
+        if (matches(allowed, p)) return false
       return true
     },
   })

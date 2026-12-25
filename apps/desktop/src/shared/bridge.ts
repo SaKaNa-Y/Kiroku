@@ -204,6 +204,7 @@ export interface VerificationCase extends ReadingText {
     pending?: boolean
     target: string
     sourceLine: number
+    sections: { fragment: string; label: string }[]
     citationIds: string[]
   })[]
   reviewHold: boolean

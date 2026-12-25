@@ -8,6 +8,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
+  revealId?: string
   archived?: boolean
   links: (ids?: string[]) => ReactNode
   onHeading: (fragment: string) => void
@@ -101,6 +102,26 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
       else {
         setSelected(-1)
         setDetails(false)
+      }
+    }
+  }
+  // Mount the requested observation before RecordView locates its citation.
+  const [lastReveal, setLastReveal] = useState<string>()
+  if (lastReveal !== props.revealId) {
+    setLastReveal(props.revealId)
+    if (props.revealId) {
+      const id = props.revealId
+      const index = attempts.findIndex(
+        (attempt) =>
+          attempt.citationIds?.includes(id) ||
+          attempt.dispositions.some((d) => d.citationIds?.includes(id)),
+      )
+      if (index >= 0) {
+        setSelected(index)
+        setDetails(false)
+        setExpanded(true)
+      } else if (row.reuses.some((r) => r.target === target && r.citationIds.includes(id))) {
+        setExpanded(true)
       }
     }
   }
@@ -273,6 +294,15 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
               </Button>
               <p>{reuse.text}</p>
               {props.links(reuse.citationIds)}
+              {reuse.sections.map(({ fragment, label }, index) => (
+                <Button
+                  className="build-link"
+                  key={index}
+                  onClick={() => props.onHeading(fragment)}
+                >
+                  {label || fragment}
+                </Button>
+              ))}
               {props.links(original.citationIds)}
               {original.checkTarget?.startsWith('#') && (
                 <Button

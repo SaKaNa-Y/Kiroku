@@ -108,6 +108,10 @@ export function Projects({
         (label !== path && nameKey(label).includes(nameTerm)) ||
         path.normalize().toLowerCase().includes(pathTerm),
     )
+    function pick(project: Project) {
+      setDuplicate(undefined)
+      onPick(project)
+    }
     function navigate(event: KeyboardEvent<HTMLElement>) {
       if (event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey) return
       const { key, target, currentTarget } = event
@@ -119,7 +123,7 @@ export function Projects({
       if (!matches.length) return
       if (target === search.current && key === 'Enter') {
         event.preventDefault()
-        onPick(matches[0])
+        pick(matches[0])
       } else if (key === 'ArrowUp' || key === 'ArrowDown') {
         event.preventDefault()
         const rows = Array.from(currentTarget.querySelectorAll<HTMLButtonElement>('.project-row'))
@@ -153,10 +157,7 @@ export function Projects({
               key={project.projectId}
               aria-current={active || undefined}
               className="project-row"
-              onClick={() => {
-                setDuplicate(undefined)
-                onPick(project)
-              }}
+              onClick={() => pick(project)}
             >
               <Mark label={project.label} />
               <span className="project-name">

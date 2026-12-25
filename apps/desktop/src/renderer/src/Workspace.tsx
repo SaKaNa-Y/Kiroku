@@ -192,7 +192,7 @@ export function Workspace({ children }: { children: ReactNode }) {
     setBusy(true)
     setAutomatic(auto)
     setRefreshing(true)
-    setError(undefined)
+    if (!auto) setError(undefined)
     const result = await window.kiroku.refreshCollection({ viewId: view.viewId, retryWatch })
     if (result.status === 'ok') {
       setView(result.data)
