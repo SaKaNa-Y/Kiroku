@@ -14,14 +14,13 @@ import type {
   RequestProvider,
   SyncOptions,
   SyncResult,
-  TargetResult,
   TargetRef,
   SyncError,
 } from '#src/index'
+import { createBatcher, type Outcome } from '#src/batch'
+import { recheckAccess } from '#src/gh'
 import { readStatus } from '#src/status'
 import { targetResolver } from '#src/targets'
-
-type Outcome = TargetResult & { ref: TargetRef }
 
 // The reader attributes partial failures to the requested refs. It never receives record text or raw URLs.
 type Reader = (
@@ -40,8 +39,9 @@ function isForge(provider: RequestProvider): provider is GitHubProvider {
 }
 
 export function createGitHubSync<O extends SyncOptions>(options: O, read?: Reader): ClientFor<O>
-export function createGitHubSync(options: SyncOptions, read: Reader = readStatus): GitHubSync {
-  if (typeof read !== 'function') throw new TypeError('Supply a batch reader.')
+export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSync {
+  if (read !== undefined && typeof read !== 'function')
+    throw new TypeError('Supply a batch reader.')
   if ((options.token !== undefined) === (options.provider !== undefined))
     throw new TypeError('Supply either a token or a provider.')
   if (options.token !== undefined && !options.token.trim())
@@ -58,6 +58,24 @@ export function createGitHubSync(options: SyncOptions, read: Reader = readStatus
   const forge = isForge(provider) ? provider : undefined
   const resolve = targetResolver(provider.instance)
 
+  const enqueue = createBatcher(
+    (signal) => (read ? undefined : recheckAccess(provider, signal)),
+    async (refs, signal, limit) => {
+      try {
+        const outcomes =
+          read === undefined
+            ? await readStatus(provider, refs, { signal }, limit)
+            : await read(provider, refs, { signal })
+        return new Map(outcomes.map((result) => [threadKey(result.ref), result]))
+      } catch (cause) {
+        const error = describeFailure(cause)
+        return new Map<string, Outcome>(
+          refs.map((ref) => [threadKey(ref), { ref, ok: false, error }]),
+        )
+      }
+    },
+  )
+
   async function fetch(input: GitHubTarget, options?: BaseOptions): Promise<SyncResult>
   async function fetch(input: readonly GitHubTarget[], options?: BaseOptions): Promise<SyncResult[]>
   async function fetch(
@@ -73,11 +91,14 @@ export function createGitHubSync(options: SyncOptions, read: Reader = readStatus
       if (ref) unique.set(threadKey(ref), ref)
       return { input, ref }
     })
-    const outcomes = unique.size
-      ? await readBatch(provider, [...unique.values()], read, signal)
-      : []
+    const byKey = await enqueue(unique, signal).catch((cause) => {
+      signal?.throwIfAborted()
+      const error = describeFailure(cause)
+      return new Map<string, Outcome>(
+        [...unique].map(([key, ref]) => [key, { ref, ok: false, error }]),
+      )
+    })
     signal?.throwIfAborted()
-    const byKey = new Map(outcomes.map((item) => [threadKey(item.ref), item]))
     const results = entries.map(({ input, ref }): SyncResult => {
       if (!ref)
         return {
@@ -119,28 +140,4 @@ function describeFailure(error: unknown): SyncError {
       return { code: 'not_found', message: 'Target missing or inaccessible.' }
   }
   return { code: 'provider_error', message: 'GitHub request failed.' }
-}
-
-async function readBatch(
-  provider: RequestProvider,
-  targets: TargetRef[],
-  read: Reader,
-  signal?: AbortSignal,
-): Promise<readonly Outcome[]> {
-  // Stop waiting even if a custom provider ignores the signal.
-  let abort: (() => void) | undefined
-  try {
-    if (!signal) return await read(provider, targets, {})
-    return await new Promise<readonly Outcome[]>((resolve, reject) => {
-      abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
-      read(provider, targets, { signal }).then(resolve, reject)
-    })
-  } catch (cause) {
-    signal?.throwIfAborted()
-    const error = describeFailure(cause)
-    return targets.map((ref) => ({ ok: false, ref, error }))
-  } finally {
-    if (abort) signal?.removeEventListener('abort', abort)
-  }
 }
