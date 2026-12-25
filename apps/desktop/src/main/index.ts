@@ -9,6 +9,7 @@ import { channels } from '../shared/bridge'
 import { app, powerMonitor, BrowserWindow, dialog, session } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
+import { Connections } from './connections'
 import { registerImports } from './ipc'
 import { ParserWorker } from './parser-worker'
 import { profilePath } from './profile'
@@ -28,6 +29,7 @@ app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'Crashpad'))
 app.setAppLogsPath(join(profile, 'Logs'))
 
+const connections = new Connections(profile)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
   : pathToFileURL(join(import.meta.dirname, '../renderer/index.html'))
@@ -56,6 +58,32 @@ function createWindow() {
   const workspace = new Workspace(
     (batch) => parser.parse(batch),
     (text, fragment) => parser.locate(text, fragment),
+    connections,
+  )
+  registerImports(
+    contents,
+    entry.href,
+    workspace,
+    async () => {
+      const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
+      return result.canceled ? undefined : result.filePaths[0]
+    },
+    async (previous, next, language) => {
+      const chinese = language === 'zh-Hans'
+      const result = await dialog.showMessageBox(window, {
+        type: 'question',
+        message: chinese
+          ? '将集合连接到所选文件夹？'
+          : 'Connect this collection to the selected folder?',
+        detail: chinese
+          ? `原位置：${previous}\n所选位置：${next}`
+          : `Previous folder: ${previous}\nSelected folder: ${next}`,
+        buttons: chinese ? ['取消', '使用此文件夹'] : ['Cancel', 'Use this folder'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      return result.response === 1
+    },
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     if (contents.isDestroyed()) return
@@ -68,10 +96,6 @@ function createWindow() {
   powerMonitor.on('resume', resume)
   contents.once('destroyed', () => {
     powerMonitor.off('resume', resume)
-  })
-  registerImports(contents, entry.href, workspace, async () => {
-    const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
-    return result.canceled ? undefined : result.filePaths[0]
   })
   contents.once('destroyed', () => {
     void workspace.watch?.close().then(() => parser.close())
@@ -94,24 +118,30 @@ function createWindow() {
   void window.loadURL(entry.href)
 }
 
-app.whenReady().then(() => {
-  const browser = session.defaultSession
-  browser.setPermissionCheckHandler(() => false)
-  browser.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  const assets = new URL('.', entry).href
-  browser.webRequest.onBeforeRequest(({ url }, callback) => {
-    const allowed =
-      url.startsWith(assets) ||
-      url.startsWith('data:') ||
-      (dev && url.startsWith(`ws://${entry.host}/`))
-    callback({ cancel: !allowed })
-  })
+if (!app.requestSingleInstanceLock()) app.quit()
+else
+  app.whenReady().then(() => {
+    app.once('before-quit', (event) => {
+      event.preventDefault()
+      void connections.drain().then(() => app.quit())
+    })
+    const browser = session.defaultSession
+    browser.setPermissionCheckHandler(() => false)
+    browser.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    const assets = new URL('.', entry).href
+    browser.webRequest.onBeforeRequest(({ url }, callback) => {
+      const allowed =
+        url.startsWith(assets) ||
+        url.startsWith('data:') ||
+        (dev && url.startsWith(`ws://${entry.host}/`))
+      callback({ cancel: !allowed })
+    })
 
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

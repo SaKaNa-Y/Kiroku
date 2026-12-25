@@ -52,6 +52,9 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
   assert.deepEqual(await page.evaluate(() => Object.keys(window.kiroku)), [
     'getSystemLanguage',
+    'listConnections',
+    'disconnectCollection',
+    'resumeCollection',
     'openCollection',
     'refreshCollection',
     'cancelImport',
@@ -211,6 +214,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await searchProject.press('Enter')
   await badge.waitFor()
   assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'false')
+  await page.locator('.collection-switch').click()
   await openAndRecheck(open)
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
   await calendar.waitFor()
@@ -296,6 +300,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.getByText('example-workspace', { exact: true }).waitFor()
   assert.deepEqual(await page.locator('.totals dd').allTextContents(), ['3', '2', '1', '2'])
   await page.keyboard.press('Escape')
+  await page.locator('.collection-switch').click()
   await open.click()
   await page
     .getByRole('alert')
@@ -316,14 +321,17 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await report.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
+  await page.locator('.collection-switch').click()
   await openAndRecheck(open)
   await checkDuplicateWarnings(page, examples)
+  await page.locator('.collection-switch').click()
   await open.click()
   await page.getByText('This collection has no projects.').waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
   await report.click()
   await page.getByRole('dialog').waitFor()
   await page.keyboard.press('Escape')
+  await page.locator('.collection-switch').click()
   await open.click()
   const search = page.getByRole('searchbox', { name: 'Search projects or directories' })
   await search.waitFor()
@@ -340,6 +348,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   assert.deepEqual(await details.allInnerTexts(), ['Team  A'])
   await search.press('Enter')
   await page.getByText('two', { exact: true }).waitFor()
+  await page.locator('.collection-switch').click()
   await open.click()
   await search.waitFor()
   await report.click()
@@ -380,6 +389,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await body.getByText(/Oak Street disappears/).waitFor()
   assert.equal(await sidebar.isVisible(), false)
   assert.doesNotMatch(await body.innerText(), /return fare/)
+  await page.locator('.collection-switch').click()
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
   await page.getByRole('button', { name: /导入警告/ }).click()
@@ -389,6 +399,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .first()
     .waitFor()
   await page.keyboard.press('Escape')
+  await page.locator('.collection-switch').click()
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
   await checkLateReplies(application, page)
@@ -1227,3 +1238,68 @@ async function checkDuplicateWarnings(page, examples) {
   assert.equal(copied, await readFile(path, 'utf8'))
   await page.keyboard.press('Escape')
 }
+
+test(
+  'the collection menu keeps matching copies separate and waits for a choice after disconnect',
+  { timeout: 30000 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'kiroku-connections-'))
+    const paths = []
+    for (const name of ['First', 'Second', 'Third']) {
+      const path = join(home, name, 'Records')
+      paths.push(path)
+      await mkdir(join(path, 'project'), { recursive: true })
+      await writeFile(
+        join(path, 'records.json'),
+        JSON.stringify({
+          type: 'records',
+          schemaVersion: 1,
+          id: 'copies',
+          projects: [{ id: 'one', name, path: 'project' }],
+        }),
+      )
+    }
+    const app = await _electron.launch({
+      executablePath: electron,
+      args: ['.'],
+      env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+    })
+    t.after(async () => {
+      await app.close()
+      await rm(home, { recursive: true, force: true })
+    })
+    await app.evaluate(({ dialog }, folders) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folders.shift()] })
+    }, paths)
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(4500)
+    const menu = page.locator('.collection-switch')
+    for (const name of ['First', 'Second', 'Third']) {
+      if (name !== 'First') await menu.click()
+      await page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ }).click()
+      await page.getByRole('heading', { name, exact: true }).waitFor()
+    }
+    const select = async (name) =>
+      page.locator('.connection > button').filter({ hasText: name }).click()
+    await menu.click()
+    await select('First')
+    await page.getByRole('heading', { name: 'First', exact: true }).waitFor()
+    for (const name of ['First', 'Second', 'Third']) {
+      await menu.click()
+      await page.getByRole('button', { name: /Manage collections|管理集合/ }).click()
+      await page.getByRole('button', { name: new RegExp('(Disconnect|断开连接).*' + name) }).click()
+      await page.getByRole('button', { name: /^(Disconnect|断开连接)$/ }).click()
+      await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+      await page
+        .getByRole('button', { name: /Open Existing Collection|打开已有集合/ })
+        .and(page.locator(':enabled'))
+        .waitFor()
+      const next = name === 'First' ? 'Second' : name === 'Second' ? 'Third' : undefined
+      assert.equal(await page.locator('.connection').count(), name === 'First' ? 2 : next ? 1 : 0)
+      if (next) {
+        await select(next)
+        await page.getByRole('heading', { name: next, exact: true }).waitFor()
+      }
+    }
+  },
+)

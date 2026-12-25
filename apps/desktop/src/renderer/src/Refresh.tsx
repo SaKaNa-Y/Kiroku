@@ -76,7 +76,7 @@ export default function Refresh({
                   </details>
                 )}
                 <Popover.Close onClick={unavailable ? reopen : refresh}>
-                  {unavailable ? t('reopenCollection') : t('retryEvidence')}
+                  {unavailable ? t('locate') : t('retryEvidence')}
                 </Popover.Close>
               </Popover.Popup>
             </Popover.Positioner>

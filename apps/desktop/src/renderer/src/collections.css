@@ -1,0 +1,96 @@
+.toolbar .collection-switch {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 540;
+  color: var(--fg);
+  margin-right: auto;
+  gap: 6px;
+  padding: 5px;
+}
+.collection-switch .project-mark {
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
+}
+.collection-switch > span:nth-child(2) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.collection-popup {
+  overflow: auto;
+  width: min(340px, 90vw);
+  max-height: min(74vh, var(--available-height));
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow:
+    0 10px 36px #0002,
+    0 2px 5px #0001;
+}
+.collections {
+  font-size: 13px;
+  padding: 5px;
+  overflow-wrap: anywhere;
+}
+.collection-switch .icon,
+.collections .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.collections h2,
+.collections p {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 500;
+}
+.collections button,
+.connection-problem button {
+  justify-content: flex-start;
+  padding: 9px;
+  border-radius: 7px;
+  text-align: start;
+}
+.collections button:hover,
+.collections button:focus-visible,
+.connection-problem button:hover {
+  background: var(--plate);
+}
+.connections {
+  overflow: auto;
+  max-height: 40vh;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.collections > button,
+.connection > button {
+  display: flex;
+  width: 100%;
+}
+.connection > button > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.connection small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 2px;
+  white-space: pre-wrap;
+}
+.connection > div {
+  padding-left: 23px;
+  font-size: 12px;
+}
+.slot .collections {
+  margin: 0 0 15px -14px;
+}
+.slot .connections {
+  max-height: 26vh;
+}
+.connection-problem {
+  font-size: 13px;
+  padding: 6px 16px;
+}

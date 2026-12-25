@@ -31,6 +31,15 @@ export function importBridge(
   }
 
   return {
+    async listConnections(...args) {
+      if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
+      return invoke('listConnections', {})
+    },
+    disconnectCollection: (...args) => invoke('disconnectCollection', ...args),
+    async resumeCollection(...args) {
+      if (args.length !== 1) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
+      return run((importId) => invoke('resumeCollection', { ...args[0], importId }))
+    },
     async openCollection(...args) {
       if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
       return run((importId) => invoke('openCollection', { importId }))

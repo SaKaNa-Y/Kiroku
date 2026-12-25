@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type {
   CollectionView,
+  ConnectionList,
   ImportProgress,
   ImportReport,
   OpenResult,
@@ -11,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { Dialog } from '@base-ui/react/dialog'
+import { CollectionMenu } from './CollectionMenu'
 import Refresh from './Refresh'
 import { Projects } from './Projects'
 import { Wave } from './Wave'
@@ -113,7 +115,28 @@ function Report({ view }: { view: CollectionView }) {
 }
 
 export function Workspace({ children }: { children: ReactNode }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const [connections, setConnections] = useState<ConnectionList>({
+    items: [],
+    cleanupPending: false,
+  })
+  const [unreadable, setUnreadable] = useState(false)
+  const [uncertain, setUncertain] = useState(false)
+  const [unsaved, setUnsaved] = useState<string>()
+  const revision = useRef(0)
+  async function loadConnections() {
+    const current = ++revision.current
+    const result = await window.kiroku.listConnections()
+    if (current !== revision.current) return
+    setUnreadable(result.status === 'error')
+    if (result.status === 'ok') {
+      setConnections(result.data)
+      setUnsaved((id) => (result.data.items.some((item) => item.id === id) ? id : undefined))
+    }
+  }
+  useEffect(() => {
+    void Promise.resolve().then(loadConnections)
+  }, [])
   const [view, setView] = useState<CollectionView>()
   const [error, setError] = useState<Extract<OpenResult, { status: 'error' }>['error']>()
   const [session, setSession] = useState(0)
@@ -200,12 +223,41 @@ export function Workspace({ children }: { children: ReactNode }) {
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   })
-  async function open() {
+  async function disconnect(id: string) {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    const result = await window.kiroku.disconnectCollection({ connectionId: id })
+    if (result.status === 'error' && result.error.code === 'IMPORT_BUSY') {
+      setError(result.error)
+    } else {
+      if (view?.connectionId === id) {
+        setView(undefined)
+        setWarning(undefined)
+      }
+      setUncertain(result.status === 'error' && result.error.code !== 'SAVE_FAILED')
+      setUnsaved(result.status === 'ok' ? undefined : id)
+      await loadConnections()
+    }
+    setBusy(false)
+  }
+  async function open(id?: string, locate = false) {
     if (busy) return
     setSuccess(false)
     setBusy(true)
     setError(undefined)
-    const result = await window.kiroku.openCollection()
+    const result = id
+      ? await window.kiroku.resumeCollection({
+          connectionId: id,
+          locate,
+          language: i18n.language === 'zh-Hans' ? 'zh-Hans' : 'en',
+        })
+      : await window.kiroku.openCollection()
+    if (
+      result.status === 'ok' ||
+      (result.status === 'error' && result.error.code === 'IPC_FAILURE')
+    )
+      await loadConnections()
     if (result.status === 'ok') {
       setView(result.data)
       setSession((s) => s + 1)
@@ -228,6 +280,30 @@ export function Workspace({ children }: { children: ReactNode }) {
     if (canceling && importId) void window.kiroku.cancelImport({ importId })
   }, [canceling, importId])
   const importing = !refreshing && progress && visibleImport === progress.importId
+  const menu = (
+    <CollectionMenu
+      connections={connections}
+      view={view}
+      busy={busy || !!unsaved}
+      open={open}
+      disconnect={disconnect}
+    />
+  )
+  const connectionProblem = unsaved ? (
+    <div className="connection-problem" role="alert">
+      {uncertain ? t('disconnectUnknown') : t('disconnectFailed')}{' '}
+      <button disabled={busy} onClick={() => disconnect(unsaved)}>
+        {t('retryEvidence')}
+      </button>
+    </div>
+  ) : unreadable ? (
+    <div className="connection-problem" role="alert">
+      {t('workspaceDamaged')}{' '}
+      <button disabled={busy} onClick={loadConnections}>
+        {t('retryEvidence')}
+      </button>
+    </div>
+  ) : null
   const action = importing ? (
     <div className="progress">
       <span role="status">
@@ -241,23 +317,17 @@ export function Workspace({ children }: { children: ReactNode }) {
         {canceling ? t('canceling') : t('cancel')}
       </Button>
     </div>
-  ) : (
+  ) : view ? null : (
     <Button
       className="open"
       ref={openButton}
-      onClick={open}
-      disabled={busy}
+      onClick={() => open()}
+      disabled={busy || !!unsaved}
       aria-label={t('open')}
       title={t('open')}
     >
-      {view ? (
-        <span aria-hidden="true" className="icon i-lucide-folder-open" />
-      ) : (
-        <>
-          {t('open')}
-          <span aria-hidden="true" className="icon i-lucide-arrow-right" />
-        </>
-      )}
+      {t('open')}
+      <span aria-hidden="true" className="icon i-lucide-arrow-right" />
     </Button>
   )
 
@@ -270,6 +340,12 @@ export function Workspace({ children }: { children: ReactNode }) {
           </strong>
           <Diagnostics report={error.report} />
         </>
+      ) : error.code === 'SAVE_FAILED' ? (
+        t('saveFailed')
+      ) : error.code === 'BINDING_CHANGED' ? (
+        t('bindingChanged')
+      ) : error.code === 'ACCESS_DENIED' ? (
+        t('accessDenied')
       ) : (
         t(error.code === 'IMPORT_BUSY' ? 'busy' : 'reopen')
       )}
@@ -292,6 +368,8 @@ export function Workspace({ children }: { children: ReactNode }) {
           <p>{t('intro')}</p>
         </div>
         <div className="slot">
+          {connectionProblem}
+          {menu}
           {action}
           {failure}
         </div>
@@ -302,7 +380,7 @@ export function Workspace({ children }: { children: ReactNode }) {
   return (
     <>
       <header className="toolbar">
-        <strong>{view.collection.label}</strong>
+        {menu}
         {action}
         <Dialog.Root key={session}>
           <Dialog.Trigger className="report">
@@ -341,13 +419,14 @@ export function Workspace({ children }: { children: ReactNode }) {
           retryWatch={() => void refreshView(true, true)}
           refresh={refresh}
           cancel={cancel}
-          reopen={open}
+          reopen={() => open(view.connectionId, true)}
           success={success}
           canceling={canceling}
           progress={visibleImport === importId ? progress : undefined}
         />
         {children}
       </header>
+      {connectionProblem}
       {failure}
       <Projects key={session} refresh={refresh} view={view} settings={children} />
     </>

@@ -1,3 +1,5 @@
+import type { Connections } from './connections'
+import type { ImportApi, ResumeRequest } from '../shared/bridge'
 import { projectOutline } from '../shared/records/outline'
 import type { CollectionWatch } from './watch'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -65,20 +67,38 @@ async function verifySource(active: ActiveCollection) {
 export class Workspace {
   current?: ActiveCollection
   watch?: CollectionWatch
+  private disconnecting = false
   private task?: { id: string; controller: AbortController; scanning: boolean }
 
   constructor(
     private readonly parse: ParseBatch,
     private readonly locate: Locate = async (text, fragment) =>
       (await import('../shared/records/heading')).findHeading(text, fragment),
+    readonly connections?: Connections,
   ) {}
+
+  async disconnect(id: string): ReturnType<ImportApi['disconnectCollection']> {
+    if (this.task || this.disconnecting) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
+    if (!this.connections) return invalid
+    this.disconnecting = true
+    if (this.current?.view.connectionId === id) this.reset()
+    try {
+      const removed = await this.connections.disconnect(id)
+      return removed ? { status: 'ok', data: true } : invalid
+    } catch {
+      return { status: 'error', error: { code: 'SAVE_FAILED' } }
+    } finally {
+      this.disconnecting = false
+    }
+  }
 
   async open(
     id: string,
     choose: () => Promise<string | undefined>,
     notify: (progress: ImportProgress) => void,
+    resume?: ResumeRequest & { confirm: (previous: string, next: string) => Promise<boolean> },
   ): Promise<OpenResult> {
-    return this.run(id, choose, notify)
+    return this.run(id, choose, notify, resume)
   }
 
   async refresh(
@@ -99,15 +119,24 @@ export class Workspace {
     id: string,
     source: ActiveCollection | (() => Promise<string | undefined>),
     notify: (progress: ImportProgress) => void,
+    resume?: ResumeRequest & { confirm: (previous: string, next: string) => Promise<boolean> },
   ): Promise<OpenResult> {
-    if (this.task) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
+    if (this.task || this.disconnecting) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
     const task = { id, controller: new AbortController(), scanning: false }
     this.task = task
     const { signal } = task.controller
     const refreshing = typeof source !== 'function'
     let revision = this.watch?.begin(refreshing)
     try {
-      const path = typeof source === 'function' ? await source() : source.root.path
+      const saved = resume ? await this.connections?.find(resume.connectionId) : undefined
+      if (resume && !saved) return invalid
+      if (signal.aborted) return stopped
+      const path =
+        typeof source === 'function'
+          ? saved && !resume?.locate
+            ? saved.path
+            : await source()
+          : source.root.path
       if (signal.aborted) return stopped
       if (!path) return { status: 'canceled' }
       task.scanning = true
@@ -126,7 +155,22 @@ export class Workspace {
           { code: unavailable ? 'READER_UNAVAILABLE' : 'ROOT_UNAVAILABLE', file: '.' },
         )
       })
-      const expected = typeof source === 'function' ? undefined : source.view.collection.sourceId
+      const changed = { status: 'error', error: { code: 'BINDING_CHANGED' } } as const
+      if (typeof source === 'function' && this.connections) {
+        if (!(await this.connections.allows(root)))
+          return { status: 'error', error: { code: 'ACCESS_DENIED' } }
+        if (
+          saved &&
+          !resume?.locate &&
+          (saved.identity !== root.identity || saved.path !== root.path)
+        )
+          return changed
+        if (saved && resume?.locate && !(await resume.confirm(saved.path, root.path)))
+          return { status: 'canceled' }
+        if (signal.aborted) return stopped
+      }
+      const expected =
+        typeof source === 'function' ? saved?.sourceId : source.view.collection.sourceId
       const scan = () => importCollection(root, this.parse, signal, send, expected)
       let candidate: ActiveCollection
       for (let attempt = 0; ; attempt++) {
@@ -149,13 +193,31 @@ export class Workspace {
         revision = this.watch?.consume()
         send({ stage: 'scanning' })
       }
-      // Cancellation and publication run in the same event loop. Do not await here.
+      // Check cancellation before either the connection commit or view replacement.
       if (signal.aborted || this.task !== task) return stopped
       if (typeof source !== 'function' && this.current !== source)
         throw new SourceMismatch(
           { root: source.view.report.root, ignored: [], diagnostics: [] },
           { code: 'SOURCE_CHANGED', file: 'records.json', field: 'id' },
         )
+      if (typeof source === 'function' && this.connections) {
+        // Once the durable replacement starts, a stop is too late.
+        task.scanning = false
+        try {
+          const id = await this.connections.remember(
+            root,
+            candidate.view.collection.sourceId,
+            resume?.locate ? saved : undefined,
+          )
+          if (!id) return changed
+          candidate.view.connectionId = id
+        } catch {
+          return { status: 'error', error: { code: 'SAVE_FAILED' } }
+        }
+        if (signal.aborted || this.task !== task) return stopped
+      } else if (typeof source !== 'function') {
+        candidate.view.connectionId = source.view.connectionId
+      }
       this.current = candidate
       this.watch?.publish(candidate, !refreshing)
       return { status: 'ok', data: candidate.view }
@@ -209,7 +271,11 @@ export class Workspace {
       await verifySource(active)
       return this.current === active
     } catch (error) {
-      if (error instanceof SourceMismatch && this.current === active) {
+      if (
+        (error instanceof SourceMismatch ||
+          !(await verifyRoot(active.root).catch(() => undefined))) &&
+        this.current === active
+      ) {
         this.current = undefined
         this.watch?.revoke()
       }
@@ -220,6 +286,7 @@ export class Workspace {
   listRecords: ReaderApi['listRecords'] = async ({ viewId, projectId }) => {
     const active = this.current
     if (!active || active.view.viewId !== viewId) return stale
+    if (!(await this.canRead(active))) return stale
     const project = active.inventory.projects.find((project) => project.projectId === projectId)
     if (!project) return invalid
     const rows = project.records.map(summary)

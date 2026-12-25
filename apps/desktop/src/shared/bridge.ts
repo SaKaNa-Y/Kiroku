@@ -82,7 +82,16 @@ export interface ProjectDeclaration {
   repositoryUrl?: string
 }
 
+export interface ConnectionList {
+  items: { id: string; label: string; path: string }[]
+  last?: string
+  cleanupPending: boolean
+}
+
+export type ResumeRequest = { connectionId: string; locate: boolean; language: Language }
+
 export interface CollectionView {
+  connectionId?: string
   viewId: string
   collection: { sourceId: string; label: string }
   projects: (ProjectDeclaration & { recordCount: number })[]
@@ -91,7 +100,7 @@ export interface CollectionView {
 
 type ImportError =
   | { code: 'IMPORT_FAILED'; report: ImportReport }
-  | { code: 'IMPORT_CANCELED' | 'IMPORT_BUSY' }
+  | { code: 'IMPORT_CANCELED' | 'IMPORT_BUSY' | 'SAVE_FAILED' | 'BINDING_CHANGED' }
 
 export type OpenResult = Result<CollectionView, CommonError | ImportError> | { status: 'canceled' }
 export type RefreshResult = Result<CollectionView, ViewError | ImportError>
@@ -99,6 +108,9 @@ export type ImportRequest = { importId: string }
 type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
+  listConnections: 'kiroku:list-connections',
+  disconnectCollection: 'kiroku:disconnect-collection',
+  resumeCollection: 'kiroku:resume-collection',
   openCollection: 'kiroku:open-collection',
   refreshCollection: 'kiroku:refresh-collection',
   cancelImport: 'kiroku:cancel-import',
@@ -111,6 +123,11 @@ export const channels = {
 } as const
 
 export interface ImportApi {
+  listConnections(): Promise<Result<ConnectionList, CommonError>>
+  resumeCollection(input: ResumeRequest): Promise<OpenResult>
+  disconnectCollection(input: {
+    connectionId: string
+  }): Promise<Result<boolean, CommonError | { code: 'SAVE_FAILED' | 'IMPORT_BUSY' }>>
   openCollection(): Promise<OpenResult>
   refreshCollection(input: { viewId: string; retryWatch?: true }): Promise<RefreshResult>
   cancelImport(input: ImportRequest): Promise<CancelResult>
@@ -122,6 +139,9 @@ export interface ImportApi {
 }
 
 export interface Requests extends ReaderApi {
+  listConnections(input: Record<string, never>): Promise<Result<ConnectionList, CommonError>>
+  resumeCollection(input: ResumeRequest & ImportRequest): Promise<OpenResult>
+  disconnectCollection: ImportApi['disconnectCollection']
   openCollection(input: ImportRequest): Promise<OpenResult>
   refreshCollection(
     input: ImportRequest & { viewId: string; retryWatch?: true },
