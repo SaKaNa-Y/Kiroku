@@ -67,17 +67,19 @@ it('opens 001 once requested and keeps the edited copy separate after disconnect
   const path = join(project, 'findings/002-lost-scroll-position/record.md')
   const edited = (await readFile(path, 'utf8')).replace(/^#.*/, '# Edited heading')
   await writeFile(path, edited)
-  const added = join(project, 'improvements/009-extra')
-  await mkdir(added)
-  await writeFile(join(added, 'record.md'), '# Extra record\n')
   await workspace.disconnect(opened.data.connectionId!)
   const next = launch()
   expect(await next.connections.list()).toMatchObject({ items: [], firstUse: false })
   expect(await next.run('open')).toMatchObject({
     status: 'prompt',
+    data: { kind: 'existing', count: 8, added: 0, edited: 1 },
+  })
+  const added = join(project, 'improvements/009-extra')
+  await mkdir(added)
+  await writeFile(join(added, 'record.md'), '# Extra record\n')
+  expect(await next.run('reveal')).toMatchObject({
     data: { kind: 'existing', count: 9, added: 1, edited: 1 },
   })
-  await next.run('reveal')
   expect(reveal).toHaveBeenCalledWith(root)
   expect(await next.run('fresh')).toMatchObject({ data: { destination: root + '-2' } })
   const fresh = await next.run('create')
