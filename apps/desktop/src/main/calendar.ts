@@ -244,9 +244,10 @@ export class Calendar {
           return await this.workspace.openExample(id, copy, notify)
         }
         if (action === 'reveal') {
-          if (!(await this.inspect(copy))) return denied
+          const current = await this.inspect(copy)
+          if (!current) return denied
           this.reveal(copy.path)
-          return this.prompt(offer)
+          return current
         }
       }
       if (offer.kind !== 'existing') {

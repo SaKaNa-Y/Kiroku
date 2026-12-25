@@ -16,6 +16,7 @@ import type { ExampleAction } from '../shared/bridge'
 import { parseRecord } from '../shared/records/parser'
 import { Calendar } from './calendar'
 import { Connections } from './connections'
+import { authorizeRoot, createChild, createText } from './source'
 import { Workspace } from './workspace'
 
 async function setup() {
@@ -42,7 +43,7 @@ async function setup() {
 }
 
 it('opens 001 once requested and keeps the edited copy separate after disconnect and restart', async () => {
-  const { launch, root, run, connections, workspace, reveal } = await setup()
+  const { launch, root, run, connections, workspace, reveal, profile } = await setup()
   expect((await connections.list()).firstUse).toBe(true)
   await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
   const opened = await run('open')
@@ -57,22 +58,29 @@ it('opens 001 once requested and keeps the edited copy separate after disconnect
   if (opened.status !== 'ok') throw new Error('Missing example')
   const id = opened.data.collection.sourceId
   expect(id).not.toBe('example-workspace')
+  const file = join(profile, 'workspace', 'connections.json')
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+    version: 1,
+    examples: [{ path: root, sourceId: id }],
+  })
   const project = join(root, 'calendar')
   expect(await readFile(join(project, 'evidence/travel/README.md'), 'utf8')).toContain('#')
   const path = join(project, 'findings/002-lost-scroll-position/record.md')
   const edited = (await readFile(path, 'utf8')).replace(/^#.*/, '# Edited heading')
   await writeFile(path, edited)
-  const added = join(project, 'improvements/009-extra')
-  await mkdir(added)
-  await writeFile(join(added, 'record.md'), '# Extra record\n')
   await workspace.disconnect(opened.data.connectionId!)
   const next = launch()
   expect(await next.connections.list()).toMatchObject({ items: [], firstUse: false })
   expect(await next.run('open')).toMatchObject({
     status: 'prompt',
+    data: { kind: 'existing', count: 8, added: 0, edited: 1 },
+  })
+  const added = join(project, 'improvements/009-extra')
+  await mkdir(added)
+  await writeFile(join(added, 'record.md'), '# Extra record\n')
+  expect(await next.run('reveal')).toMatchObject({
     data: { kind: 'existing', count: 9, added: 1, edited: 1 },
   })
-  await next.run('reveal')
   expect(reveal).toHaveBeenCalledWith(root)
   expect(await next.run('fresh')).toMatchObject({ data: { destination: root + '-2' } })
   const fresh = await next.run('create')
@@ -192,4 +200,43 @@ it('revokes a pending launch when the document is replaced', async () => {
   expect(await pending).toMatchObject({ error: { code: 'IMPORT_CANCELED' } })
   await expect(readdir(parent)).rejects.toMatchObject({ code: 'ENOENT' })
   expect((await connections.list()).firstUse).toBe(true)
+})
+
+it('remembers the new location when a disconnected example is opened as an existing collection', async () => {
+  const { run, workspace, root, home, launch } = await setup()
+  const first = await run('open')
+  if (first.status !== 'ok') throw new Error('Missing example')
+  await workspace.disconnect(first.data.connectionId!)
+  const moved = join(home, 'renamed')
+  await rename(root, moved)
+  const reopened = await workspace.open(
+    'manual',
+    async () => moved,
+    () => {},
+  )
+  if (reopened.status !== 'ok') throw new Error('Missing moved example')
+  expect(reopened.data.collection.label).toBe('Calendar Example')
+  await workspace.disconnect(reopened.data.connectionId!)
+  const next = launch()
+  expect(await next.run('open')).toMatchObject({
+    status: 'prompt',
+    data: { kind: 'existing', path: moved },
+  })
+  expect(await next.connections.mayCreate(join(moved, 'calendar', 'examples'))).toBe(false)
+  expect(await next.run('reconnect')).toMatchObject({
+    data: { collection: { sourceId: first.data.collection.sourceId } },
+  })
+  await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('refuses an occupied child and never writes through a replacement directory', async () => {
+  const { home } = await setup()
+  const base = await authorizeRoot(home)
+  const child = await createChild(base, 'example')
+  await expect(createChild(base, 'example')).rejects.toMatchObject({ code: 'EEXIST' })
+  await rename(child.path, child.path + '-old')
+  await mkdir(child.path)
+  await expect(createText(child, 'record.md', 'example')).rejects.toMatchObject({ code: 'EACCES' })
+  expect(await readdir(child.path)).toEqual([])
+  expect((await readdir(home)).sort()).toEqual(['example', 'example-old', 'profile'])
 })

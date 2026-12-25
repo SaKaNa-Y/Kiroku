@@ -1,0 +1,187 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { ForgeApiError, TokenRevokedError } from 'forges'
+import { github, type GitHubProvider } from 'forges/github'
+import type { RequestProvider } from '#src/index'
+import { connection } from '#src/targets'
+
+const run = promisify(execFile)
+const readers = new WeakMap<
+  RequestProvider,
+  RequestProvider & { recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined }
+>()
+
+// Joining an active request bypasses the token callback. Recheck an expired binding first.
+export function recheckAccess(provider: RequestProvider, signal: AbortSignal) {
+  return readers.get(provider)?.recheck(signal)
+}
+
+// Only library-owned status queries can be replayed. Direct forge calls keep their own semantics.
+export function statusProvider(provider: RequestProvider) {
+  return readers.get(provider) ?? provider
+}
+
+function unauthorized() {
+  return new ForgeApiError('Could not verify the GitHub CLI account.', 401, '')
+}
+
+async function cliToken(host: string, user?: string) {
+  const args = ['auth', 'token', '--hostname', host]
+  if (user) args.push('--user', user)
+  try {
+    const { stdout } = await run('gh', args, { env: { ...process.env, GH_PROMPT_DISABLED: '1' } })
+    const token = stdout.trim()
+    if (token && !/\s/.test(token)) return token
+  } catch {
+    // The exception may contain the token or CLI diagnostics.
+  }
+  throw unauthorized()
+}
+
+interface Account {
+  id: number
+  login: string
+  scopes: string | undefined
+}
+
+interface Credential {
+  token: string
+  expires: number
+}
+
+async function verify(baseUrl: string, token: string, user?: string): Promise<Account> {
+  const probe = github({ baseUrl, readOnly: true, auth: { type: 'token', token } })
+  const { data, headers } = await probe.request<unknown>('GET', '/user')
+  if (!data || typeof data !== 'object' || !('id' in data) || !('login' in data))
+    throw unauthorized()
+  const { id, login } = data
+  if (
+    typeof id !== 'number' ||
+    !Number.isSafeInteger(id) ||
+    id < 1 ||
+    typeof login !== 'string' ||
+    !validLogin(login) ||
+    (user && login.toLowerCase() !== user.toLowerCase())
+  )
+    throw unauthorized()
+  const scopes = headers
+    .get('x-oauth-scopes')
+    ?.split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .sort()
+    .join(',')
+  return { id, login, scopes }
+}
+
+function validLogin(user: string) {
+  return typeof user === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(user)
+}
+
+/** Use the selected CLI account or bind to the first verified account on this host. */
+export function gh({
+  user,
+  instance = 'github.com',
+}: { user?: string; instance?: string } = {}): GitHubProvider {
+  if (user !== undefined && !validLogin(user)) throw new TypeError('Expected a GitHub login.')
+  const { instance: host, baseUrl } = connection(instance)
+  let account: Account | undefined
+  let cached: Credential | undefined
+  let pending: Promise<Credential> | undefined
+  let paused = false
+  let rejected: Credential | undefined
+
+  async function resolve() {
+    const login = account?.login ?? user
+    const token = await cliToken(host, login)
+    if (rejected?.token === token) throw unauthorized()
+    const next = await verify(baseUrl, token, login)
+    if (paused || rejected?.token === token) throw unauthorized()
+    if (
+      account &&
+      (account.id !== next.id ||
+        account.scopes !== next.scopes ||
+        (!next.scopes && cached?.token !== token))
+    )
+      throw unauthorized()
+    account = next
+    if (cached?.token !== token) cached = { token, expires: 0 }
+    cached.expires = Date.now() + 120_000
+    rejected = undefined
+    return cached
+  }
+
+  async function acquire() {
+    if (paused) throw unauthorized()
+    if (pending) return pending
+    if (cached && Date.now() < cached.expires) return cached
+    pending = resolve()
+      .catch((error) => {
+        if (error instanceof ForgeApiError && error.status === 401) {
+          paused = true
+          rejected = undefined
+          cached = undefined
+        }
+        throw error
+      })
+      .finally(() => {
+        pending = undefined
+      })
+    return pending
+  }
+
+  // Pin the exact credential across transport retries, even when another read refreshes it.
+  const active = new AsyncLocalStorage<Credential>()
+  const forge = github({
+    baseUrl,
+    readOnly: true,
+    auth: {
+      type: 'token',
+      async token() {
+        // forges asks for a token again after a rate-limit wait.
+        const pinned = active.getStore()
+        const current = await acquire()
+        if (pinned && pinned !== current) throw unauthorized()
+        return current.token
+      },
+    },
+  })
+  const credentials = new WeakMap<AbortSignal, Credential>()
+  readers.set(forge, {
+    instance: forge.instance,
+    recheck(signal) {
+      const pinned = credentials.get(signal)
+      if (!pinned || (pinned === cached && Date.now() < pinned.expires)) return
+      return acquire().then((current) => () => current === credentials.get(signal))
+    },
+    async request(method, path, options) {
+      let denied: string | undefined
+      for (let attempt = 0; ; attempt++) {
+        const credential = await acquire()
+        options?.signal?.throwIfAborted()
+        if (credential.token === denied) throw unauthorized()
+        if (options?.signal) credentials.set(options.signal, credential)
+        let response
+        try {
+          response = await active.run(credential, () => forge.request(method, path, options))
+        } catch (error) {
+          if (!(error instanceof TokenRevokedError)) throw error
+          denied = credential.token
+          if (credential === cached) {
+            cached = undefined
+            if (attempt) paused = true
+            else rejected = credential
+          }
+          if (attempt || paused) throw unauthorized()
+          options?.signal?.throwIfAborted()
+          continue
+        }
+        if (pending) await pending
+        if (cached !== credential) throw unauthorized()
+        return response
+      }
+    },
+  })
+  return forge
+}

@@ -15,6 +15,7 @@ const file = z.strictObject({ version: z.literal(1), language, appearance })
 export const preferenceRequest: z.ZodMiniType<PreferenceRequest> = z.union([
   z.strictObject({ kind: z.literal('read') }),
   z.strictObject({ kind: z.literal('reset') }),
+  z.strictObject({ kind: z.literal('retryRepair') }),
   z.strictObject({ kind: z.literal('set'), language }),
   z.strictObject({ kind: z.literal('set'), appearance }),
 ])
@@ -48,7 +49,7 @@ export class Preferences {
   private tail = Promise.resolve()
   private damaged?: Buffer
   private state: PreferenceState = { revision: 0, values: defaults }
-  private listeners = new Set<(state: PreferenceState) => void>()
+  private listeners = new Set<(state: PreferenceState, request: PreferenceRequest) => void>()
 
   constructor(profile: string) {
     this.directory = join(profile, 'workspace')
@@ -73,18 +74,20 @@ export class Preferences {
   private async apply(request: PreferenceRequest): Promise<Omit<PreferenceState, 'revision'>> {
     const current = await this.load()
     // Only repair the damaged bytes seen before confirmation. Preserve replacements.
-    const repair =
-      request.kind === 'reset' &&
-      current.problem === 'damaged' &&
-      this.damaged?.equals(current.bytes)
-    const replaced = this.damaged && current.problem !== 'damaged' && request.kind === 'reset'
+    const sameDamage = current.problem === 'damaged' && this.damaged?.equals(current.bytes)
+    const wasDamaged = !!this.damaged
     this.damaged = current.problem === 'damaged' ? current.bytes : undefined
+    const retry = this.state.retry
+    const pendingRepair = retry?.kind === 'retryRepair' && sameDamage
+    if (request.kind === 'read' && pendingRepair)
+      return { values: defaults, problem: 'repair', retry }
+    const repair =
+      (request.kind === 'reset' && sameDamage) || (request.kind === 'retryRepair' && pendingRepair)
     if (current.problem && !repair) return { values: defaults, problem: current.problem }
     const values = current.values ?? defaults
     if (request.kind === 'read') {
       // A lost IPC reply can trigger a read immediately after a failed write.
-      const { retry } = this.state
-      if (retry) {
+      if (retry && retry.kind !== 'retryRepair') {
         const applied =
           retry.kind === 'reset'
             ? values.appearance === defaults.appearance && values.language === defaults.language
@@ -95,9 +98,10 @@ export class Preferences {
       }
       return { values }
     }
-    if (replaced) return { values }
+    if (!repair && (request.kind === 'retryRepair' || (wasDamaged && request.kind === 'reset')))
+      return { values }
     const next =
-      request.kind === 'reset'
+      request.kind !== 'set'
         ? defaults
         : 'language' in request
           ? { ...values, language: request.language }
@@ -110,7 +114,9 @@ export class Preferences {
       this.damaged = undefined
       return { values: next }
     } catch {
-      return repair ? { values, problem: 'damaged' } : { values, problem: 'write', retry: request }
+      return repair
+        ? { values, problem: 'repair', retry: { kind: 'retryRepair' } }
+        : { values, problem: 'write', retry: request }
     }
   }
 
@@ -119,7 +125,7 @@ export class Preferences {
     const result = this.tail.then(async () => {
       const next = await this.apply(request)
       this.state = { ...next, revision: this.state.revision + 1 }
-      for (const notify of this.listeners) notify(this.state)
+      for (const notify of this.listeners) notify(this.state, request)
       return this.state
     })
     this.tail = result.then(
@@ -129,7 +135,7 @@ export class Preferences {
     return result
   }
 
-  subscribe(listener: (state: PreferenceState) => void) {
+  subscribe(listener: (state: PreferenceState, request: PreferenceRequest) => void) {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)

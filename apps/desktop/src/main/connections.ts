@@ -22,7 +22,7 @@ const example = z.strictObject({
 export type ExampleCopy = z.infer<typeof example>
 const file = z.strictObject({
   examples: z.optional(z.array(example)),
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.literal(1),
   bindings: z.array(binding),
   last: z.optional(z.uuidv4()),
   retired: z.array(z.uuidv4()),
@@ -35,7 +35,6 @@ function validate(value: unknown): State {
   const keys = state.bindings.map((row) => row.cacheKey).concat(state.retired)
   const unique = (values: string[]) => new Set(values).size === values.length
   if (
-    (state.version === 2) !== (state.examples !== undefined) ||
     !unique(keys) ||
     state.examples?.some(
       (row) =>
@@ -139,7 +138,6 @@ export class Connections {
 
   recordExample(copy: ExampleCopy) {
     return this.queue((state) => {
-      state.version = 2
       state.examples = [copy, ...(state.examples ?? []).filter((row) => row.path !== copy.path)]
     })
   }
@@ -195,12 +193,13 @@ export class Connections {
       if (move && (!old || old.path !== move.path || old.sourceId !== sourceId)) return
       if (old && (old.path !== root.path || old.identity !== root.identity)) {
         state.retired.push(old.cacheKey)
-        const origin = state.examples?.find(
-          (row) => row.identity === old.identity && row.sourceId === sourceId,
-        )
-        if (origin && origin.identity === root.identity) origin.path = root.path
         Object.assign(old, root, { cacheKey: randomUUID() })
       }
+      // A disconnected copy can return through Open Existing without an old binding.
+      const origin = state.examples?.find(
+        (row) => row.identity === root.identity && row.sourceId === sourceId,
+      )
+      if (origin) origin.path = root.path
       const row = old ?? { ...root, id: randomUUID(), cacheKey: randomUUID(), sourceId }
       if (!old) state.bindings.push(row)
       state.last = row.id
