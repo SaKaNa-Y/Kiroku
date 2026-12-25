@@ -829,3 +829,73 @@ it('rechecks source ownership on a scan retry and never republishes after naviga
   expect(await pending).toMatchObject({ error: { code: 'IMPORT_CANCELED' } })
   expect(workspace.current).toBeUndefined()
 })
+
+it.each(['final read', 'cancel', 'worker failure', 'preview'] as const)(
+  'stops reading a replaced source during %s',
+  async (stage) => {
+    const root = await copy()
+    const path = join(root, 'records.json')
+    const manifest = await readFile(path, 'utf8')
+    const replace = () => writeFile(path, manifest.replace('example-workspace', 'replacement'))
+    let refreshing = false
+    const workspace = new Workspace(async (batch) => {
+      if (refreshing && stage === 'worker failure') {
+        await replace()
+        throw new Error('Worker stopped')
+      }
+      return parse(batch)
+    })
+    await workspace.open('open', async () => root, silent)
+    const { view, inventory } = workspace.current!
+    const { recordRef } = inventory.projects[0].records.find((item) => item.number === '002')!
+    const request = { viewId: view.viewId, recordRef }
+    const record = await workspace.getRecord(request)
+    if (record.status !== 'ok') throw new Error(record.error.code)
+    const citation = record.data.citations.find((item) => item.label === 'Review note')!
+    const preview = () =>
+      workspace.openEvidence({
+        ...request,
+        target: { kind: 'citation', citationId: citation.citationId },
+      })
+    expect((await preview()).status).toBe('ok')
+    await writeFile(join(root, citation.path), '## Review note\nReplacement text.')
+    if (stage === 'cancel' || stage === 'preview') await replace()
+    if (stage !== 'preview') {
+      let checking = false
+      let switched = false
+      const read = source.readSourceFile
+      const spy = vi
+        .spyOn(source, 'readSourceFile')
+        .mockImplementation(async (selected, file, signal) => {
+          if (stage === 'final read' && checking && !switched && file.endsWith('/record.md')) {
+            switched = true
+            await replace()
+          }
+          return read(selected, file, signal)
+        })
+      try {
+        refreshing = true
+        const result = await workspace.refresh('refresh', view.viewId, (event) => {
+          if (event.stage === 'checking') checking = true
+          if (stage === 'cancel' && event.stage === 'scanning') workspace.cancel(event.importId)
+        })
+        if (stage === 'final read') expect(switched).toBe(true)
+        expect(result).toMatchObject(
+          stage === 'cancel'
+            ? { error: { code: 'IMPORT_CANCELED' } }
+            : {
+                error: {
+                  code: 'IMPORT_FAILED',
+                  report: { diagnostics: [{ code: 'SOURCE_CHANGED', field: 'id' }] },
+                },
+              },
+        )
+        expect(workspace.current).toBeUndefined()
+      } finally {
+        spy.mockRestore()
+      }
+    }
+    expect(await preview()).toMatchObject({ error: { code: 'STALE_VIEW' } })
+    expect(await workspace.getRecord(request)).toMatchObject({ error: { code: 'STALE_VIEW' } })
+  },
+)
