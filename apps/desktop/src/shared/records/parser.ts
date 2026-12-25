@@ -92,6 +92,18 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
     }
   }
 
+  // Different local builds require separate group headings, even on the same day.
+  const builds = new Map<Group, Set<string>>()
+  for (const { group, build } of facts.checks) {
+    if (!group || !build) continue
+    const ids = builds.get(group) ?? new Set()
+    ids.add(build)
+    builds.set(group, ids)
+  }
+  for (const [group, ids] of builds) {
+    if (ids.size > 1) problem(issues, group, 'Group', 'invalid-attribute')
+  }
+
   const top = { at: { line: 1, start: 0, end: 0 }, values: [], links: [] }
   const titles = facts.headings.filter((h) => h.depth === 1)
   const summaries = facts.headings.filter((h) => h.depth === 2 && h.text === 'Current summary')

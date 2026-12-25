@@ -4,7 +4,13 @@ import type { Item } from './markdown'
 const localId = /^[a-z][a-z0-9-]*$/
 const date = /^\d{4}-\d\d-\d\d$/
 const commit =
-  /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/(?:commit|pull\/\d+\/commits)\/[a-f0-9]{40}\/?(?:[?#]|$)/i
+  /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)\/(?:commit|pull\/\d+\/commits)\/([a-f0-9]{40})\/?(?:[?#]|$)/i
+
+export function commitIdentity(url: string) {
+  const match = commit.exec(url)
+  if (match && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(match[1]))
+    return (match[1] + '@' + match[2]).toLowerCase()
+}
 
 export function isDay(value: string) {
   if (!date.test(value)) return false
@@ -252,12 +258,23 @@ function readResult(list: Diagnostic[], item: Item): Result {
     'skipped',
     'untested',
   ])
-  const attrs = attributes(list, field, 'Result', 1, ['covers', 'tool', 'errors', 'share'])
+  const attrs = attributes(list, field, 'Result', 1, [
+    'covers',
+    'tool',
+    'errors',
+    'share',
+    'conditions',
+  ])
   const covers = attrs.covers?.split(',') ?? []
   const tool = attrs.tool && valid(list, field, 'Result', attrs.tool)
   const share = attrs.share && valid(list, field, 'Result', attrs.share)
   const hasCases = 'covers' in attrs
   const hasTool = 'tool' in attrs
+  if (
+    attrs.conditions &&
+    (!hasCases || hasTool || !localId.test(attrs.conditions) || attrs.conditions === 'unknown')
+  )
+    problem(list, field, 'Result', 'invalid-attribute', attrs.conditions)
   const invalidCoverage =
     hasCases === hasTool ||
     (hasCases && !attrs.covers) ||
@@ -298,7 +315,13 @@ export function readCheck(list: Diagnostic[], item: Item, group?: Group) {
   if (!group?.commit && !field.links.some((link) => link.url))
     problem(list, field, 'Check', 'missing-target')
   if (!results.length) problem(list, field, 'Check', 'missing-result')
-  return { ...field, group, results }
+  const attrs = attributes(list, field, 'Check', 0, ['build'])
+  let build = optionalReference(list, field, 'Check', attrs, 'build')
+  if (build && (group?.commit || build === 'unknown' || build === 'latest')) {
+    problem(list, field, 'Check', 'invalid-attribute', build)
+    build = null
+  }
+  return { ...field, group, results, build }
 }
 
 export function readShared(list: Diagnostic[], field: Field) {

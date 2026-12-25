@@ -198,6 +198,9 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 590),
       width,
     )
+  await checkVerification(page, resize, rows, sidebar)
+  await agenda.click()
+  await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
   await sidebar.waitFor({ state: 'hidden' })
   const toggle = page.getByRole('button', { name: 'Toggle sidebar' })
@@ -379,7 +382,15 @@ async function checkLateReplies(application, page) {
           replies[next++].resolve((text) =>
             resolve(
               text
-                ? { status: 'ok', data: { recordRef, text, diagnostics: [] } }
+                ? {
+                    status: 'ok',
+                    data: {
+                      recordRef,
+                      text,
+                      diagnostics: [],
+                      reading: { cases: [], builds: [], nextActions: [], implementation: [] },
+                    },
+                  }
                 : { status: 'error', error: { code: 'STALE_VIEW' } },
             ),
           )
@@ -406,4 +417,89 @@ async function checkLateReplies(application, page) {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   })
   assert.equal(await page.locator('article .prose').innerText(), 'Current visit')
+}
+
+async function checkVerification(page, resize, rows, sidebar) {
+  const reading = page.locator('article')
+  const verification = reading.locator('.verification')
+  const cases = verification.locator('.case-row')
+  const hold = /Review on hold/
+  assert.match(await rows.filter({ hasText: '002' }).innerText(), hold)
+  await reading.getByRole('button', { name: 'Verification', exact: true }).click()
+  assert.equal(await cases.count(), 2)
+  assert.equal(await verification.locator('[aria-expanded=true]').count(), 0)
+  assert.match(await cases.first().innerText(), /Passed/)
+  assert.match(await cases.last().innerText(), hold)
+  assert.match(await verification.innerText(), /Current target unknown/)
+  assert.doesNotMatch(await verification.innerText(), /Conflict|1 of 2 confirmed/)
+  await cases.first().click()
+  assert.match(await verification.locator('.attempt').innerText(), /Preview B, first run/)
+  await cases.first().click()
+  await cases.last().click()
+  const attempts = verification.locator('.attempt')
+  assert.equal(await attempts.count(), 2)
+  assert.match(await attempts.first().innerText(), /intermittent-reset/)
+  await attempts
+    .last()
+    .getByRole('button', { name: /Passed/ })
+    .click()
+  assert.equal(await attempts.count(), 2)
+  await attempts.last().getByText('View details').click()
+  const tab = verification.getByRole('tab', { selected: true })
+  await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
+  assert.match(await verification.innerText(), /Review on hold · Attempt 1/)
+  for (const width of [650, 1200, 920]) {
+    await resize(width)
+    await tab.press('ArrowLeft')
+    await tab.filter({ hasText: 'Failed' }).waitFor()
+    assert.match(
+      await verification.getByRole('tabpanel', { name: /Failed/ }).innerText(),
+      /intermittent-reset/,
+    )
+    await tab.press('ArrowRight')
+    await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
+    assert.match(
+      await verification.getByRole('tabpanel', { name: /Passed/ }).innerText(),
+      /compact retry/,
+    )
+  }
+  await tab.press('Escape')
+  await attempts.last().locator('[aria-pressed=true]').waitFor()
+  await attempts.first().getByText('Original check').click()
+  assert.match(await reading.locator('[data-marked]').innerText(), /failed/)
+  await cases.last().click()
+  assert.match(await cases.last().innerText(), hold)
+  assert.match(await reading.locator('header').innerText(), hold)
+  await rows.filter({ hasText: '003' }).click()
+  await cases.first().click()
+  assert.equal(await attempts.getByText(/Build unknown/).count(), 2)
+  assert.doesNotMatch(await verification.innerText(), /Conflict/)
+  await sidebar.getByRole('button', { name: /Improvements/ }).click()
+  await rows.filter({ hasText: '004' }).click()
+  await cases.first().waitFor()
+  assert.equal(await cases.filter({ hasText: 'No check recorded' }).count(), 2)
+  assert.match(
+    await reading.locator('.implementation').innerText(),
+    /Page header change.*Time zone label change/s,
+  )
+  await rows.filter({ hasText: '005' }).click()
+  await reading.getByText(/Unknown · No agreed cases/).waitFor()
+  assert.match(await reading.locator('header').innerText(), /Decision pending/)
+  await sidebar.getByRole('button', { name: /Archived/ }).click()
+  await rows.filter({ hasText: '007' }).click()
+  await cases.first().click()
+  await attempts.first().getByText('View details').click()
+  assert.match(await verification.locator('.build-summary').innerText(), /1 of 1 confirmed/)
+  const original = verification.getByRole('button', { name: /View Original print build/ })
+  assert.match(await original.innerText(), /Cases with failures · 1/)
+  assert.doesNotMatch(
+    await verification.locator('.build-summary').innerText(),
+    /Cases with failures/,
+  )
+  await original.click()
+  assert.match(await cases.first().innerText(), /Failed/)
+  await verification.getByText('Return to current task').click()
+  assert.match(await cases.first().innerText(), /Passed/)
+  assert.match(await reading.locator('header').innerText(), /Resolved/)
+  await sidebar.getByRole('button', { name: /Findings/ }).click()
 }

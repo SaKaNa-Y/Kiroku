@@ -27,6 +27,7 @@ export interface Diagnostic {
 }
 
 export interface Field {
+  description?: string
   at: Location
   values: string[]
   links: Citation[]
@@ -36,6 +37,7 @@ export interface Field {
 type OptionalReference = string | null
 
 export interface Decision extends Field {
+  effective?: boolean
   day?: string
   choice?: string
   id?: string
@@ -73,6 +75,7 @@ export interface Result extends Field {
 }
 
 interface Check extends Field {
+  build?: string | null
   group?: Group
   results: Result[]
 }
