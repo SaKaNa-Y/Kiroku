@@ -172,8 +172,12 @@ _Avoid_ New notice, overdue task, system alert
 A **Records notice** in **Dismissed**. It keeps its read state and returns to its original chronological position when restored.\
 _Avoid_ Archived record, completed action, dismissed system alert, GitHub Done
 
+**GitHub connection**\
+A verified GitHub account a reader has chosen to use in Kiroku. The reader can connect without a **Records** collection. Each collection needs separate permission to use the connection.\
+_Avoid_ Workspace account, collection identity
+
 **GitHub Inbox**\
-A reader's view of the connected GitHub account's notifications and conversations, including those outside the **Active collection**. One notification can cover several updates to an issue or pull request, and a linked **Primary record** can explain why the change matters.\
+A reader's view of notifications and conversations for a **GitHub connection**. Readers can open a pull request for review without an **Active collection**. One notification can cover several updates to an issue or pull request, and a linked **Primary record** can explain why the change matters.\
 _Avoid_ Project activity, personal reminders, remote status
 
 **Context recovery**\
