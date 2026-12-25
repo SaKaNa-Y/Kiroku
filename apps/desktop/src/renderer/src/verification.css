@@ -270,3 +270,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.outcome.conflict {
+  color: light-dark(#905506, #edb675);
+}
+.reuse-note {
+  border-left: 2px solid var(--line);
+  padding-left: 9px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}

@@ -66,6 +66,8 @@ interface Disposition extends Field {
 
 export interface Result extends Field {
   status?: string
+  id?: string
+  conditions?: string
   covers: string[]
   resolvedCases: Location[]
   tool?: string
@@ -78,6 +80,16 @@ interface Check extends Field {
   build?: string | null
   group?: Group
   results: Result[]
+}
+
+export interface Reuse extends Field {
+  inline: boolean
+  group: Group
+  build: string
+  decisionId: string
+  caseId: string
+  from: string
+  phase: string
 }
 
 interface SharedResult extends Field {
@@ -102,7 +114,8 @@ export interface RecordFacts extends Omit<RecordInput, 'text'> {
   options?: Field
   work?: Field & { decisionId?: string }
   deliveries: (Field & { role?: string; ownership?: string; target?: Citation })[]
-  nextActions: (Field & { when?: string })[]
+  nextActions: (Field & { when?: string; build?: string | null })[]
+  reuses: Reuse[]
   decisionPending?: boolean
   decisions: Decision[]
   checks: Check[]

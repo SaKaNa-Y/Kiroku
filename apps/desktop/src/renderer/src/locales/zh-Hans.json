@@ -96,6 +96,10 @@
     "partial": "部分解决",
     "unknown": "结果未知"
   },
+  "conflict": "冲突",
+  "reused": "已复用",
+  "reuseSource": "原始通过结果 · {{build}} · {{day}}",
+  "passSources": "本构建通过 {{passed}} 项 · 复用 {{reused}} 项 · 本构建运行 {{run}} 项",
   "reviewHold": "审核暂停",
   "nextAction": "下一步",
   "waitingFor": "合并后",
@@ -177,5 +181,13 @@
     "invalid-errors": "已忽略无效的错误数量。有效的用例覆盖仍然计入。",
     "invalid-value": "请检查 {{field}} 的值。Kiroku 无法使用此值。",
     "other": "请检查 {{field}} 的格式及引用，此条目需要复核。"
+  },
+  "conflictCount": "冲突 · {{total}}",
+  "comparisonUnknown": "比较前请确认构建、阶段和验证条件。",
+  "pendingComparison": "请打开引用的比较报告，确认依据可用。",
+  "reuseGap": {
+    "identity": "原始结果 ID 缺失或重复。",
+    "scope": "先前构建中没有符合当前用例与阶段且无争议的通过结果。",
+    "comparison": "无法将比较依据定位到本地报告。"
   }
 }

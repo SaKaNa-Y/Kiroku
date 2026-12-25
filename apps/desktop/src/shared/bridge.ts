@@ -130,6 +130,7 @@ export interface RecordSummary {
   lifecycle: 'active' | 'archived'
   archiveOutcome?: ArchiveOutcome
   assessment: Assessment
+  conflict?: boolean
   decisionPending: boolean
   reviewHold: boolean
 }
@@ -145,6 +146,8 @@ export interface Build {
 }
 
 export interface Attempt extends ReadingText {
+  conditions?: string
+  resultId?: string
   checkTarget?: string
   citationIds?: string[]
   name?: string
@@ -167,6 +170,13 @@ export interface VerificationCase extends ReadingText {
   decisionId?: string
   id: string
   attempts: Attempt[]
+  reuseGaps?: { target: string; reason: 'identity' | 'scope' | 'comparison' }[]
+  reuses: (ReadingText & {
+    pending?: boolean
+    target: string
+    sourceLine: number
+    citationIds: string[]
+  })[]
   reviewHold: boolean
 }
 

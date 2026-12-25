@@ -30,6 +30,8 @@ export function sameAttempt(a: Attempt, b: Attempt) {
     a.phase === b.phase &&
     a.status === b.status &&
     a.build === b.build &&
+    a.conditions === b.conditions &&
+    a.resultId === b.resultId &&
     a.text === b.text
   )
 }

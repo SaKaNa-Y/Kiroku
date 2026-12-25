@@ -1,4 +1,4 @@
-import type { Decision, Diagnostic, Field, Group, Result } from './facts'
+import type { Decision, Diagnostic, Field, Group, Result, Reuse } from './facts'
 import type { Item } from './markdown'
 
 const localId = /^[a-z][a-z0-9-]*$/
@@ -171,8 +171,12 @@ export function readDelivery(list: Diagnostic[], field: Field) {
 }
 
 export function readAction(list: Diagnostic[], field: Field) {
+  // Existing instructions can contain unrelated inline code in their prose.
+  const declarations = field.values.slice(1).filter((value) => value.startsWith('build='))
+  const attrs = attributes(list, { ...field, values: declarations }, 'Next action', 0, ['build'])
   return {
     ...field,
+    build: localBuild(list, field, 'Next action', attrs),
     when: valid(list, field, 'Next action', field.values[0], ['now', 'after-merge']),
   }
 }
@@ -264,17 +268,22 @@ function readResult(list: Diagnostic[], item: Item): Result {
     'errors',
     'share',
     'conditions',
+    'id',
   ])
   const covers = attrs.covers?.split(',') ?? []
   const tool = attrs.tool && valid(list, field, 'Result', attrs.tool)
   const share = attrs.share && valid(list, field, 'Result', attrs.share)
   const hasCases = 'covers' in attrs
   const hasTool = 'tool' in attrs
+  const id = attrs.id && valid(list, field, 'Result', attrs.id)
+  let conditions = attrs.conditions
   if (
-    attrs.conditions &&
-    (!hasCases || hasTool || !localId.test(attrs.conditions) || attrs.conditions === 'unknown')
-  )
-    problem(list, field, 'Result', 'invalid-attribute', attrs.conditions)
+    conditions &&
+    (!hasCases || hasTool || !localId.test(conditions) || conditions === 'unknown')
+  ) {
+    problem(list, field, 'Result', 'invalid-attribute', conditions)
+    conditions = undefined
+  }
   const invalidCoverage =
     hasCases === hasTool ||
     (hasCases && !attrs.covers) ||
@@ -305,7 +314,7 @@ function readResult(list: Diagnostic[], item: Item): Result {
     dispositions.push(disposition)
   }
   const coverage = invalidCoverage ? { covers: [] } : { covers, tool, share }
-  return { ...field, status, ...coverage, errors, dispositions, resolvedCases: [] }
+  return { ...field, status, id, conditions, ...coverage, errors, dispositions, resolvedCases: [] }
 }
 
 export function readCheck(list: Diagnostic[], item: Item, group?: Group) {
@@ -316,8 +325,8 @@ export function readCheck(list: Diagnostic[], item: Item, group?: Group) {
     problem(list, field, 'Check', 'missing-target')
   if (!results.length) problem(list, field, 'Check', 'missing-result')
   const attrs = attributes(list, field, 'Check', 0, ['build'])
-  let build = optionalReference(list, field, 'Check', attrs, 'build')
-  if (build && (group?.commit || build === 'unknown' || build === 'latest')) {
+  let build = localBuild(list, field, 'Check', attrs)
+  if (build && group?.commit) {
     problem(list, field, 'Check', 'invalid-attribute', build)
     build = null
   }
@@ -329,4 +338,66 @@ export function readShared(list: Diagnostic[], field: Field) {
   const attrs = attributes(list, field, 'Shared result', 1, ['for'])
   const decisionId = optionalReference(list, field, 'Shared result', attrs, 'for')
   return { ...field, name, decisionId }
+}
+
+function localBuild(
+  list: Diagnostic[],
+  field: Field,
+  label: string,
+  attrs: Record<string, string | undefined>,
+) {
+  const build = optionalReference(list, field, label, attrs, 'build')
+  if (build === 'unknown' || build === 'latest') {
+    problem(list, field, label, 'invalid-attribute', build)
+    return null
+  }
+  return build
+}
+
+export function readReuse(list: Diagnostic[], item: Item, group?: Group): Reuse | undefined {
+  const { field, children } = item
+  const [reference, ...basis] = children
+  const before = list.length
+  const build = localBuild(list, field, 'Reuse', attributes(list, field, 'Reuse', 0, ['build']))
+  const attrs = reference && attributes(list, reference.field, 'Reuse', 0, ['covers', 'from'])
+  const caseId = attrs && valid(list, reference.field, 'Reuse', attrs.covers)
+  const from = attrs && valid(list, reference.field, 'Reuse', attrs.from)
+  const links = basis.flatMap((child) => child.field.links)
+  const description = basis
+    .map((child) => child.field.description)
+    .join(' ')
+    .trim()
+  const inline =
+    basis.length === 2 &&
+    basis[0].label === 'Change' &&
+    basis[1].label === 'Reason' &&
+    basis.every((child) => child.field.description)
+  const comparison = basis.length === 1 && !basis[0].label && links.length === 1
+  if (
+    !group?.decisionId ||
+    !group.phase ||
+    group.commit ||
+    !build ||
+    !caseId ||
+    !from ||
+    reference.label ||
+    children.some((child) => child.children.length) ||
+    list.length !== before ||
+    (!inline && !comparison)
+  ) {
+    problem(list, field, 'Reuse', 'invalid-value')
+    return
+  }
+  return {
+    ...field,
+    build,
+    group,
+    caseId,
+    inline,
+    from,
+    decisionId: group.decisionId,
+    phase: group.phase,
+    links,
+    description,
+  }
 }
