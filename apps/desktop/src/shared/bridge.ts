@@ -1,3 +1,4 @@
+import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
 import type { Outline } from './records/outline'
 import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
@@ -13,7 +14,7 @@ export const languageChannel = 'kiroku:system-language'
 
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
 
-export interface DesktopBridge extends ImportApi, ReaderApi, PreferenceBridge {
+export interface DesktopBridge extends ImportApi, ReaderApi, PreferenceBridge, DiagnosticsBridge {
   getLayout: () => Promise<Result<ReaderLayout, CommonError>>
   saveLayout: (layout: ReaderLayout) => Promise<Result<ReaderLayout, CommonError>>
   getSystemLanguage: () => Promise<LanguageResult>
