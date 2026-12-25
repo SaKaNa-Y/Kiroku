@@ -50,12 +50,15 @@ function directory({ profile, key }: CacheLocation, create: boolean) {
 export function removeCache(location: CacheLocation) {
   const dir = directory(location, false)
   if (!dir) return
+  let hasOtherFiles = false
   for (const name of readdirSync(dir)) {
-    if (!/^parse\.sqlite(?:-journal|-wal|-shm)?$/.test(name))
-      throw new Error('Unexpected cache file')
+    if (!/^parse\.sqlite(?:-journal|-wal|-shm)?$/.test(name)) {
+      hasOtherFiles = true
+      continue
+    }
     unlinkSync(join(dir, name))
   }
-  rmdirSync(dir)
+  if (!hasOtherFiles) rmdirSync(dir)
 }
 
 class Incompatible extends Error {}

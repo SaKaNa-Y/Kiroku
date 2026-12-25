@@ -198,6 +198,19 @@ it('removes only the retired directory and refuses a redirected path', async () 
   expect(existsSync(dbPath())).toBe(true)
 })
 
+it('removes the retired database and journals while preserving unrelated files', async () => {
+  const { accepted, location, dbPath } = await setup()
+  await accepted()
+  const path = dbPath()
+  const extra = join(path, '..', '.DS_Store')
+  await writeFile(extra, 'keep')
+  for (const suffix of ['-wal', '-shm', '-journal']) await writeFile(path + suffix, 'old')
+  removeCache(location())
+  for (const suffix of ['', '-wal', '-shm', '-journal'])
+    expect(existsSync(path + suffix)).toBe(false)
+  expect(await readFile(extra, 'utf8')).toBe('keep')
+})
+
 it('rolls back the complete write if one row cannot be stored', async () => {
   const { accepted, worker, sql, location } = await setup()
   await accepted()
