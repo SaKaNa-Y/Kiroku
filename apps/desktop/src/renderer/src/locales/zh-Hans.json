@@ -113,6 +113,7 @@
   "attemptNumber": "第 {{number}} 次",
   "closeDetails": "关闭详情",
   "viewDetails": "查看详情",
+  "casesWithFailures": "有失败记录的用例 · {{failed}}",
   "confirmedCases": "已确认 {{passed}} / {{total}} 项",
   "noCases": "未知 · 暂无已确定的用例",
   "currentBuild": "当前构建",

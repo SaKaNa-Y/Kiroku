@@ -49,27 +49,30 @@ function revision(target: Citation): Build | undefined {
 
 // A direct, self-named local build section can identify a target without opening
 // an attachment. Report links, repeated labels and arbitrary prose cannot.
-function localSections(record: RecordFacts, delivery?: Citation) {
+function localSections(record: RecordFacts, delivery?: Citation, task?: Citation) {
   const sections = new Map<string, string | undefined>()
   for (const { text } of record.headings) {
     const key = '#' + text.toLowerCase().replaceAll(' ', '-')
     sections.set(key, sections.has(key) ? undefined : text)
   }
   const seen = new Set<string>()
+  const repeated = new Set<string>()
   for (const check of record.checks) {
     // Tool diagnostics provide no evidence about the identity of case attempts.
     if (!check.results.some((result) => result.resolvedCases.length)) continue
     for (const { url } of check.links) {
-      if (seen.has(url) && url !== delivery?.url) sections.delete(url)
+      if (seen.has(url) && url !== delivery?.url && url !== task?.url) repeated.add(url)
       seen.add(url)
     }
   }
-  return (link: Citation): Build | undefined => {
+  return (link: Citation): Build | null | undefined => {
     const name = sections.get(link.url)
     if (!name || name !== link.label || !/^[\w .-]+$/.test(name)) return
     const namedVersion = /(?:^| )(?:build|preview) (?:[A-Z]|v?\d+(?:\.\d+)*)$/
     const originalBuild = /^Original (?:[\w-]+ )*build$/
     if (!namedVersion.test(name) && !originalBuild.test(name)) return
+    // A repeated section still competes with other builds on the same check.
+    if (repeated.has(link.url)) return null
     return { id: 'section:' + link.url, label: name }
   }
 }
@@ -90,9 +93,17 @@ function agreedCases(record: RecordFacts) {
 
 function targets(record: RecordFacts) {
   const fixes = record.deliveries.filter((item) => item.role === 'fix')
-  const target = fixes.length === 1 && fixes[0].ownership && fixes[0].target
-  const section = localSections(record, target || undefined)
-  const current = target ? (revision(target) ?? section(target)) : undefined
+  const delivery = fixes.length === 1 && fixes[0].ownership ? fixes[0].target : undefined
+  // An instruction can move verification away from the recorded delivery.
+  // Do not fall back to that delivery when the task is ambiguous.
+  const [action] = record.nextActions
+  const task =
+    record.nextActions.length === 1 && action.when === 'now' && action.links.length === 1
+      ? action.links[0]
+      : undefined
+  const target = action ? task : delivery
+  const section = localSections(record, delivery, task)
+  const current = target ? (revision(target) ?? section(target) ?? undefined) : undefined
   const invalidTargets = new Set(
     record.diagnostics
       .filter((issue) => issue.field === 'Group' || issue.field === 'Check')
@@ -110,7 +121,16 @@ function targets(record: RecordFacts) {
       return
     if (group.commit) return revision(group.commit)
     if (build) return { id: 'local:' + build, label: build }
-    if (links.length === 1) return section(links[0])
+    // A log or a review note can accompany a single named build.
+    let candidate: Build | undefined
+    for (const link of links) {
+      const match = section(link)
+      if (match === null) return
+      if (!match) continue
+      if (candidate && candidate.id !== match.id) return
+      candidate = match
+    }
+    return candidate
   }
   return { current, identify }
 }

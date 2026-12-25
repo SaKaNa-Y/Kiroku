@@ -238,10 +238,14 @@ export default function Verification(props: Props) {
   const [target, setTarget] = useState(currentBuild)
   const active = builds.find((b) => b.id === target)
   function progress(id: string) {
-    return t('confirmedCases', {
+    const summary = t('confirmedCases', {
       passed: cases.filter((c) => confirmed(c.attempts, id)).length,
       total: cases.length,
     })
+    const failed = cases.filter((c) =>
+      c.attempts.some((a) => a.build === id && a.status === 'failed'),
+    ).length
+    return failed ? summary + ' · ' + t('casesWithFailures', { failed }) : summary
   }
   if (!cases.length) return <p>{t('noCases')}</p>
   return (

@@ -490,7 +490,13 @@ async function checkVerification(page, resize, rows, sidebar) {
   await cases.first().click()
   await attempts.first().getByText('View details').click()
   assert.match(await verification.locator('.build-summary').innerText(), /1 of 1 confirmed/)
-  await verification.getByRole('button', { name: /View Original print build/ }).click()
+  const original = verification.getByRole('button', { name: /View Original print build/ })
+  assert.match(await original.innerText(), /Cases with failures · 1/)
+  assert.doesNotMatch(
+    await verification.locator('.build-summary').innerText(),
+    /Cases with failures/,
+  )
+  await original.click()
   assert.match(await cases.first().innerText(), /Failed/)
   await verification.getByText('Return to current task').click()
   assert.match(await cases.first().innerText(), /Passed/)
