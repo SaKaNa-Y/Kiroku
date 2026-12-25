@@ -1356,6 +1356,7 @@ const systemClipboard =
   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
 
 async function checkCopy(app, page, button, expected) {
+  if (systemClipboard) await page.bringToFront()
   await button.click()
   await button.filter({ hasText: /Copied|已复制/ }).waitFor()
   const copied = systemClipboard
@@ -1403,10 +1404,14 @@ test(
     if (systemClipboard) {
       // Playwright page.evaluate can itself grant activation. Run from main instead.
       const denied = await app.evaluate(async ({ BrowserWindow, clipboard }) => {
-        const contents = BrowserWindow.getAllWindows()[0].webContents
+        const window = BrowserWindow.getAllWindows()[0]
+        if (!window.isVisible()) await new Promise((resolve) => window.once('show', resolve))
+        window.focus()
+        const contents = window.webContents
         const before = await clipboard.readText()
+        if (!contents.isFocused()) return false
         const result = await contents.executeJavaScript(
-          "navigator.userActivation.isActive ? 'active' : navigator.clipboard.writeText('non-gesture test').then(() => 'allowed', error => error.name)",
+          "!document.hasFocus() ? 'unfocused' : navigator.userActivation.isActive ? 'active' : navigator.clipboard.writeText('non-gesture test').then(() => 'allowed', error => error.name)",
         )
         return result === 'NotAllowedError' && (await clipboard.readText()) === before
       })
