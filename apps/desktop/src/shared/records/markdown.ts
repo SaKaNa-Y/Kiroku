@@ -8,6 +8,7 @@ import type { Citation, Field, Location } from './facts'
 const markdown = unified().use(remarkParse)
 
 export interface Item {
+  hasProse: boolean
   label?: string
   field: Field
   children: Item[]
@@ -23,6 +24,16 @@ function labelOf(node: Paragraph) {
   if (first?.type !== 'strong' || first.children.length !== 1) return
   const label = first.children[0]
   if (label.type === 'text') return label.value
+}
+
+function hasProse(node: Nodes): boolean {
+  if (node.type === 'link' || node.type === 'linkReference') return false
+  if (node.type === 'text') {
+    // The renderer also turns bare URLs into links.
+    const prose = node.value.replace(/\b(?:https?:\/\/|www\.)\S+/gi, '')
+    return /[\p{L}\p{N}]/u.test(prose)
+  }
+  return 'children' in node && node.children.some(hasProse)
 }
 
 function content(node: Paragraph | Heading, skip: number) {
@@ -89,7 +100,14 @@ export function readMarkdown(text: string) {
         }
       }
     }
-    return { label, field, children, paragraphs }
+    return {
+      label,
+      field,
+      children,
+      paragraphs,
+      hasProse:
+        (label === 'Change' || label === 'Reason') && paragraph.children.slice(1).some(hasProse),
+    }
   }
 
   for (const node of root.children) {

@@ -8,6 +8,7 @@ import {
   readDelivery,
   readGroup,
   readShared,
+  readReuse,
   readSummary,
 } from './fields'
 import { readMarkdown } from './markdown'
@@ -23,7 +24,7 @@ const summaryFields = [
   'Delivery',
   'Next action',
 ]
-const events = ['Check', 'Decision']
+const events = ['Check', 'Decision', 'Reuse']
 const fieldLabels = new Set([...summaryFields, ...events, 'Shared result', 'Case', 'Disposition'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -39,6 +40,7 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
     nextActions: [],
     decisions: [],
     checks: [],
+    reuses: [],
     sharedResults: [],
     links,
     diagnostics: [],
@@ -82,7 +84,10 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
     }
     if (label === 'Decision' && day) facts.decisions.push(readDecision(issues, block, day))
     else if (label === 'Check') facts.checks.push(readCheck(issues, block, group))
-    else if (label === 'Shared result') facts.sharedResults.push(readShared(issues, field))
+    else if (label === 'Reuse') {
+      const reuse = readReuse(issues, block, group)
+      if (reuse) facts.reuses.push(reuse)
+    } else if (label === 'Shared result') facts.sharedResults.push(readShared(issues, field))
     else if (label === 'Delivery') facts.deliveries.push(readDelivery(issues, field))
     else if (label === 'Next action') facts.nextActions.push(readAction(issues, field))
     else {
@@ -94,7 +99,7 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
 
   // Different local builds require separate group headings, even on the same day.
   const builds = new Map<Group, Set<string>>()
-  for (const { group, build } of facts.checks) {
+  for (const { group, build } of [...facts.checks, ...facts.reuses]) {
     if (!group || !build) continue
     const ids = builds.get(group) ?? new Set()
     ids.add(build)

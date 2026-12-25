@@ -83,8 +83,12 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     page.locator('main').evaluate((element) => getComputedStyle(element).backgroundColor)
   const light = await background()
   await dropdown.press('Enter')
-  await page.getByRole('option', { name: 'English', exact: true }).waitFor()
+  // The popup can be visible before the selected option receives keyboard focus.
+  const focusedOption = (name) =>
+    page.getByRole('option', { name, exact: true }).and(page.locator(':focus'))
+  await focusedOption('English').waitFor()
   await page.keyboard.press('ArrowDown')
+  await focusedOption('简体中文').waitFor()
   await page.keyboard.press('Enter')
   await page.getByRole('radiogroup', { name: '外观' }).waitFor()
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-Hans')
@@ -232,8 +236,9 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       width,
     )
   await checkVerification(page, resize, rows, sidebar, examples)
-  await checkRefresh(page, examples, agenda, sidebar, resize)
+  await checkRefresh(page, examples, agenda, sidebar, resize, application)
   await checkFieldWarnings(page, examples, rows)
+  await checkComparison(page, examples, rows)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
@@ -591,7 +596,7 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await sidebar.getByRole('button', { name: /Findings/ }).click()
 }
 
-async function checkRefresh(page, examples, agenda, sidebar, resize) {
+async function checkRefresh(page, examples, agenda, sidebar, resize, application) {
   const manifest = join(examples, 'records/records.json')
   const dir = join(examples, 'records/calendar/findings/002-lost-scroll-position')
   const record = join(dir, 'record.md')
@@ -609,7 +614,30 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   await attempts.last().locator('.inspect').click()
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
   await marked.waitFor()
-  // Click Cancel as soon as the toolbar exposes it, even on a fast scan.
+  // Hold only the next parser batch until the main process accepts cancellation.
+  // The real IPC handler, scan, parser and publication checks still run.
+  const pendingTitle = 'Pending refresh title'
+  await writeFile(record, body.replace(/^# .*/, '# ' + pendingTitle))
+  const gate = await application.evaluateHandle(() => {
+    const { Worker } = process.getBuiltinModule('node:worker_threads')
+    const send = Worker.prototype.postMessage
+    const abort = AbortController.prototype.abort
+    const stopped = Promise.withResolvers()
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (!message?.batch) return send.call(this, message, ...args)
+      Worker.prototype.postMessage = send
+      void stopped.promise.then(() => send.call(this, message, ...args))
+    }
+    AbortController.prototype.abort = function (...args) {
+      abort.apply(this, args)
+      stopped.resolve()
+    }
+    return () => {
+      Worker.prototype.postMessage = send
+      AbortController.prototype.abort = abort
+      stopped.resolve()
+    }
+  })
   await resize(650)
   await page.waitForFunction(() => window.innerWidth < 820)
   const cancelVisible = await refresh.evaluate(
@@ -645,7 +673,11 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   assert.equal(cancelVisible, true)
   await resize(920)
   await refresh.and(page.locator(':enabled')).waitFor()
+  await gate.evaluate((release) => release())
+  await gate.dispose()
   assert.equal(await refresh.getAttribute('data-success'), 'false')
+  assert.equal(await page.getByText(pendingTitle, { exact: true }).count(), 0)
+  await writeFile(record, body)
   assert.equal(await page.locator('.refresh-warning').count(), 0)
   await marked.waitFor()
   const moved = join(examples, 'records/calendar/findings/002-renamed')
@@ -791,4 +823,109 @@ async function checkFieldWarnings(page, examples, rows) {
   await page.getByRole('button', { name: 'Source', exact: true }).click()
   assert.equal(await source.locator('.inline-issue').count(), 0)
   await page.keyboard.press('Escape')
+}
+
+async function checkComparison(page, examples, rows) {
+  const root = join(examples, 'records/calendar/findings')
+  const reminder = join(root, '001-duplicate-reminder/record.md')
+  const compact = join(root, '002-lost-scroll-position/record.md')
+  const [a, b] = await Promise.all([readFile(reminder, 'utf8'), readFile(compact, 'utf8')])
+  const refresh = page.getByRole('button', { name: 'Refresh collection' })
+  const scenario =
+    a
+      .replace(
+        '## Current summary',
+        '## Current summary\n\n- **Next action** `now` `build=preview-b` Verify this case.',
+      )
+      .replace('`covers=single`', '`covers=single` `id=reminder-a`') +
+    [
+      '',
+      '## 2001-03-12',
+      '',
+      '### `patch` `for=calendar`',
+      '',
+      '- **Reuse** `build=preview-b`',
+      '  - `covers=single` `from=reminder-a`',
+      '  - **Change** Only the settings label changed.',
+      '  - **Reason** The reminder logic, inputs and environment stayed the same. [Scope](#scope)',
+      '',
+      '## Scope',
+      '',
+      'The test covers local events.',
+      '',
+    ].join('\n')
+  await writeFile(reminder, scenario)
+  await writeFile(
+    compact,
+    b
+      .replaceAll('**Check**', '**Check** `build=preview-b`')
+      .replaceAll('`covers=compact`', '`covers=compact` `conditions=compact-replay`'),
+  )
+  await refresh.click()
+  await page.locator('.build-summary').filter({ hasText: '1 reused' }).waitFor()
+  assert.match(
+    await page.locator('.build-summary').innerText(),
+    /1 of 1 confirmed.*0 passed here.*Cases run here: 0/s,
+  )
+  await page.locator('.case-row').first().click()
+  await page
+    .locator('.reuse-note')
+    .getByRole('button', { name: /Original pass/ })
+    .click()
+  await page
+    .getByRole('tabpanel')
+    .locator('.attempt-meta')
+    .filter({ hasText: '2001-03-11' })
+    .waitFor()
+  assert.match(await page.locator('.build-summary').innerText(), /preview-b.*1 of 1 confirmed/s)
+  await page
+    .locator('.reuse-note')
+    .getByRole('button', { name: 'Calendar preview A', exact: true })
+    .click()
+  await page.locator('article h2:focus').filter({ hasText: 'Calendar preview A' }).waitFor()
+  await page.locator('.reuse-note').getByRole('button', { name: 'Scope' }).click()
+  await page.locator('article h2:focus').filter({ hasText: 'Scope' }).waitFor()
+  await page.getByRole('button', { name: /View Calendar preview A/ }).click()
+  await page.locator('.build-summary').filter({ hasText: 'Calendar preview A' }).waitFor()
+  assert.match(
+    await page.locator('article .record-status').innerText(),
+    /Current build · preview-b/,
+  )
+  await page.getByText('Return to current task').click()
+  await page.locator('.case-row').first().click()
+  const comparison = join(root, '001-duplicate-reminder/comparison.md')
+  await writeFile(
+    reminder,
+    scenario.split('  - **Change**')[0] + '  - [Comparison](comparison.md#scope)\n',
+  )
+  await refresh.click()
+  await page.locator('.build-summary').filter({ hasText: '0 of 1 confirmed' }).waitFor()
+  const compare = page
+    .locator('.reuse-note')
+    .getByRole('button', { name: 'Comparison', exact: true })
+  await compare.click()
+  await page.locator('.evidence-pane').getByText('File not found', { exact: true }).waitFor()
+  await page.locator('.view-tabs button').first().click()
+  assert.match(await page.locator('.build-summary').innerText(), /0 of 1 confirmed/)
+  await writeFile(
+    comparison,
+    '## Scope\n\nOnly the label changed. Inputs and behavior are unchanged.\n',
+  )
+  await compare.click()
+  await page.locator('.evidence-pane h2[data-cited]').waitFor()
+  await page.locator('.view-tabs button').first().click()
+  await page.locator('.build-summary').filter({ hasText: '1 of 1 confirmed' }).waitFor()
+  await unlink(comparison)
+  await rows.filter({ hasText: 'Conflict' }).click()
+  const row = page.locator('.case-row').last()
+  await row.filter({ hasText: 'Conflict' }).click()
+  assert.equal(await page.locator('.attempt').count(), 2)
+  await page.locator('.disposition').filter({ hasText: 'intermittent-reset' }).waitFor()
+  await row.click()
+  assert.match(await row.innerText(), /Conflict.*Review on hold/s)
+  await writeFile(reminder, a)
+  await writeFile(compact, b)
+  await refresh.click()
+  await row.filter({ hasNotText: 'Conflict' }).waitFor()
+  assert.match(await row.innerText(), /Review on hold/)
 }

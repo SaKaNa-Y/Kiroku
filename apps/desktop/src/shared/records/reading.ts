@@ -8,6 +8,7 @@ import type {
 } from '../bridge'
 import type { Citation, Field, RecordFacts, Result } from './facts'
 import { commitIdentity } from './fields'
+import { conflicts } from './progress'
 
 function prose(field: Field): ReadingText {
   return { text: field.description ?? '', line: field.at.line }
@@ -99,6 +100,7 @@ function agreedCases(record: RecordFacts) {
         decisionId: decision.id,
         id: entry.id!,
         attempts: [],
+        reuses: [],
         reviewHold: false,
       })
     }
@@ -111,14 +113,20 @@ function targets(record: RecordFacts) {
   const delivery = fixes.length === 1 && fixes[0].ownership ? fixes[0].target : undefined
   // An instruction can move verification away from the recorded delivery.
   // Do not fall back to that delivery when the task is ambiguous.
-  const [action] = record.nextActions
-  const task =
-    record.nextActions.length === 1 && action.when === 'now' && action.links.length === 1
-      ? action.links[0]
-      : undefined
-  const target = action ? task : delivery
+  const candidates = record.nextActions.filter((entry) => entry.when !== 'after-merge')
+  const action = candidates.length === 1 && candidates[0].when === 'now' ? candidates[0] : undefined
+  const task = action?.links.length === 1 ? action.links[0] : undefined
+  const target = record.nextActions.length ? task : delivery
   const section = localSections(record, delivery, task)
-  const current = target ? (revision(target) ?? section(target) ?? undefined) : undefined
+  const instructed = action?.build
+  const current =
+    instructed === null
+      ? undefined
+      : instructed
+        ? { id: 'local:' + instructed, label: instructed }
+        : target
+          ? (revision(target) ?? section(target) ?? undefined)
+          : undefined
   const invalidTargets = new Set(
     record.diagnostics
       .filter((issue) => issue.field === 'Group' || issue.field === 'Check')
@@ -181,6 +189,8 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
           name: check.links[0]?.label,
           text: [check.description, result.description].filter(Boolean).join(' '),
           day: group.day,
+          conditions: result.conditions,
+          resultId: result.id,
           phase: group.phase,
           status: result.status,
           build: identified?.id,
@@ -190,6 +200,7 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
       }
     }
   }
+  projectReuse(record, cases, builds, ids)
   const implementation: Reading['implementation'] = record.deliveries.map((entry) => ({
     ...prose(entry),
     role: entry.role,
@@ -204,4 +215,82 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
     builds: [...builds.values()],
     currentBuild: current?.id,
   }
+}
+
+function projectReuse(
+  record: RecordFacts,
+  cases: Map<number, VerificationCase>,
+  builds: Map<string, Build>,
+  ids: CitationIds,
+) {
+  if (!record.reuses.length) return
+  // Include even superseded checks when checking record-wide uniqueness.
+  const owners = new Map<string, number>()
+  for (const check of record.checks) {
+    // A second id attribute invalidates the row but still claims both IDs.
+    for (const result of check.results) {
+      for (const value of result.values.slice(1)) {
+        if (!value.startsWith('id=')) continue
+        const id = value.slice(3)
+        owners.set(id, (owners.get(id) ?? 0) + 1)
+      }
+    }
+  }
+  const rows = new Map([...cases.values()].map((row) => [row.decisionId + '=' + row.id, row]))
+  const invalidGroups = new Set(
+    record.diagnostics.filter((d) => d.field === 'Group').map((d) => d.at.start),
+  )
+  for (const reuse of record.reuses) {
+    if (invalidGroups.has(reuse.group.at.start)) continue
+    const target = 'local:' + reuse.build
+    builds.set(target, { id: target, label: reuse.build })
+    const row = rows.get(reuse.decisionId + '=' + reuse.caseId)
+    if (!row) continue
+    function gap(reason: 'identity' | 'scope' | 'comparison') {
+      ;(row!.reuseGaps ??= []).push({ target, reason })
+    }
+    if (owners.get(reuse.from) !== 1) {
+      gap('identity')
+      continue
+    }
+    const original = row.attempts.find((a) => a.resultId === reuse.from)
+    if (
+      !original?.build ||
+      original.build === target ||
+      original.status !== 'passed' ||
+      original.phase !== reuse.phase
+    ) {
+      gap('scope')
+      continue
+    }
+    if (
+      row.attempts.some(
+        (a) => a.build === original.build && a.phase === original.phase && a.status === 'failed',
+      )
+    ) {
+      gap('scope')
+      continue
+    }
+    const citationIds = ids(reuse.links)
+    if (!reuse.inline && citationIds.length !== 1) {
+      gap('comparison')
+      continue
+    }
+    row.reuses.push({
+      ...prose(reuse),
+      pending: !reuse.inline,
+      target,
+      sourceLine: original.line,
+      sections: reuse.links.flatMap(({ url, label }) =>
+        url.startsWith('#') && url.length > 1 ? [{ fragment: url.slice(1), label }] : [],
+      ),
+      citationIds,
+    })
+  }
+}
+
+export function hasConflict(record: RecordFacts) {
+  if (!record.checks.some((c) => c.results.some((r) => r.conditions))) return false
+  const { cases, currentBuild } = projectReading(record)
+  return cases.some((c) => conflicts(c.attempts, currentBuild))
 }

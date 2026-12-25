@@ -21,6 +21,46 @@ A reader must find three active findings, two active improvements, one explorati
 
 The distinction between 002 and 003 depends on comparable targets. The [scroll replay](records/calendar/findings/002-lost-scroll-position/attachments/scroll-replay.md#calendar-preview-b) explicitly confirms the same build, window size and event list for the compact attempts. The [booking replay](records/calendar/evidence/travel/README.md#booking-replay) cannot identify either build. A shared report link alone never establishes a common target.
 
+## Desktop verification checks
+
+Use separate copies of 001 and 002. Keep the originals as controls. Older
+validators may reject the additional fields below.
+
+In 002, put `build=preview-b` in a code span immediately after each **Check**.
+Add `conditions=compact-replay` after `covers=compact` on both compact results.
+The reader should show a conflict and a review hold on compact with one of
+two cases confirmed on preview B. Remove or change one condition. The hold
+and both results remain visible, but the automatic conflict disappears.
+Neither edit identifies the current task.
+
+In 001, add this instruction to the current summary.
+
+```md
+- **Next action** `now` `build=preview-b` Verify the reminder on preview B.
+```
+
+Add `id=reminder-a` to the March 11 passing result after `covers=single`.
+Append this event to apply that observation to the same case on preview B.
+
+```md
+## 2001-03-12
+
+### `patch` `for=calendar`
+
+- **Reuse** `build=preview-b`
+  - `covers=single` `from=reminder-a`
+  - **Change** Only the settings label changed.
+  - **Reason** The reminder logic, inputs and environment stayed the same.
+```
+
+Expect one confirmed case and zero cases run on preview B. Follow the
+reference to the original pass on A. An author can replace the two inline
+explanations with one list item linking to a local Markdown comparison.
+For a link alone, open the comparison from the case. The reader counts the
+pass only after it can read the report and locate any cited section in this view.
+Removing the basis or making the result ID ambiguous leaves B unconfirmed.
+Only original results can supply an ID for reuse.
+
 ## Project details
 
 Run the [three project collections](projects/README.md#expected-results) separately. A malformed optional field on an existing entry produces a warning. The structural errors below still fail validation.

@@ -1,3 +1,5 @@
+import { ComparisonRead, useComparisons } from './Comparison'
+import { findHeading } from '../../shared/records/heading'
 import type { ReactNode } from 'react'
 import type {
   DuplicateRecord,
@@ -25,6 +27,7 @@ interface Props {
 
 export default function RecordView({ viewId, detail, record, status, onDuplicate }: Props) {
   const { t } = useTranslation()
+  const { observe, reading } = useComparisons(detail)
   const [selected, setSelected] = useState<EvidenceCitation>()
   const [showEvidence, setShowEvidence] = useState(false)
   const [previous, setPrevious] = useState(detail)
@@ -76,11 +79,17 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
     jump(target ?? original.current)
   }
 
+  const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
     <header className="record-status">
       <h1>{record.title || t('untitled')}</h1>
       <div className="signals">
         {status}
+        {current && (
+          <span>
+            {t('currentBuild')} · {current.label}
+          </span>
+        )}
         {record.archiveOutcome && <span>{t(`outcome.${record.archiveOutcome}`)}</span>}
         {record.decisionPending && <span>{t('decisionPending')}</span>}
         {record.reviewHold && (
@@ -122,7 +131,9 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
         >
           {header}
           {lost && <p role="status">{t('lostCitation')}</p>}
-          <Evidence viewId={viewId} detail={detail} selected={selected} choose={choose} />
+          <ComparisonRead.Provider value={observe}>
+            <Evidence viewId={viewId} detail={detail} selected={selected} choose={choose} />
+          </ComparisonRead.Provider>
         </div>
       )}
       <article hidden={showEvidence} tabIndex={0}>
@@ -169,7 +180,22 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
               {t('verification')}
             </h2>
             <WarningSection section="verification" />
-            <Verification links={links} reading={detail.reading} onSource={source} />
+            <Verification
+              onHeading={(fragment) => {
+                const heading = findHeading(detail.text, fragment)
+                if (!heading) return
+                const target = original.current?.querySelector<HTMLElement>(
+                  `[data-heading="${heading.start}"]`,
+                )
+                if (target) {
+                  target.tabIndex = -1
+                  jump(target)
+                }
+              }}
+              links={links}
+              reading={reading}
+              onSource={source}
+            />
           </div>
         </FieldWarnings>
         <div ref={original} tabIndex={-1}>

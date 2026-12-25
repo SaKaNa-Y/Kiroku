@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { resolveInventory } from './inventory'
 import { parseRecord } from './parser'
-import { hasReviewHold, projectReading } from './reading'
+import { progressFor } from './progress'
+import { hasConflict, hasReviewHold, projectReading } from './reading'
 
 const group = '### `patch` `for=save`'
 const pass = '  - `passed` `covers=file`'
@@ -227,4 +228,199 @@ it('suppresses the disputed decision but preserves other scopes', () => {
     'competing-replacements',
   ])
   expect(reading.cases.map((c) => c.id)).toEqual(['opened'])
+})
+
+const runA = '- **Check** `build=a` [First](first.md)'
+const result = pass + ' `id=original`'
+const taskB = '- **Next action** `now` `build=b` Check Save on build B.'
+const declareB = ['- **Reuse** `build=b`', '  - `covers=file` `from=original`']
+const explanation = [
+  '  - **Change** Only the header color changed.',
+  '  - **Reason** The save operation uses the same code and inputs.',
+]
+
+it('reports a conflict only for matching explicit targets, phases and conditions', () => {
+  const fail = '  - `failed` `covers=file`'
+  const options = ['', 'a', 'b']
+  for (const build of options)
+    for (const retry of options)
+      for (const first of options)
+        for (const second of options) {
+          const run = (name: string) =>
+            '- **Check** ' + (name ? '`build=' + name + '` ' : '') + '[log](run.md)'
+          const conditions = (name: string) => (name ? ' `conditions=' + name + '`' : '')
+          const { record, reading } = read([
+            group,
+            run(build),
+            fail + conditions(first),
+            group,
+            run(retry),
+            pass + conditions(second),
+          ])
+          expect(reading.currentBuild).toBeUndefined()
+          expect(hasConflict(record)).toBe(
+            Boolean(build && build === retry && first && first === second),
+          )
+        }
+  const { record } = read([
+    group,
+    runA,
+    fail + ' `conditions=same`',
+    '### `integrated` `for=save`',
+    runA,
+    pass + ' `conditions=same`',
+  ])
+  expect(hasConflict(record)).toBe(false)
+})
+
+it('credits explicit reuse once, leaving the source in its original build', () => {
+  const body = [group, runA, result, group, ...declareB, ...explanation]
+  const { record, reading } = read(body, taskB)
+  expect(record.diagnostics).toEqual([])
+  expect(reading.currentBuild).toBe('local:b')
+  expect(reading.cases[0].attempts).toHaveLength(1)
+  expect(reading.cases[0].reuses[0].sourceLine).toBe(reading.cases[0].attempts[0].line)
+  expect(progressFor(reading.cases, 'local:b')).toEqual({
+    passed: 0,
+    reused: 1,
+    failed: 0,
+    conflict: 0,
+  })
+  expect(progressFor(reading.cases, 'local:a')).toEqual({
+    passed: 1,
+    reused: 0,
+    failed: 0,
+    conflict: 0,
+  })
+  const rerun = read([...body, '- **Check** `build=b` [Rerun](rerun.md)', pass], taskB)
+  expect(progressFor(rerun.reading.cases, 'local:b')).toEqual({
+    passed: 1,
+    reused: 0,
+    failed: 0,
+    conflict: 0,
+  })
+})
+
+it('keeps unsupported declarations out of counts while retaining observations', () => {
+  const body = [group, runA, result, group, ...declareB, ...explanation]
+  for (const input of [
+    [group, runA, pass, group, ...declareB, ...explanation],
+    [group, runA, result, result, group, ...declareB, ...explanation],
+    [group, runA, result, group, ...declareB],
+    [group, runA, result, group, ...declareB, '  - Still valid.'],
+    [...body, group, '- **Reuse** `build=c`', '  - `covers=file` `from=b`', ...explanation],
+  ]) {
+    const { reading } = read(input, taskB)
+    expect(reading.cases[0].attempts[0].status).toBe('passed')
+    expect(
+      progressFor(reading.cases, input.length > body.length ? 'local:c' : 'local:b').reused,
+    ).toBe(0)
+  }
+})
+
+it('preserves two independent case counts through reuse, a rerun and a missing basis', () => {
+  const setup = [
+    ...['one', 'two', 'three', 'four'].map((id) => '  - **Case** `' + id + '` Saved.'),
+    group,
+    runA,
+    '  - `passed` `covers=one,two` `id=both`',
+    group,
+    '- **Check** `build=b` [B](b.md)',
+    '  - `passed` `covers=three,four`',
+    '- **Reuse** `build=b`',
+    '  - `covers=one` `from=both`',
+    ...explanation,
+    '- **Reuse** `build=b`',
+    '  - `covers=two` `from=both`',
+  ]
+  const rerun = ['- **Check** `build=b` [Rerun](retry.md)', '  - `passed` `covers=one`']
+  function count(body: string[]) {
+    const { reading } = read(body, taskB)
+    expect(reading.cases).toHaveLength(5)
+    return progressFor(reading.cases, 'local:b')
+  }
+  expect(count([...setup, ...explanation])).toEqual({
+    passed: 2,
+    reused: 2,
+    failed: 0,
+    conflict: 0,
+  })
+  expect(count([...setup, ...explanation, ...rerun])).toEqual({
+    passed: 3,
+    reused: 1,
+    failed: 0,
+    conflict: 0,
+  })
+  expect(count([...setup, ...rerun])).toEqual({ passed: 3, reused: 0, failed: 0, conflict: 0 })
+})
+
+it('keeps an inline basis when it includes an optional section link', () => {
+  const { reading } = read(
+    [
+      group,
+      runA,
+      result,
+      group,
+      ...declareB,
+      explanation[0],
+      explanation[1] + ' [Original](#original)',
+    ],
+    taskB,
+  )
+  expect(progressFor(reading.cases, 'local:b').reused).toBe(1)
+})
+
+it('keeps the immediate build separate from a conditional retest', () => {
+  const later =
+    '- **Next action** `after-merge` Retest after [merge](https://github.com/org/editor/pull/1).'
+  const linked = '- **Next action** `now` Retest on ' + other
+  expect(read(headings, [delivery, later, linked].join('\n')).reading.currentBuild).toBe(
+    'section:#editor-preview-b',
+  )
+  expect(read(headings, [delivery, later].join('\n')).reading.currentBuild).toBeUndefined()
+  for (const actions of [
+    [taskB, later],
+    [later, taskB],
+  ]) {
+    const { reading } = read([group, runA, result], actions.join('\n'))
+    expect(reading.currentBuild).toBe('local:b')
+    expect(progressFor(reading.cases, 'local:b').passed).toBe(0)
+  }
+  expect(
+    read([group, runA, result], taskB + '\n- **Next action** `now` `build=c` Verify.').reading
+      .currentBuild,
+  ).toBeUndefined()
+})
+
+it('does not use link labels as a change or reason', () => {
+  for (const basis of [
+    ['  - **Change** [Change](missing.md#change)', '  - **Reason** [Reason](missing.md#reason)'],
+    [explanation[0], '  - **Reason** https://example.com/missing'],
+    [explanation[0], '  - **Reason** *[Reason](missing.md)*.'],
+    ['  - **Change** [Change](missing.md)', explanation[1]],
+  ]) {
+    const { reading } = read([group, runA, result, group, ...declareB, ...basis], taskB)
+    expect(progressFor(reading.cases, 'local:b').reused).toBe(0)
+  }
+})
+
+it('keeps conflicting ID declarations ambiguous even on a malformed result', () => {
+  for (const ids of ['`id=original` `id=other`', '`id=other` `id=original`']) {
+    const { reading } = read(
+      [
+        group,
+        runA,
+        result,
+        group,
+        '- **Check** `build=c` [C](c.md)',
+        pass + ' ' + ids,
+        group,
+        ...declareB,
+        ...explanation,
+      ],
+      taskB,
+    )
+    expect(reading.cases[0].attempts).toHaveLength(2)
+    expect(progressFor(reading.cases, 'local:b').reused).toBe(0)
+  }
 })
