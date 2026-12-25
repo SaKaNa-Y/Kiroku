@@ -211,7 +211,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       width,
     )
   await checkVerification(page, resize, rows, sidebar, examples)
-  await checkRefresh(page, examples, agenda, sidebar, resize)
+  await checkRefresh(page, examples, agenda, sidebar, resize, application)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
@@ -569,7 +569,7 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await sidebar.getByRole('button', { name: /Findings/ }).click()
 }
 
-async function checkRefresh(page, examples, agenda, sidebar, resize) {
+async function checkRefresh(page, examples, agenda, sidebar, resize, application) {
   const manifest = join(examples, 'records/records.json')
   const dir = join(examples, 'records/calendar/findings/002-lost-scroll-position')
   const record = join(dir, 'record.md')
@@ -587,13 +587,30 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   await attempts.last().locator('.inspect').click()
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
   await marked.waitFor()
-  // A tiny collection can publish before Cancel reaches the main process.
-  // Give this scan real parsing work and a visible change it must not publish.
+  // Hold only the next parser batch until the main process accepts cancellation.
+  // The real IPC handler, scan, parser and publication checks still run.
   const pendingTitle = 'Pending refresh title'
-  await writeFile(
-    record,
-    body.replace(/^# .*/, '# ' + pendingTitle) + '\n\nA *long* entry.\n'.repeat(4000),
-  )
+  await writeFile(record, body.replace(/^# .*/, '# ' + pendingTitle))
+  const gate = await application.evaluateHandle(() => {
+    const { Worker } = process.getBuiltinModule('node:worker_threads')
+    const send = Worker.prototype.postMessage
+    const abort = AbortController.prototype.abort
+    const stopped = Promise.withResolvers()
+    Worker.prototype.postMessage = function (message, ...args) {
+      if (!message?.batch) return send.call(this, message, ...args)
+      Worker.prototype.postMessage = send
+      void stopped.promise.then(() => send.call(this, message, ...args))
+    }
+    AbortController.prototype.abort = function (...args) {
+      abort.apply(this, args)
+      stopped.resolve()
+    }
+    return () => {
+      Worker.prototype.postMessage = send
+      AbortController.prototype.abort = abort
+      stopped.resolve()
+    }
+  })
   await resize(650)
   await page.waitForFunction(() => window.innerWidth < 820)
   const cancelVisible = await refresh.evaluate(
@@ -629,6 +646,8 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   assert.equal(cancelVisible, true)
   await resize(920)
   await refresh.and(page.locator(':enabled')).waitFor()
+  await gate.evaluate((release) => release())
+  await gate.dispose()
   assert.equal(await refresh.getAttribute('data-success'), 'false')
   assert.equal(await page.getByText(pendingTitle, { exact: true }).count(), 0)
   await writeFile(record, body)
