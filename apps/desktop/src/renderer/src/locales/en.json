@@ -214,7 +214,7 @@
   "assessmentSource": "View assessment",
   "implementationSource": "View change",
   "viewChecks": "View checks",
-  "optionsLabel": "Options",
+  "noDecision": "No decision recorded",
   "caseTotal": "Cases · {{total}}",
   "otherBuild": "Checking another build?",
   "repeatScope": "This pass covers the original check only. Compare the relevant changes or repeat the check on the other build before you count it there."

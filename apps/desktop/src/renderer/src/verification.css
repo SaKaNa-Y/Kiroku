@@ -23,6 +23,8 @@
   width: auto;
 }
 .compact-next {
+  flex: none;
+  overflow-wrap: anywhere;
   display: none;
 }
 @container scroll-state(stuck: top) {
@@ -31,8 +33,7 @@
     letter-spacing: normal;
     margin-top: -10px;
   }
-  .record-status h1,
-  .compact-next {
+  .record-status h1 {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

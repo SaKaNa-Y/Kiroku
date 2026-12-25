@@ -575,6 +575,19 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await cases.last().click()
   assert.match(await cases.last().innerText(), hold)
   assert.match(await reading.locator('header').innerText(), hold)
+  await reading.locator('.checks > summary').click()
+  await page.locator('.view-tabs button').last().click()
+  const files = preview.getByRole('button', { name: 'Files', exact: true })
+  if (await files.isVisible()) await files.click()
+  await preview.getByRole('button', { name: 'By purpose' }).click()
+  await preview
+    .locator('.evidence-use')
+    .filter({ hasText: 'Review note' })
+    .getByRole('button', { name: 'Show in Record' })
+    .click()
+  await verification.locator('[data-marked]').filter({ hasText: 'Review note' }).waitFor()
+  assert.equal(await cases.last().getAttribute('aria-expanded'), 'true')
+  assert.equal(await cases.first().getAttribute('aria-expanded'), 'false')
   await rows.filter({ hasText: '003' }).click()
   await page
     .locator('article .shortcuts')
@@ -602,7 +615,29 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
     .getByText(/Unknown · No agreed cases/)
     .waitFor()
   assert.match(await reading.locator('header').innerText(), /Decision pending/)
+  await page.locator('.view-tabs button').last().click()
+  assert.match(
+    await page.locator('.source-view header').innerText(),
+    /Which shortcut can a writer use/,
+  )
+  await page.locator('.view-tabs button').first().click()
+  await reading.getByRole('button', { name: 'Expand all' }).click()
+  const options = reading.locator('.record-chapter.decisions')
+  assert.match(await options.innerText(), /Use the T key.*Add a Today command/s)
+  await sidebar.getByRole('button', { name: /Explorations/ }).click()
+  await rows.filter({ hasText: '006' }).click()
+  await reading
+    .locator('.record-chapter.decisions > summary')
+    .filter({ hasText: 'No decision recorded' })
+    .waitFor()
   await sidebar.getByRole('button', { name: /Archived/ }).click()
+  await rows.filter({ hasText: '008' }).click()
+  await reading.locator('header').filter({ hasText: 'Unresolved' }).waitFor()
+  await page.locator('.view-tabs button').last().click()
+  assert.match(
+    await page.locator('.source-view header').innerText(),
+    /Unresolved.*no live platform feed/s,
+  )
   await rows.filter({ hasText: '007' }).click()
   await page
     .locator('article .shortcuts')
@@ -847,6 +882,34 @@ async function checkFieldWarnings(page, examples, rows) {
     .locator('p')
     .filter({ hasText: 'ignored the invalid error count' })
     .waitFor({ state: 'attached' })
+  const sentence = 'The reminder appears twice.'
+  await writeFile(
+    file,
+    original
+      .replace('## Current summary', sentence + '\n\n## Current summary')
+      .replace(/^- \*\*Assessment\*\*.*$/m, '- **Assessment** `unknown` ' + sentence)
+      .replace('`ours`', '`invalid-owner`')
+      .replace('`selected`', '`invalid-choice`'),
+  )
+  await refresh.click()
+  for (const [chapter, field] of [
+    ['decisions', 'Decision'],
+    ['implementation', 'Delivery'],
+  ]) {
+    await page.locator('.record-chapter.' + chapter + ' > summary .hold').waitFor()
+    await page.locator('.warning-count').click()
+    await page.locator('.warning-popup button').filter({ hasText: field }).first().click()
+    await page.locator('.record-chapter.' + chapter + '[open] .field-warning:focus').waitFor()
+  }
+  await page.locator('.record-chapter.background > summary').click()
+  assert.equal(
+    await page
+      .locator('.record-chapter.background')
+      .getByText(sentence, { exact: true })
+      .filter({ visible: true })
+      .count(),
+    1,
+  )
   await writeFile(file, original)
   await refresh.click()
   await page.locator('.warning-count').waitFor({ state: 'detached' })
@@ -989,6 +1052,10 @@ async function checkPrintEvidence(page, resize, rows) {
     const position = await article.evaluate((el) => el.scrollTop)
     await assessment.click()
     await pane.locator('h2[data-cited]').filter({ hasText: 'Printed itinerary' }).waitFor()
+    assert.match(
+      await page.locator('.source-view header').innerText(),
+      /Identify the pull request.*Once both.*build containing both/s,
+    )
     const files = pane.getByRole('button', { name: 'Files', exact: true })
     if (await files.isVisible()) await files.click()
     await pane.getByRole('button', { name: mode, exact: true }).click()

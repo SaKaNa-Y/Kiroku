@@ -214,7 +214,7 @@
   "assessmentSource": "查看评估",
   "implementationSource": "查看变更",
   "viewChecks": "查看检查",
-  "optionsLabel": "选项",
+  "noDecision": "尚未记录决定",
   "caseTotal": "用例 · {{total}}",
   "otherBuild": "要检查其他构建吗？",
   "repeatScope": "通过结果仅适用于原始检查。请比较相关变更或在其他构建上重新验证，再计入该构建。"
