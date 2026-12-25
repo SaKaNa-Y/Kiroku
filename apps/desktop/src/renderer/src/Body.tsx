@@ -1,3 +1,4 @@
+import { CodeBlock } from './code/CodeBlock'
 import { WebLink } from './WebLink'
 import type { EvidenceCitation, WebLink as Destination } from '../../shared/bridge'
 import { Button } from '@base-ui/react/button'
@@ -48,6 +49,7 @@ export default memo(function Body({
       <Markdown
         remarkPlugins={[remarkGfm, excerpt]}
         components={{
+          pre: CodeBlock,
           h1: ({ node, ...props }) => <h1 {...props} data-heading={node?.position?.start.offset} />,
           h2: ({ node, ...props }) => <h2 {...props} data-heading={node?.position?.start.offset} />,
           h3: ({ node, ...props }) => <h3 {...props} data-heading={node?.position?.start.offset} />,
