@@ -142,6 +142,10 @@ export function Reader({
   const [folder, setFolder] = useState<Folder>('records')
   const [fragment, setFragment] = useState<string>()
   const [choice, setSelected] = useState<RecordSummary | undefined>(initialDuplicate)
+  useEffect(() => {
+    if (initialDuplicate && result?.status === 'ok')
+      document.querySelector('.rows [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [initialDuplicate, result])
   const [listedView, setListedView] = useState(viewId)
   const focusOnOpen = useRef(false)
   const [peek, setPeek] = useState(false)

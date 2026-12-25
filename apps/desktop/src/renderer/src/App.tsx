@@ -96,7 +96,7 @@ export function App({
   )
   return (
     <main className="shell">
-      <Workspace>
+      <Workspace firstUseControls={controls('first-')}>
         <Settings
           state={state}
           retry={() => change(state.retry ?? { kind: 'read' })}

@@ -1,6 +1,7 @@
 import type { WebContents, WebFrameMain } from 'electron'
 import type { CommonError, ImportRequest, Requests, Result } from '../shared/bridge'
 import type { Diagnostics } from './diagnostics'
+import type { Calendar } from './calendar'
 import type { Workspace } from './workspace'
 import * as z from 'zod/mini'
 import { channels } from '../shared/bridge'
@@ -22,6 +23,8 @@ export function registerImports(
     language: 'en' | 'zh-Hans',
   ) => Promise<boolean> = async () => false,
   diagnostics?: Diagnostics,
+  calendar?: Calendar,
+  activated: () => Promise<boolean> = async () => false,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -49,6 +52,20 @@ export function registerImports(
       }
     })
   }
+  handle(
+    'calendarExample',
+    z.strictObject({
+      importId: z.uuidv4(),
+      action: z.enum(['open', 'change', 'reconnect', 'fresh', 'create', 'reveal', 'back']),
+    }),
+    async ({ action, importId }, frame) => {
+      if (!calendar || !(await activated()) || frame.detached || frame !== contents.mainFrame)
+        return fail('ACCESS_DENIED')
+      return calendar.run(action, importId, (update) => {
+        if (!frame.detached) frame.send(channels.progress, update)
+      })
+    },
+  )
   handle('listConnections', z.strictObject({}), async () => {
     if (!workspace.connections) return fail('INTERNAL')
     return { status: 'ok' as const, data: await workspace.connections.list() }
@@ -98,7 +115,7 @@ export function registerImports(
   )
   handle('cancelImport', importRequest, async ({ importId }) => ({
     status: 'ok' as const,
-    data: { accepted: workspace.cancel(importId) },
+    data: { accepted: workspace.cancel(importId) || (calendar?.cancel(importId) ?? false) },
   }))
   handle('listRecords', z.strictObject({ viewId: z.uuidv4(), projectId: z.string() }), (input) =>
     workspace.listRecords(input),
@@ -135,9 +152,13 @@ export function registerImports(
     }),
     (input) => workspace.openEvidence(input),
   )
+  const reset = () => {
+    calendar?.reset()
+    workspace.reset()
+  }
   contents.on('did-start-navigation', (event) => {
-    if (event.isMainFrame && !event.isSameDocument) workspace.reset()
+    if (event.isMainFrame && !event.isSameDocument) reset()
   })
-  contents.on('render-process-gone', () => workspace.reset())
-  contents.once('destroyed', () => workspace.reset())
+  contents.on('render-process-gone', reset)
+  contents.once('destroyed', reset)
 }

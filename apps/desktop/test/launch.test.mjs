@@ -1,3 +1,4 @@
+import './calendar.mjs'
 import assert from 'node:assert/strict'
 import {
   cp,
@@ -57,6 +58,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'getSystemLanguage',
     'getLayout',
     'saveLayout',
+    'calendarExample',
     'listConnections',
     'disconnectCollection',
     'resumeCollection',

@@ -1,6 +1,8 @@
 import { LayoutContext, useReaderLayout } from './ReaderLayout'
 import type { ReactNode } from 'react'
 import type {
+  ExampleAction,
+  ExamplePrompt,
   CollectionView,
   ConnectionList,
   ImportProgress,
@@ -16,6 +18,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { CollectionMenu } from './CollectionMenu'
 import Refresh from './Refresh'
 import { Projects } from './Projects'
+import { ExampleDialog } from './ExampleDialog'
 import { Wave } from './Wave'
 
 function Diagnostics({ report }: { report: ImportReport }) {
@@ -115,13 +118,20 @@ function Report({ view }: { view: CollectionView }) {
   )
 }
 
-export function Workspace({ children }: { children: ReactNode }) {
+export function Workspace({
+  children,
+  firstUseControls,
+}: {
+  children: ReactNode
+  firstUseControls?: ReactNode
+}) {
   const { t, i18n } = useTranslation()
   const layout = useReaderLayout()
   const [connections, setConnections] = useState<ConnectionList>({
     items: [],
     cleanupPending: false,
   })
+  const [prompt, setPrompt] = useState<ExamplePrompt>()
   const [disconnected, setDisconnected] = useState(false)
   const [unreadable, setUnreadable] = useState(false)
   const [uncertain, setUncertain] = useState(false)
@@ -249,18 +259,28 @@ export function Workspace({ children }: { children: ReactNode }) {
     }
     setBusy(false)
   }
-  async function open(id?: string, locate = false) {
+  async function open(id?: string, locate = false, example?: ExampleAction) {
     if (busy) return
     setSuccess(false)
     setBusy(true)
     setError(undefined)
-    const result = id
-      ? await window.kiroku.resumeCollection({
-          connectionId: id,
-          locate,
-          language: i18n.language === 'zh-Hans' ? 'zh-Hans' : 'en',
-        })
-      : await window.kiroku.openCollection()
+    const result = example
+      ? await window.kiroku.calendarExample({ action: example })
+      : id
+        ? await window.kiroku.resumeCollection({
+            connectionId: id,
+            locate,
+            language: i18n.language === 'zh-Hans' ? 'zh-Hans' : 'en',
+          })
+        : await window.kiroku.openCollection()
+    if (result.status === 'prompt') {
+      setProgress(undefined)
+      setCanceling(false)
+      setPrompt(result.data)
+      setBusy(false)
+      return
+    }
+    setPrompt(undefined)
     if (
       result.status === 'ok' ||
       (result.status === 'error' && result.error.code === 'IPC_FAILURE')
@@ -368,7 +388,7 @@ export function Workspace({ children }: { children: ReactNode }) {
 
   if (!view)
     return (
-      <section className="launch">
+      <section className="launch first">
         <Wave />
         {children}
         <div className="brand">
@@ -380,10 +400,37 @@ export function Workspace({ children }: { children: ReactNode }) {
           <h1>{t('title')}</h1>
           <p>{t('intro')}</p>
         </div>
+        {connections.firstUse && !unreadable && (
+          <div className="inlinePrefs">{firstUseControls}</div>
+        )}
         <div className="slot">
           {connectionProblem}
           {menu}
           {action}
+          {!importing && !unreadable && (
+            <button
+              className="example"
+              disabled={busy || !!unsaved}
+              onClick={() => open(undefined, false, 'open')}
+            >
+              <span aria-hidden="true" className="icon i-lucide-calendar-days" />
+              <span>
+                <strong>
+                  {t('exampleOpen')}
+                  <span aria-hidden="true" className="icon i-lucide-arrow-right" />
+                </strong>
+                <small>{t('exampleNote')}</small>
+              </span>
+            </button>
+          )}
+          {prompt && !importing && (
+            <ExampleDialog
+              prompt={prompt}
+              busy={busy}
+              close={() => setPrompt(undefined)}
+              run={(action) => open(undefined, false, action)}
+            />
+          )}
           {failure}
         </div>
       </section>

@@ -1,4 +1,6 @@
 import type { LanguageResult } from '../shared/bridge'
+import { homedir } from 'node:os'
+import { Calendar } from './calendar'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -62,7 +64,7 @@ if (dev && (entry.protocol !== 'http:' || entry.hostname !== '127.0.0.1'))
 
 const readers = new WeakSet<Electron.WebContents>()
 
-async function canCopy(contents: Electron.WebContents) {
+async function hasActivation(contents: Electron.WebContents) {
   if (!readers.has(contents) || contents.isDestroyed() || !contents.isFocused()) return false
   const frame = contents.mainFrame
   if (frame.detached || frame.url !== entry.href) return false
@@ -119,14 +121,15 @@ function createWindow() {
     (text, preview) => parser.links(text, preview),
     { reveal: (path) => shell.showItemInFolder(path), open: (url) => shell.openExternal(url) },
   )
+  const choose = async () => {
+    const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
+    return result.canceled ? undefined : result.filePaths[0]
+  }
   registerImports(
     contents,
     entry.href,
     workspace,
-    async () => {
-      const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
-      return result.canceled ? undefined : result.filePaths[0]
-    },
+    choose,
     async (previous, next, language) => {
       const chinese = language === 'zh-Hans'
       const result = await dialog.showMessageBox(window, {
@@ -144,6 +147,8 @@ function createWindow() {
       return result.response === 1
     },
     diagnostics,
+    new Calendar(workspace, connections, homedir(), choose, (path) => shell.showItemInFolder(path)),
+    () => hasActivation(contents),
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     if (failed) diagnostics.record('WATCH_FAILED')
@@ -204,7 +209,7 @@ else
         callback(false)
         return
       }
-      void canCopy(contents).then(callback, () => callback(false))
+      void hasActivation(contents).then(callback, () => callback(false))
     })
     const assets = new URL('.', entry).href
     // A module worker has its own script policy. Only its entry needs WASM.

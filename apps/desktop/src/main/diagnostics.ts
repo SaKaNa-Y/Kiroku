@@ -11,6 +11,7 @@ const failures: Record<Exclude<keyof Requests, 'cancelImport'>, SessionCode> = {
   resumeCollection: 'IMPORT_FAILED',
   disconnectCollection: 'CONNECTION_FAILED',
   openCollection: 'IMPORT_FAILED',
+  calendarExample: 'IMPORT_FAILED',
   refreshCollection: 'REFRESH_FAILED',
   listRecords: 'RECORD_FAILED',
   getRecord: 'RECORD_FAILED',
