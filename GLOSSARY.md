@@ -250,6 +250,10 @@ _Avoid_ Acceptance progress, pull request count
 The state a host reported for a specific pull request or issue at a particular time. The same observation can inform several **Primary records**, each with its own reason for tracking that change.\
 _Avoid_ Verification result, review permission, resolution
 
+**Shared status snapshot**\
+A dated observation of **Remote status** saved with a **Project** for all **Primary records** that refer to the same pull request or issue.\
+_Avoid_ Live status, verification result
+
 **Status tracking**\
 Repeated checks of **Remote status** for the **Records Inbox**. A **Next action** that awaits a merge and a reader's choice to follow a pull request or issue are independent reasons to track it.\
 _Avoid_ One-time lookup, GitHub notification subscription, record pin
