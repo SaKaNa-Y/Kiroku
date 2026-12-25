@@ -5,6 +5,7 @@ import { Button } from '@base-ui/react/button'
 import { Popover } from '@base-ui/react/popover'
 import type { DuplicateRecord, ImportDiagnostic, RecordDetail } from '../../shared/bridge'
 import { isReferenceReason } from '../../shared/bridge'
+import { restoreItem } from './restore'
 import './warnings.css'
 
 const sections = ['summary', 'decisions', 'delivery', 'verification'] as const
@@ -206,7 +207,7 @@ function Source({ active, close }: { active: ImportDiagnostic | null; close: () 
   }, [])
   useLayoutEffect(() => {
     mark.current?.scrollIntoView({ block: 'center' })
-  }, [active, list])
+  }, [index, list])
   return (
     <dialog ref={dialog} className="warning-source" aria-label={t('sourceFile')} onCancel={close}>
       <div className="source-toolbar">
@@ -295,6 +296,28 @@ export function FieldWarnings({
       sections.indexOf(sectionOf(a)) - sections.indexOf(sectionOf(b)) ||
       (a.line ?? 0) - (b.line ?? 0),
   )
+  // A refresh creates new diagnostic objects even when the source is unchanged.
+  if (selection && selection.detail !== detail) {
+    const { active } = selection
+    const match = active
+      ? restoreItem(
+          selection.detail.diagnostics,
+          issues,
+          active,
+          (a, b) =>
+            a.line === b.line &&
+            a.field === b.field &&
+            a.code === b.code &&
+            a.reason === b.reason &&
+            a.reference === b.reference,
+        )
+      : null
+    setSelection(
+      selection.detail.text === detail.text && match !== undefined
+        ? { detail, active: match }
+        : undefined,
+    )
+  }
   return (
     <Context.Provider
       value={{ detail, issues, onDuplicate, open: (active) => setSelection({ detail, active }) }}

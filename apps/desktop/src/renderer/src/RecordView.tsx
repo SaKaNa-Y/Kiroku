@@ -143,23 +143,26 @@ export default function RecordView({
     link.scrollIntoView({ block: 'center' })
   }, [showEvidence, pendingReveal])
   const headingTarget = useCallback(
-    (fragment: string) => {
+    (fragment: string, navigate = true) => {
       const heading = findHeading(detail.text, fragment)
       const element =
         heading && original.current?.querySelector<HTMLElement>(`[data-heading="${heading.start}"]`)
       setMissing(element ? undefined : fragment)
-      if (!element) return
       marked.current?.removeAttribute('data-marked')
+      if (!element) return
       marked.current = element
       element.dataset.marked = 'true'
       element.tabIndex = -1
+      if (!navigate) return
       element.focus({ preventScroll: true })
       element.scrollIntoView({ block: 'center' })
     },
     [detail.text],
   )
+  const visited = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    if (fragment) headingTarget(fragment)
+    if (fragment) headingTarget(fragment, fragment !== visited.current)
+    visited.current = fragment
   }, [fragment, headingTarget])
 
   function jump(target: HTMLElement | null) {
