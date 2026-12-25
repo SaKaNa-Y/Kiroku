@@ -295,7 +295,12 @@ export function Reader({
       data-peek={visible}
       data-reading={reading}
       data-focus={focusing}
-      style={{ '--sidebar': saved.sidebar + 'px', '--list': results + 'px' } as CSSProperties}
+      style={
+        {
+          '--sidebar': (sidebar || saved.sidebar) + 'px',
+          '--list': results + 'px',
+        } as CSSProperties
+      }
     >
       {beforeMenu &&
         createPortal(

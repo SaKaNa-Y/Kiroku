@@ -123,7 +123,7 @@ export function Divider({ pane, value, limit, onAdjust }: Props) {
         drag.current = null
         delete e.currentTarget.dataset.drag
       }}
-      onDoubleClick={() => set(clamp(initial))}
+      onDoubleClick={() => set(initial)}
       onKeyDown={(e) => {
         const step = e.shiftKey ? 1 : 8
         const keys: Partial<Record<string, number>> = {
@@ -131,7 +131,7 @@ export function Divider({ pane, value, limit, onAdjust }: Props) {
           ArrowRight: clamp(value + step),
           Home: min,
           End: max,
-          Enter: clamp(initial),
+          Enter: initial,
         }
         const next = keys[e.key]
         if (typeof next === 'number') {
