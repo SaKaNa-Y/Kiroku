@@ -18,9 +18,19 @@ type Dispatch = (
 const batchSize = 50
 
 // A client owns one FIFO and one active request. Check the allowance between requests.
-export function createBatcher(recheck: () => Promise<void> | undefined, dispatch: Dispatch) {
+export function createBatcher(
+  recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined,
+  dispatch: Dispatch,
+) {
   const pending = new Map<string, Lookup>()
-  let active: { controller: AbortController; jobs: Lookup[] } | undefined
+  let active:
+    | {
+        controller: AbortController
+        jobs: Lookup[]
+        checks: Set<Promise<void>>
+        deferred: Map<() => void, () => boolean>
+      }
+    | undefined
   let scheduled = false
   let blockedUntil = 0
 
@@ -31,6 +41,26 @@ export function createBatcher(recheck: () => Promise<void> | undefined, dispatch
       scheduled = false
       void drain()
     })
+  }
+
+  // A 401 replay can switch the active request to a waiting caller's credential.
+  function joinReplays(deferred: Map<() => void, () => boolean>) {
+    for (const [join, sameCredential] of deferred) {
+      if (!sameCredential()) continue
+      deferred.delete(join)
+      join()
+    }
+  }
+
+  function cancelUnused(reason?: unknown) {
+    if (active) joinReplays(active.deferred)
+    if (!active || active.checks.size || active.jobs.some((job) => job.consumers.size)) return
+    const { controller, jobs, deferred } = active
+    active = undefined
+    for (const job of jobs) pending.delete(threadKey(job.ref))
+    controller.abort(reason)
+    for (const resume of deferred.keys()) resume()
+    schedule()
   }
 
   function finish(key: string, job: Lookup, result?: Outcome) {
@@ -57,7 +87,9 @@ export function createBatcher(recheck: () => Promise<void> | undefined, dispatch
     }
     const controller = new AbortController()
     const jobs = [...batch.values()]
-    active = { controller, jobs }
+    const checks = new Set<Promise<void>>()
+    const deferred = new Map<() => void, () => boolean>()
+    active = { controller, jobs, checks, deferred }
     let limited = false
     function limit(retryAt?: Date) {
       if (controller.signal.aborted) return
@@ -69,13 +101,17 @@ export function createBatcher(recheck: () => Promise<void> | undefined, dispatch
       controller.signal,
       limit,
     )
+    // Let callers finish verifying their access before releasing the shared jobs.
+    while (checks.size) await Promise.all(checks)
     if (controller.signal.aborted) return
+    joinReplays(deferred)
     for (const [key, job] of batch) {
       const result = results.get(key)
       if (result && !result.ok && result.error.code === 'rate_limited') limit(result.error.retryAt)
       finish(key, job, result)
     }
     active = undefined
+    for (const join of deferred.keys()) join()
     if (limited) block()
     else schedule()
   }
@@ -91,21 +127,18 @@ export function createBatcher(recheck: () => Promise<void> | undefined, dispatch
           resolve(results)
         }
       }
+      let reservation: Promise<void> | undefined
       function abort() {
         reject(signal?.reason)
+        if (reservation) active?.checks.delete(reservation)
+        active?.deferred.delete(join)
         for (const key of targets.keys()) {
           const job = pending.get(key)
           if (!job) continue
           job.consumers.delete(deliver)
           if (!job.consumers.size && !active?.jobs.includes(job)) pending.delete(key)
         }
-        if (active && active.jobs.every((job) => !job.consumers.size)) {
-          const { controller, jobs } = active
-          active = undefined
-          for (const job of jobs) pending.delete(threadKey(job.ref))
-          controller.abort(signal?.reason)
-          schedule()
-        }
+        cancelUnused(signal?.reason)
       }
       function join() {
         if (signal?.aborted) return
@@ -118,11 +151,28 @@ export function createBatcher(recheck: () => Promise<void> | undefined, dispatch
       }
       if (!targets.size) return resolve(results)
       signal?.addEventListener('abort', abort, { once: true })
-      const check = active?.jobs.some((job) => targets.has(threadKey(job.ref))) && recheck()
+      const batch = active
+      if (!batch || !batch.jobs.some((job) => targets.has(threadKey(job.ref)))) return join()
+      const check = recheck(batch.controller.signal)
       if (!check) return join()
-      check.then(join, (error) => {
-        signal?.removeEventListener('abort', abort)
-        reject(error)
-      })
+      // A pending verification keeps the transport alive without granting access.
+      reservation = check.then(
+        (sameCredential) => {
+          batch.checks.delete(reservation!)
+          if (signal?.aborted) return
+          if (sameCredential()) join()
+          else {
+            batch.deferred.set(join, sameCredential)
+            cancelUnused()
+          }
+        },
+        (error) => {
+          batch.checks.delete(reservation!)
+          signal?.removeEventListener('abort', abort)
+          reject(error)
+          cancelUnused()
+        },
+      )
+      batch.checks.add(reservation)
     })
 }

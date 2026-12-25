@@ -9,12 +9,12 @@ import { connection } from '#src/targets'
 const run = promisify(execFile)
 const readers = new WeakMap<
   RequestProvider,
-  RequestProvider & { recheck: () => Promise<void> | undefined }
+  RequestProvider & { recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined }
 >()
 
 // Joining an active request bypasses the token callback. Recheck an expired binding first.
-export function recheckAccess(provider: RequestProvider) {
-  return readers.get(provider)?.recheck()
+export function recheckAccess(provider: RequestProvider, signal: AbortSignal) {
+  return readers.get(provider)?.recheck(signal)
 }
 
 // Only library-owned status queries can be replayed. Direct forge calls keep their own semantics.
@@ -147,11 +147,13 @@ export function gh({
       },
     },
   })
+  const credentials = new WeakMap<AbortSignal, Credential>()
   readers.set(forge, {
     instance: forge.instance,
-    recheck() {
-      if (!account || (cached && Date.now() < cached.expires)) return
-      return acquire().then(() => undefined)
+    recheck(signal) {
+      const pinned = credentials.get(signal)
+      if (!pinned || (pinned === cached && Date.now() < pinned.expires)) return
+      return acquire().then((current) => () => current === credentials.get(signal))
     },
     async request(method, path, options) {
       let denied: string | undefined
@@ -159,6 +161,7 @@ export function gh({
         const credential = await acquire()
         options?.signal?.throwIfAborted()
         if (credential.token === denied) throw unauthorized()
+        if (options?.signal) credentials.set(options.signal, credential)
         let response
         try {
           response = await active.run(credential, () => forge.request(method, path, options))

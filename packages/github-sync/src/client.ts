@@ -59,7 +59,7 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
   const resolve = targetResolver(provider.instance)
 
   const enqueue = createBatcher(
-    () => (read ? undefined : recheckAccess(provider)),
+    (signal) => (read ? undefined : recheckAccess(provider, signal)),
     async (refs, signal, limit) => {
       try {
         const outcomes =

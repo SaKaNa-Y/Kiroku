@@ -310,3 +310,55 @@ for (const elapsed of [119_999, 120_000]) {
     assert.equal(f.requests.filter((path) => path.endsWith('/graphql')).length, 2)
   })
 }
+
+for (const scenario of ['rotation', 'rotation and 401', 'cancel first', 'cancel second']) {
+  test('shares an active CLI read across expiry with ' + scenario, async (t) => {
+    const f = fixture(t)
+    f.install('first')
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+    const sync = createGitHubSync({ provider: gh() })
+    await sync.fetch(url)
+    t.mock.timers.tick(119_000)
+    let start!: () => void
+    const started = new Promise<void>((resolve) => {
+      start = resolve
+    })
+    let release!: (response: Response) => void
+    const held = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const sent: string[] = []
+    f.status = async (auth) => {
+      sent.push(auth.split(' ').at(-1)!)
+      start()
+      return sent.length === 1 ? held : success()
+    }
+    const a = new AbortController()
+    const b = new AbortController()
+    const first = sync.fetch(url, { signal: a.signal })
+    await started
+    t.mock.timers.tick(1000)
+    if (scenario.startsWith('rotation')) f.install('second')
+    const second = sync.fetch(url, { signal: b.signal })
+    if (scenario === 'cancel first') {
+      a.abort()
+      await assert.rejects(first, (error) => error === a.signal.reason)
+    }
+    if (scenario === 'cancel second') {
+      b.abort()
+      await assert.rejects(second, (error) => error === b.signal.reason)
+    }
+    if (scenario === 'rotation and 401') {
+      // Wait for the same pending credential lookup before the old request gets a 401.
+      await sync.forge.request('GET', '/user')
+      release(new Response(null, { status: 401 }))
+    } else release(success())
+    if (!a.signal.aborted) {
+      const result = await first
+      if (scenario === 'rotation') assert.ok(!result.ok && result.error.code === 'unauthorized')
+      else assert.ok(result.ok)
+    }
+    if (!b.signal.aborted) assert.ok((await second).ok)
+    assert.deepEqual(sent, scenario.startsWith('rotation') ? ['first', 'second'] : ['first'])
+  })
+}
