@@ -139,9 +139,9 @@ it('observes a newly declared folder after an incomplete checkout and ignores un
     await new Promise((resolve) => setTimeout(resolve, 750))
     expect(notices).toEqual([])
     await mkdir(join(root, 'shared.tmp'))
-    await mkdir(join(root, 'travel.tmp/findings/001-plan'), { recursive: true })
+    await mkdir(join(root, 'travel.tmp/findings/001-plan.tmp'), { recursive: true })
     await writeFile(
-      join(root, 'travel.tmp/findings/001-plan/record.md'),
+      join(root, 'travel.tmp/findings/001-plan.tmp/record.md'),
       '# Plan\n\n[Report](../../../shared.tmp/report.md)',
     )
     await vi.waitFor(() => expect(notices).toContain(id), { timeout: 3500 })
@@ -154,6 +154,10 @@ it('observes a newly declared folder after an incomplete checkout and ignores un
     await workspace.refresh('ready', active.view.viewId, silent)
     notices.length = 0
     const current = workspace.current!
+    await writeFile(join(root, 'travel.tmp/findings/001-plan.tmp/record.md'), '# Updated plan')
+    await vi.waitFor(() => expect(notices).toContain(current.view.viewId), { timeout: 3000 })
+    workspace.watch.consume()
+    notices.length = 0
     await writeFile(join(root, 'shared.tmp/report.md'), 'Changed')
     await vi.waitFor(() => expect(notices).toContain(current.view.viewId), { timeout: 3000 })
     await writeFile(file, manifest([]).replace('"one"', '"replacement"'))

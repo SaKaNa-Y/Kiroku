@@ -25,7 +25,7 @@ function observe({ root }: ActiveCollection, projects: string[]) {
   return watch(root.path, {
     ignoreInitial: true,
     followSymlinks: false,
-    ignored: (path) => {
+    ignored: (path, stats) => {
       const file = relative(root.path, path)
       if (!file || file === 'records.json') return false
       if (parents.has(file) || allowed.has(file)) return false
@@ -33,7 +33,7 @@ function observe({ root }: ActiveCollection, projects: string[]) {
       if (
         file.split('/').includes('.git') ||
         name === '.DS_Store' ||
-        /^\.?#|~$|\.(swp|tmp)$/.test(name)
+        (stats?.isFile() && /^\.?#|~$|\.(swp|tmp)$/.test(name))
       )
         return true
       for (let p = file; p !== '.'; p = posix.dirname(p)) if (allowed.has(p)) return false
