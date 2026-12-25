@@ -142,26 +142,42 @@ export function Workspace({ children }: { children: ReactNode }) {
   }, [busy])
 
   useEffect(() => () => window.clearTimeout(clearSuccess.current), [])
+  const [watch, setWatch] = useState<{ viewId: string; failed: boolean | 'revoked' }>()
+  const revoked = watch?.viewId === view?.viewId && watch?.failed === 'revoked'
   const unavailable =
+    revoked ||
     warning?.code === 'STALE_VIEW' ||
     warning?.code === 'IPC_FAILURE' ||
     (warning?.code === 'IMPORT_FAILED' &&
       warning.report.diagnostics.some(
         (d) => d.code === 'ROOT_UNAVAILABLE' || (d.code === 'SOURCE_CHANGED' && d.field === 'id'),
       ))
-  async function refresh() {
+  const [automatic, setAutomatic] = useState(false)
+  useEffect(() => window.kiroku.onWatchStatus(setWatch), [])
+  useEffect(() =>
+    window.kiroku.onCollectionChanged(({ viewId }) => {
+      if (viewId === view?.viewId) void refreshView(true)
+    }),
+  )
+  function refresh() {
+    return refreshView(false)
+  }
+  async function refreshView(auto: boolean, retryWatch?: true) {
     if (!view || busy || unavailable) return
     window.clearTimeout(clearSuccess.current)
     setSuccess(false)
     setBusy(true)
+    setAutomatic(auto)
     setRefreshing(true)
     setError(undefined)
-    const result = await window.kiroku.refreshCollection({ viewId: view.viewId })
+    const result = await window.kiroku.refreshCollection({ viewId: view.viewId, retryWatch })
     if (result.status === 'ok') {
       setView(result.data)
       setWarning(undefined)
-      setSuccess(true)
-      clearSuccess.current = window.setTimeout(() => setSuccess(false), 1500)
+      if (!auto) {
+        setSuccess(true)
+        clearSuccess.current = window.setTimeout(() => setSuccess(false), 1500)
+      }
     } else if (result.error.code !== 'IMPORT_CANCELED') setWarning(result.error)
     setBusy(false)
     setRefreshing(false)
@@ -288,7 +304,7 @@ export function Workspace({ children }: { children: ReactNode }) {
       <header className="toolbar">
         <strong>{view.collection.label}</strong>
         {action}
-        <Dialog.Root key={view.viewId}>
+        <Dialog.Root key={session}>
           <Dialog.Trigger className="report">
             {warnings ? (
               <span
@@ -313,11 +329,16 @@ export function Workspace({ children }: { children: ReactNode }) {
           </Dialog.Portal>
         </Dialog.Root>
         <Refresh
-          failure={warning}
+          failure={revoked && warning?.code !== 'IMPORT_FAILED' ? { code: 'STALE_VIEW' } : warning}
           unavailable={unavailable}
           diagnostics={warning?.code === 'IMPORT_FAILED' && <Diagnostics report={warning.report} />}
           disabled={busy}
-          pending={refreshing}
+          pending={
+            refreshing &&
+            (!automatic || (visibleImport !== undefined && visibleImport === importId))
+          }
+          watchFailed={!unavailable && watch?.viewId === view.viewId && watch.failed === true}
+          retryWatch={() => void refreshView(true, true)}
           refresh={refresh}
           cancel={cancel}
           reopen={open}

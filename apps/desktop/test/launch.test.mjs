@@ -58,6 +58,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'listRecords',
     'openEvidence',
     'getRecord',
+    'onCollectionChanged',
+    'onWatchStatus',
     'onImportProgress',
   ])
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
@@ -621,6 +623,21 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   await attempts.last().locator('.inspect').click()
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
   await marked.waitFor()
+  // A replaced attachment must update the open passage without a manual refresh.
+  await writeFile(report + '.tmp', markdown + '\nExternal save.\n')
+  await rename(report + '.tmp', report)
+  await preview
+    .getByText(/External save/)
+    .first()
+    .waitFor()
+  await marked.waitFor()
+  assert.equal(await refresh.getAttribute('data-success'), 'false')
+  await writeFile(report, markdown)
+  await preview
+    .getByText(/External save/)
+    .first()
+    .waitFor({ state: 'hidden' })
+  await marked.waitFor()
   // Hold only the next parser batch until the main process accepts cancellation.
   // The real IPC handler, scan, parser and publication checks still run.
   const pendingTitle = 'Pending refresh title'
@@ -650,7 +667,7 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   const cancelVisible = await refresh.evaluate(
     (button) =>
       new Promise((resolve) => {
-        const controls = button.parentElement
+        const controls = button.closest('.refresh-controls')
         const observer = new MutationObserver(() => {
           const cancel = controls.querySelector('button[title="Cancel"]')
           if (cancel) {

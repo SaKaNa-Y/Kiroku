@@ -1,4 +1,9 @@
 {
+  "watchStopped": "Auto-refresh unavailable",
+  "watchExplanation": "Kiroku cannot detect file changes. Refresh manually to see the latest edits.",
+  "watchRetry": "Retry auto-refresh",
+  "refreshNow": "Refresh now",
+
   "title": "Kiroku",
   "intro": "Read local records offline. Your files stay unchanged.",
   "language": "Language",

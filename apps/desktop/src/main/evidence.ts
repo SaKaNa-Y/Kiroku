@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { readBoundedFile, validProjectPath } from './source'
 
-function destination(owner: string, url: string) {
+export function destination(owner: string, url: string) {
   const hash = url.indexOf('#')
   const raw = hash === -1 ? url : url.slice(0, hash)
   if (!raw || raw.startsWith('/') || raw.includes('?') || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return

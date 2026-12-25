@@ -103,6 +103,8 @@ export const channels = {
   refreshCollection: 'kiroku:refresh-collection',
   cancelImport: 'kiroku:cancel-import',
   progress: 'kiroku:import-progress',
+  changed: 'kiroku:collection-changed',
+  watchStatus: 'kiroku:watch-status',
   listRecords: 'kiroku:list-records',
   getRecord: 'kiroku:get-record',
   openEvidence: 'kiroku:open-evidence',
@@ -110,14 +112,20 @@ export const channels = {
 
 export interface ImportApi {
   openCollection(): Promise<OpenResult>
-  refreshCollection(input: { viewId: string }): Promise<RefreshResult>
+  refreshCollection(input: { viewId: string; retryWatch?: true }): Promise<RefreshResult>
   cancelImport(input: ImportRequest): Promise<CancelResult>
+  onCollectionChanged(listener: (notice: { viewId: string }) => void): () => void
+  onWatchStatus(
+    listener: (notice: { viewId: string; failed: boolean | 'revoked' }) => void,
+  ): () => void
   onImportProgress(listener: (update: ImportProgress) => void): () => void
 }
 
 export interface Requests extends ReaderApi {
   openCollection(input: ImportRequest): Promise<OpenResult>
-  refreshCollection(input: ImportRequest & { viewId: string }): Promise<RefreshResult>
+  refreshCollection(
+    input: ImportRequest & { viewId: string; retryWatch?: true },
+  ): Promise<RefreshResult>
   cancelImport: ImportApi['cancelImport']
 }
 

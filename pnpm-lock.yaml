@@ -173,6 +173,9 @@ settings:
 
 catalogs:
   desktop:
+    chokidar:
+      specifier: 6.0.1
+      version: 6.0.1
     electron:
       specifier: 45.8.2
       version: 45.8.2
@@ -315,6 +318,9 @@ importers:
       '@fontsource-variable/geist':
         specifier: catalog:frontend
         version: 5.3.1
+      chokidar:
+        specifier: catalog:desktop
+        version: 6.0.1
       i18next:
         specifier: catalog:frontend
         version: 27.2.16(typescript@6.0.3)

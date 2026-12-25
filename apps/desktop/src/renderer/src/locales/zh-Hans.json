@@ -1,4 +1,9 @@
 {
+  "watchStopped": "自动刷新不可用",
+  "watchExplanation": "Kiroku 无法检测文件变化。请手动刷新以查看最新修改。",
+  "watchRetry": "重试自动刷新",
+  "refreshNow": "立即刷新",
+
   "title": "Kiroku",
   "intro": "离线阅读本地记录，不更改原文件。",
   "language": "语言",
