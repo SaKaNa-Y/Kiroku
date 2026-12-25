@@ -104,7 +104,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
 
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
-  const duplicates = join(examples, 'invalid/duplicate-id')
+  const duplicates = join(home, 'cross-project-duplicates')
+  await cp(join(examples, 'invalid/duplicate-id'), duplicates, { recursive: true })
   await mkdir(join(duplicates, 'print'))
   await rename(join(duplicates, 'calendar/improvements'), join(duplicates, 'print/improvements'))
   const manifest = join(duplicates, 'records.json')
