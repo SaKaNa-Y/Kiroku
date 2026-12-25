@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { EvidenceCitation, RecordDetail, RecordSummary } from '../../shared/bridge'
 import Evidence from './Evidence'
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import Body from './Body'
@@ -20,10 +20,10 @@ export default function RecordView({ viewId, detail, record, status }: Props) {
   const [selected, setSelected] = useState<EvidenceCitation>()
   const [showEvidence, setShowEvidence] = useState(false)
   const recordTab = useRef<HTMLButtonElement>(null)
-  function choose(item: EvidenceCitation) {
+  const choose = useCallback((item: EvidenceCitation) => {
     setSelected(item)
     setShowEvidence(true)
-  }
+  }, [])
   function links(ids?: string[]) {
     return ids?.map((id) => {
       const item = detail.citations.find((c) => c.citationId === id)

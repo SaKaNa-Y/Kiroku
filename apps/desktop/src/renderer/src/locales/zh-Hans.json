@@ -72,6 +72,7 @@
   "toggleNavigation": "切换侧边栏",
   "loadingRecords": "正在读取…",
   "cannotRead": "无法读取记录。请重新打开集合。",
+  "missingRecord": "找不到这条记录。请重新打开集合以更新记录列表。",
   "changedRecord": "记录已更改。请重新打开集合以查看最新内容。",
   "selectRecord": "选择一条记录阅读",
   "untitled": "无标题",

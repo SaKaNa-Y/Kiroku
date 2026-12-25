@@ -92,9 +92,10 @@ function Document({
       }
       if (current) {
         warn(
-          result.status === 'error'
+          result.status === 'error' &&
+            (result.error.code === 'EVIDENCE_MISSING' || result.error.code === 'ACCESS_DENIED')
             ? citation.fileId
-            : unavailableHeading
+            : result.status === 'ok' && unavailableHeading
               ? citation.citationId
               : '',
         )
@@ -124,9 +125,11 @@ function Document({
             ? t('deniedExplanation')
             : missing
               ? t('missingExplanation')
-              : reply.error.code === 'STALE_VIEW'
-                ? t('changedRecord')
-                : t('previewRetry')}
+              : reply.error.code === 'RECORD_MISSING'
+                ? t('missingRecord')
+                : reply.error.code === 'STALE_VIEW'
+                  ? t('changedRecord')
+                  : t('previewRetry')}
         </p>
         <Button
           onClick={() => {

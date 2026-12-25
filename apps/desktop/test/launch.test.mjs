@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -199,7 +199,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 590),
       width,
     )
-  await checkVerification(page, resize, rows, sidebar)
+  await checkVerification(page, resize, rows, sidebar, examples)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
@@ -421,7 +421,7 @@ async function checkLateReplies(application, page) {
   assert.equal(await page.locator('article .prose').innerText(), 'Current visit')
 }
 
-async function checkVerification(page, resize, rows, sidebar) {
+async function checkVerification(page, resize, rows, sidebar, examples) {
   const reading = page.locator('article')
   const verification = reading.locator('.verification')
   const cases = verification.locator('.case-row')
@@ -483,13 +483,43 @@ async function checkVerification(page, resize, rows, sidebar) {
       new RegExp('/ ' + label, 'i'),
     )
   }
-  await page.locator('.view-tabs button').first().click()
+  const recordTab = page.locator('.view-tabs button').first()
+  await recordTab.click()
   await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
   assert.equal(await reading.evaluate((el) => el.scrollTop), position)
   await tab.press('Escape')
   await attempts.last().locator('[aria-pressed=true]').waitFor()
   await attempts.first().getByText('Original check').click()
-  assert.match(await reading.locator('[data-marked]').innerText(), /failed/)
+  const marked = reading.locator('[data-marked]')
+  assert.match(await marked.innerText(), /failed/)
+  const note = marked.getByRole('button', { name: 'Review note' })
+  await note.scrollIntoViewIfNeeded()
+  const sourcePosition = await reading.evaluate((el) => el.scrollTop)
+  await note.click()
+  await preview.locator('h2[data-cited]').waitFor()
+  await recordTab.click()
+  assert.match(await marked.innerText(), /failed/)
+  assert.equal(await reading.evaluate((el) => el.scrollTop), sourcePosition)
+
+  const folder = join(examples, 'records/calendar/findings/002-lost-scroll-position')
+  for (const [file, message, warnings, denied] of [
+    ['record.md', /cannot find this record.*Open the collection again/, 0],
+    ['attachments/scroll-replay.md', /File not found/, 1],
+    ['attachments/scroll-replay.md', /Access denied/, 1, true],
+  ]) {
+    const path = join(folder, file)
+    await rename(path, path + '.moved')
+    try {
+      if (denied) await symlink(path + '.moved', path)
+      await note.click()
+      assert.match(await preview.getByRole('alert').innerText(), message)
+      assert.equal(await preview.locator('.evidence-files b [role=img]').count(), warnings)
+      await recordTab.click()
+    } finally {
+      if (denied) await unlink(path)
+      await rename(path + '.moved', path)
+    }
+  }
   await cases.last().click()
   assert.match(await cases.last().innerText(), hold)
   assert.match(await reading.locator('header').innerText(), hold)
