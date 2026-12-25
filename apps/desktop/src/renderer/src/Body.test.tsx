@@ -22,3 +22,31 @@ it('renders GFM without turning document text into navigation or resource reques
   expect(html).toContain('local')
   expect(html).not.toMatch(/<(?:img|a|script)\b/)
 })
+
+it('resolves a reference outside the excerpt and checks both offsets before enabling it', () => {
+  const text = '# Notes\n\n## History\n\n[report][r]\n\n## Sources\n\n[r]: sample.md'
+  const start = text.indexOf('[report]')
+  const render = (end: number) =>
+    renderToStaticMarkup(
+      <Body
+        text={text}
+        ranges={[{ start: text.indexOf('## History'), end: text.indexOf('## Sources') }]}
+        citations={[
+          {
+            start,
+            end,
+            label: 'report',
+            name: 'sample.md',
+            path: 'sample.md',
+            line: 5,
+            fileId: 'file',
+            citationId: 'report',
+          },
+        ]}
+        choose={() => {}}
+      />,
+    )
+  expect(render(start + '[report][r]'.length)).toContain('data-citation="report"')
+  expect(render(start + 1)).not.toContain('data-citation')
+  expect(render(start + 1)).not.toContain('Sources')
+})

@@ -243,3 +243,60 @@
   margin: 0;
   padding: 0 0 10px;
 }
+
+.evidence-files .evidence-group-mode {
+  display: flex;
+  background: var(--plate);
+  border-radius: 7px;
+  padding: 3px;
+}
+.evidence-group-mode button {
+  flex: 1;
+  padding: 5px;
+  justify-content: center;
+  font-size: 12px;
+}
+.evidence-group-mode [aria-pressed='true'] {
+  background: var(--base);
+  box-shadow: 0 1px 3px #0002;
+  color: var(--fg);
+}
+.evidence-files :is(.evidence-group-mode, .file-entry, .reveal-use) button:before,
+.evidence-files :is(.file-entry, .reveal-use):before {
+  display: none;
+}
+.evidence-files b {
+  padding: 12px 3px 4px;
+}
+.evidence-files .file-entry {
+  padding: 4px 1px;
+  font-weight: 550;
+}
+.evidence-files .file-entry[aria-current='true'] {
+  background: var(--plate);
+}
+.citation-list summary {
+  cursor: pointer;
+  color: var(--sub);
+  font-size: 12px;
+  padding: 4px;
+}
+.evidence-use {
+  padding-block: 4px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.evidence-use > button {
+  padding: 5px 4px;
+}
+.evidence-use > :is(small, details, .reveal-use) {
+  color: var(--sub);
+  font-size: 11px;
+  margin-left: 19px;
+  width: auto;
+}
+.evidence-use p {
+  margin: 4px;
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--fg);
+}

@@ -611,6 +611,11 @@ it('lists only summary fields and reads the exact original Markdown on demand', 
     data: {
       recordRef,
       text,
+      outline: expect.objectContaining({
+        decisions: [
+          expect.objectContaining({ id: 'restore', choice: 'selected', effective: true, line: 13 }),
+        ],
+      }),
       citations: expect.arrayContaining([
         expect.objectContaining({ label: 'Review note', line: 24 }),
       ]),

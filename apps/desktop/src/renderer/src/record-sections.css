@@ -1,0 +1,80 @@
+.record-chapter {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.record-chapter:first-of-type {
+  margin-top: 14px;
+}
+.record-chapter > summary {
+  cursor: pointer;
+}
+.record-chapter > summary b {
+  font-size: 16px;
+  letter-spacing: -0.015em;
+}
+.record-chapter > summary span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 3px 0 0 17px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.record-chapter[open] > summary span {
+  display: none;
+}
+.record-chapter.background[open] > summary span {
+  display: block;
+  color: var(--fg);
+}
+.record-chapter > :not(summary) {
+  margin: 10px 0 0 17px;
+}
+.record-chapter :is(button, small) {
+  color: var(--sub);
+}
+.record-chapter button:focus-visible,
+.record-chapter > summary:focus-visible {
+  outline: 2px solid var(--fg);
+}
+.record-chapter p,
+.next-action p {
+  margin: 6px 0;
+}
+.record-excerpt {
+  overflow-wrap: anywhere;
+}
+.record-excerpt :is(ol, ul) {
+  padding-left: 19px;
+}
+.record-excerpt ul {
+  list-style: disc;
+}
+.record-excerpt ol {
+  list-style: decimal;
+}
+.record-excerpt li {
+  margin-block: 5px;
+}
+.record-excerpt pre {
+  overflow: auto;
+}
+.record-excerpt h3 {
+  font-weight: 560;
+}
+.record-excerpt code {
+  font-size: 12px;
+  color: var(--sub);
+}
+.record-suggestion {
+  padding: 10px 14px;
+  border-radius: 7px;
+  background: var(--plate);
+  margin-top: 12px;
+  font-size: 13px;
+}
+.reader [data-citation][data-marked] {
+  outline: 2px solid var(--fg);
+  background: var(--plate);
+}

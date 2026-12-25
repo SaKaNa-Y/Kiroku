@@ -8,6 +8,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
+  archived?: boolean
   links: (ids?: string[]) => ReactNode
   onHeading: (fragment: string) => void
   reading: Reading
@@ -119,6 +120,17 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
   const original = attempts.find((a) => a.line === reuse?.sourceLine)
   const source = props.reading.builds.find((b) => b.id === original?.build)
   const conflict = status === 'conflict'
+  const phases = new Set(attempts.filter((a) => a.build === target).map((a) => a.phase))
+  const previousPass =
+    target && status === 'noCheck' && !props.archived && !props.reading.nextActions.length
+      ? attempts.find(
+          (a) =>
+            a.build &&
+            a.build !== target &&
+            a.status === 'passed' &&
+            statusFor(row, a.build) === 'passed',
+        )
+      : undefined
 
   function inspect(index: number, show: boolean) {
     setSelected(index)
@@ -181,7 +193,19 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
             )}
           </span>
           {row.text}
-          {status === 'unknown' && <small>{t('comparisonUnknown')}</small>}
+          {status === 'unknown' && target && phases.size > 1
+            ? [...phases].map((phase) => (
+                <small key={phase}>
+                  {phase} ·{' '}
+                  <Outcome
+                    status={statusFor(
+                      { ...row, attempts: attempts.filter((a) => a.phase === phase) },
+                      target,
+                    )}
+                  />
+                </small>
+              ))
+            : status === 'unknown' && <small>{t('comparisonUnknown')}</small>}
           {status === 'noCheck' && (reuse?.pending || gap) && (
             <small>
               {reuse?.pending ? t('pendingComparison') : gap && t(`reuseGap.${gap.reason}`)}
@@ -189,6 +213,41 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
           )}
         </span>
       </Button>
+      {status === 'passed' && target && !props.archived && !props.reading.nextActions.length && (
+        <details className="different-build">
+          <summary>{t('otherBuild')}</summary>
+          <aside className="record-suggestion">
+            <b>{t('suggestedBy')}</b>
+            <p>{t('repeatScope')}</p>
+            {attempts
+              .filter((a) => a.build === target && a.status === 'passed')
+              .map((a) => (
+                <Button
+                  key={a.line}
+                  onClick={() =>
+                    a.checkTarget?.startsWith('#')
+                      ? props.onHeading(a.checkTarget.slice(1))
+                      : props.onSource(a.line)
+                  }
+                >
+                  {a.name || t('originalCheck')}
+                </Button>
+              ))}
+          </aside>
+        </details>
+      )}
+      {previousPass && (
+        <aside className="record-suggestion">
+          <b>{t('suggestedBy')}</b>
+          <p>
+            {t('compareBuilds', {
+              build: props.reading.builds.find((b) => b.id === previousPass.build)?.label,
+              target: props.reading.builds.find((b) => b.id === target)?.label,
+            })}
+          </p>
+          <Button onClick={() => props.onSource(previousPass.line)}>{t('originalCheck')}</Button>
+        </aside>
+      )}
       {expanded && (
         <div
           ref={panel}

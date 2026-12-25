@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { ReaderApi, RecordSummary, DuplicateRecord } from '../../shared/bridge'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import './reader.css'
@@ -46,10 +46,14 @@ function Status({ record }: { record: RecordSummary }) {
 function Detail({
   viewId,
   record,
+  fragment,
+  follow,
   onDuplicate,
 }: {
   viewId: string
   record: RecordSummary
+  fragment?: string
+  follow: (id: string, fragment?: string) => void
   onDuplicate: (item: DuplicateRecord) => void
 }) {
   const { t } = useTranslation()
@@ -88,6 +92,8 @@ function Detail({
             detail={snapshot.reply.data}
             record={snapshot.record}
             onDuplicate={onDuplicate}
+            fragment={fragment}
+            follow={follow}
             status={<Status record={snapshot.record} />}
           />
         </Suspense>
@@ -126,6 +132,7 @@ export function Reader({
   const { t } = useTranslation()
   const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['listRecords']>>>()
   const [folder, setFolder] = useState<Folder>('records')
+  const [fragment, setFragment] = useState<string>()
   const [choice, setSelected] = useState<RecordSummary | undefined>(initialDuplicate)
   const [listedView, setListedView] = useState(viewId)
   const focusOnOpen = useRef(false)
@@ -170,6 +177,19 @@ export function Reader({
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [peek, menu])
+  const follow = useCallback(
+    (id: string, heading?: string) => {
+      if (result?.status !== 'ok') return
+      const target = result.data.find((item) => item.recordRef === id)
+      if (!target) return
+      setFolder((old) =>
+        belongs(target, old) ? old : target.lifecycle === 'archived' ? 'archive' : 'records',
+      )
+      setFragment(heading)
+      setSelected(target)
+    },
+    [result],
+  )
   const items = result?.status === 'ok' ? result.data : []
   const selected =
     choice &&
@@ -282,6 +302,7 @@ export function Reader({
                 key={record.recordRef}
                 aria-current={selected === record}
                 onClick={() => {
+                  setFragment(undefined)
                   setSelected(record)
                   reveal(false)
                 }}
@@ -333,7 +354,10 @@ export function Reader({
       <div className="reading">
         {selected ? (
           <Detail
+            fragment={fragment}
+            follow={follow}
             onDuplicate={(item) => {
+              setFragment(undefined)
               if (item.projectId !== projectId) switchProject(item)
               else {
                 setFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
