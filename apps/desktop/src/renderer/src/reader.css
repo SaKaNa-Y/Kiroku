@@ -350,6 +350,11 @@
   display: none;
 }
 @media (width >= 900px) {
+  /* Keep the toggle outside the temporary sidebar, even before it opens. */
+  .reader[data-collapsed='true'] .results header button {
+    order: 1;
+    margin-left: auto;
+  }
   .shell:has(.reader[data-collapsed='false']) .toolbar .gear {
     display: none;
   }
