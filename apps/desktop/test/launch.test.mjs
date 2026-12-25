@@ -1545,18 +1545,20 @@ test(
       'text',
       'x'.repeat(2048),
     ])
-    await page.evaluate(() => {
-      navigator.clipboard.writeText = async (text) => {
-        window.copiedSource = text
-      }
-    })
-    await blocks.first().locator('.code-copy').click()
-    assert.equal(await page.evaluate(() => window.copiedSource), source)
+    await checkCopy(app, page, blocks.first().locator('.code-copy'), source)
     assert.equal(await blocks.locator('.code-plain').count(), 1)
     await blocks.last().locator('.code-plain').hover()
     await page.locator('.code-tip').waitFor()
     await page.keyboard.press('Escape')
     await page.locator('.code-tip').waitFor({ state: 'hidden' })
+    await page.mouse.move(5, 5)
+    await blocks.last().locator('.code-copy').focus()
+    await page.keyboard.press('Shift+Tab')
+    await blocks.last().locator('.code-plain:focus').waitFor()
+    await page.locator('.code-tip').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.code-tip').waitFor({ state: 'hidden' })
+    await blocks.last().locator('.code-plain:focus').waitFor()
     assert.deepEqual(requests, [])
   },
 )
