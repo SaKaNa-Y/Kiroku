@@ -15,7 +15,11 @@ export function registerPreferences(
     const input = preferenceRequest.safeParse(args[0])
     if (!input.success || args.length !== 1)
       return { status: 'error', error: { code: 'INVALID_REQUEST' } }
-    return { status: 'ok', data: await preferences.run(input.data) }
+    try {
+      return { status: 'ok', data: await preferences.run(input.data) }
+    } catch {
+      return { status: 'error', error: { code: 'INTERNAL' } }
+    }
   })
   const unsubscribe = preferences.subscribe((state) => {
     if (contents.isDestroyed()) return
