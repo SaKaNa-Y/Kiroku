@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -578,18 +588,40 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
   await marked.waitFor()
   // Click Cancel as soon as the toolbar exposes it, even on a fast scan.
-  await refresh.evaluate((button) => {
-    const controls = button.parentElement
-    const observer = new MutationObserver(() => {
-      const cancel = controls.querySelector('button[title="Cancel"]')
-      if (cancel) {
-        observer.disconnect()
-        cancel.click()
-      }
-    })
-    observer.observe(controls, { childList: true, subtree: true })
-    button.click()
-  })
+  await resize(650)
+  await page.waitForFunction(() => window.innerWidth < 820)
+  const cancelVisible = await refresh.evaluate(
+    (button) =>
+      new Promise((resolve) => {
+        const controls = button.parentElement
+        const observer = new MutationObserver(() => {
+          const cancel = controls.querySelector('button[title="Cancel"]')
+          if (cancel) {
+            cancel.click()
+            return
+          }
+          const status = controls.querySelector('[role="status"]')
+          if (status?.textContent === 'Canceling…' || !button.disabled) {
+            observer.disconnect()
+            resolve(
+              status?.textContent === 'Canceling…' &&
+                getComputedStyle(status).clipPath === 'none' &&
+                status.offsetWidth > 1 &&
+                controls.querySelector('button[aria-label="Canceling…"]')?.disabled,
+            )
+          }
+        })
+        observer.observe(controls, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true,
+        })
+        button.click()
+      }),
+  )
+  assert.equal(cancelVisible, true)
+  await resize(920)
   await refresh.and(page.locator(':enabled')).waitFor()
   assert.equal(await refresh.getAttribute('data-success'), 'false')
   assert.equal(await page.locator('.refresh-warning').count(), 0)

@@ -80,7 +80,7 @@ export default function Refresh({
         </Popover.Root>
       )}
       {pending && (
-        <span className="refresh-stage" role="status">
+        <span className={canceling ? 'refresh-canceling' : 'refresh-stage'} role="status">
           {canceling
             ? t('canceling')
             : progress?.stage === 'parsing'
@@ -110,7 +110,7 @@ export default function Refresh({
       </Button>
       {pending && (
         <Button
-          title={t('cancel')}
+          title={canceling ? t('canceling') : t('cancel')}
           aria-label={canceling ? t('canceling') : t('cancel')}
           disabled={canceling}
           onClick={cancel}
