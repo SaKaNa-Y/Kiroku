@@ -3,6 +3,7 @@
 #include <napi.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -76,8 +77,26 @@ class Access final : public Napi::AsyncWorker {
     if (operation == "mkdir" || operation == "create") {
       if (path == "." || path.find('/') != std::string::npos) return fail(EACCES);
       if (operation == "mkdir") {
-        if (mkdirat(base.fd, path.c_str(), 0700) < 0) return fail(errno);
-        file.fd = openat(base.fd, path.c_str(), flags | O_DIRECTORY);
+        // Pin a private directory before publishing the requested name. Never
+        // learn its identity from the destination after another writer can win.
+        char temporary[] = ".kiroku-XXXXXXXXXXXX";
+        if (!mkdtempat_np(base.fd, temporary)) return fail(errno);
+        file.fd = openat(base.fd, temporary, flags | O_DIRECTORY);
+        if (file.fd < 0 || fstat(file.fd, &info) < 0) return fail(errno);
+        if (info.st_uid != geteuid() || (info.st_mode & 0077)) return fail(EACCES);
+        id = identity(info);
+        if (renameatx_np(base.fd, temporary, base.fd, path.c_str(), RENAME_EXCL) < 0) {
+          const int error = errno;
+          struct stat current;
+          if (fstatat(base.fd, temporary, &current, AT_SYMLINK_NOFOLLOW_ANY) == 0 &&
+              identity(current) == id)
+            unlinkat(base.fd, temporary, AT_REMOVEDIR);
+          return fail(error);
+        }
+        struct stat published;
+        if (fstatat(base.fd, path.c_str(), &published, AT_SYMLINK_NOFOLLOW_ANY) < 0 ||
+            identity(published) != id) return fail(EACCES);
+        return;
       } else {
         file.fd = openat(base.fd, path.c_str(),
                          O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);

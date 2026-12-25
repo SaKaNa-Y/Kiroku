@@ -16,6 +16,7 @@ import type { ExampleAction } from '../shared/bridge'
 import { parseRecord } from '../shared/records/parser'
 import { Calendar } from './calendar'
 import { Connections } from './connections'
+import { authorizeRoot, createChild, createText } from './source'
 import { Workspace } from './workspace'
 
 async function setup() {
@@ -226,4 +227,16 @@ it('remembers the new location when a disconnected example is opened as an exist
     data: { collection: { sourceId: first.data.collection.sourceId } },
   })
   await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('refuses an occupied child and never writes through a replacement directory', async () => {
+  const { home } = await setup()
+  const base = await authorizeRoot(home)
+  const child = await createChild(base, 'example')
+  await expect(createChild(base, 'example')).rejects.toMatchObject({ code: 'EEXIST' })
+  await rename(child.path, child.path + '-old')
+  await mkdir(child.path)
+  await expect(createText(child, 'record.md', 'example')).rejects.toMatchObject({ code: 'EACCES' })
+  expect(await readdir(child.path)).toEqual([])
+  expect((await readdir(home)).sort()).toEqual(['example', 'example-old', 'profile'])
 })
