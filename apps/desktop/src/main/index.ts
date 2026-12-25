@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { Accounts } from './accounts'
 import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
-import { app, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
+import { app, safeStorage, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
 import { Connections } from './connections'
@@ -30,7 +30,11 @@ app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'Crashpad'))
 app.setAppLogsPath(join(profile, 'Logs'))
 
-const accounts = new Accounts(profile)
+const accounts = new Accounts(
+  profile,
+  undefined,
+  process.platform === 'darwin' ? safeStorage : undefined,
+)
 const connections = new Connections(profile)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
