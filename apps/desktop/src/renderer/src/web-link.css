@@ -1,0 +1,123 @@
+.link-position {
+  z-index: 100;
+}
+.reader button.web-link {
+  display: inline;
+  padding: 0;
+  border-radius: 3px;
+  font: inherit;
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--sub);
+  background: transparent;
+  text-align: start;
+}
+.reader .web-link:is(:hover, [data-popup-open]) {
+  background: var(--plate);
+  text-decoration-color: var(--fg);
+}
+.web-link .icon {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  margin-left: 2px;
+  vertical-align: baseline;
+  transform: translateY(1px);
+}
+.link-popup {
+  background: var(--base);
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--fg) 16%, transparent);
+  border-radius: 13px;
+  box-shadow:
+    0 10px 32px #0002,
+    0 2px 5px #0001;
+  width: min(362px, 100vw - 24px);
+  padding: 11px 14px 13px;
+  outline: none;
+  max-height: min(90vh, var(--available-height, 90vh));
+  overflow: auto;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 0.12s,
+    transform 0.14s ease-out;
+}
+.link-popup[data-starting-style],
+.link-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.975);
+}
+.link-title,
+.link-actions,
+.link-actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.link-popup .icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.link-title > .icon {
+  width: 17px;
+  height: 17px;
+}
+.link-title h2 {
+  font-size: 14px;
+  font-weight: 590;
+  letter-spacing: -0.015em;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.link-title button {
+  width: 26px;
+  height: 26px;
+  color: var(--sub);
+  border-radius: 6px;
+  margin-right: -5px;
+}
+.link-popup p {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: var(--sub);
+  margin: 5px 0 14px;
+  user-select: text;
+}
+.link-actions {
+  justify-content: space-between;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.link-actions button {
+  border-radius: 7px;
+  padding: 7px 10px;
+  font-weight: 510;
+  line-height: 18px;
+}
+.link-actions button {
+  margin-left: -6px;
+}
+.link-actions button:last-child {
+  color: var(--base);
+  background: var(--fg);
+  text-decoration: none;
+}
+.link-title button:hover,
+.link-actions button:first-child:hover {
+  background: var(--plate);
+}
+.link-actions button:last-child:hover {
+  opacity: 0.82;
+}
+.link-actions button:last-child:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .link-popup {
+    transition: none;
+  }
+}

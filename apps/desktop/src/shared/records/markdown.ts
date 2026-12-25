@@ -47,7 +47,33 @@ function content(node: Paragraph | Heading, skip: number) {
   return { values, description: toString(node.children.slice(skip), { includeHtml: false }).trim() }
 }
 
-export function readMarkdown(text: string) {
+// A short reference can repeat a long definition many times. Bound expanded
+// preview work before the parser worker sends any links across the bridge.
+export function displayLinks(text: string, preview: boolean) {
+  const { links } = readMarkdown(text, !preview)
+  const limit = preview ? 256 * 1024 : Math.max(256 * 1024, text.length * 4)
+  const remaining = { image: limit, link: limit }
+  const actions: Citation[] = []
+  for (const {
+    url,
+    label,
+    at: { line, start, end },
+  } of links) {
+    // A heading may be shared by thousands of references. Only send offsets.
+    const kind = text[start] === '!' ? 'image' : 'link'
+    if (kind === 'image' && /^https?:/i.test(url)) continue
+    const cost = url.length + label.length + 64
+    if (cost > remaining[kind]) {
+      if (preview) return null
+      continue
+    }
+    remaining[kind] -= cost
+    actions.push({ url, label, at: { line, start, end } })
+  }
+  return actions
+}
+
+export function readMarkdown(text: string, includeImages = false) {
   const root = markdown.parse(text)
   const definition = definitions(root)
   // remark skips an initial byte order mark when it assigns source offsets.
@@ -64,7 +90,10 @@ export function readMarkdown(text: string) {
 
   function collect(node: Nodes, owner?: Paragraph | Heading) {
     if (node.type === 'paragraph' || node.type === 'heading') owner = node
-    if (node.type === 'link' || node.type === 'linkReference') {
+    if (includeImages && (node.type === 'image' || node.type === 'imageReference')) {
+      const url = node.type === 'image' ? node.url : definition(node.identifier)?.url
+      if (url !== undefined) links.push({ at: at(node), url, label: node.alt || '' })
+    } else if (node.type === 'link' || node.type === 'linkReference') {
       const url = node.type === 'link' ? node.url : definition(node.identifier)?.url
       if (url === undefined) return
       const citation = { at: at(node), url, label: toString(node) }

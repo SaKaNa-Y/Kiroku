@@ -300,3 +300,54 @@
   font-size: 12px;
   color: var(--fg);
 }
+
+.evidence-original {
+  display: flex;
+  gap: 8px;
+  padding: 6px 16px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--sub);
+}
+.evidence-original > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.evidence-original small {
+  font-size: inherit;
+}
+.evidence-original button {
+  flex: none;
+  padding: 5px 7px;
+  border-radius: 6px;
+  color: var(--fg);
+}
+.evidence-original .icon {
+  width: 15px;
+  height: 15px;
+}
+.document .evidence-details,
+.evidence-source {
+  padding: 18px 22px;
+}
+.evidence-source p {
+  color: var(--sub);
+  font-size: 13px;
+}
+.document .evidence-source pre {
+  white-space: pre;
+  overflow: auto;
+  margin: 0;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.evidence-source .evidence-omission {
+  margin: 14px 0;
+  padding: 10px;
+  text-align: center;
+  background: var(--plate);
+  border-radius: 6px;
+}

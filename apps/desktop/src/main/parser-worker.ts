@@ -1,4 +1,4 @@
-import type { RecordFacts, RecordInput } from '../shared/records/facts'
+import type { Citation, RecordFacts, RecordInput } from '../shared/records/facts'
 import type { HeadingLocation } from '../shared/bridge'
 import type { CacheLocation, CacheWrite, FileKey } from './sqlite-cache'
 import { Worker } from 'node:worker_threads'
@@ -8,9 +8,11 @@ export type Request =
   | { save: CacheWrite }
   | { remove: CacheLocation }
   | { text: string; fragment: string }
+  | { document: string; preview: boolean }
 type Reply = { id: number } & (
   | { facts: RecordFacts[]; hits: boolean[] }
   | { heading?: HeadingLocation }
+  | { links: Citation[] | null }
   | { result: 'saved' | 'rebuild' | 'skip' | 'removed' }
 )
 
@@ -69,9 +71,16 @@ export class ParserWorker {
     if (!('result' in reply) || reply.result !== 'removed') throw new Error('Cache cleanup pending')
   }
 
+  async links(document: string, preview: boolean) {
+    const reply = await this.request({ document, preview })
+    if (!('links' in reply)) throw new Error('Expected links')
+    return reply.links
+  }
+
   async locate(text: string, fragment: string) {
     const reply = await this.request({ text, fragment })
-    if ('facts' in reply || 'result' in reply) throw new Error('Unexpected record')
+    if ('facts' in reply || 'result' in reply || 'links' in reply)
+      throw new Error('Unexpected record')
     return reply.heading
   }
 

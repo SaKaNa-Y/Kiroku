@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   symlink,
@@ -62,6 +63,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'cancelImport',
     'listRecords',
     'openEvidence',
+    'revealEvidence',
+    'openWebLink',
     'getRecord',
     'onCacheRebuilt',
     'onCollectionChanged',
@@ -1345,5 +1348,104 @@ test(
         await page.getByRole('heading', { name: next, exact: true }).waitFor()
       }
     }
+  },
+)
+
+test(
+  'reads attachments offline and only hands confirmed destinations to the system',
+  { timeout: 30000 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'kiroku-evidence-'))
+    const collection = join(home, 'records')
+    const folder = join(collection, 'calendar/findings/002-lost-scroll-position')
+    const attachment = (name) => join(folder, 'attachments', name)
+    const url = 'https://example.org/calendar?sort=day#notes'
+    await cp(join(import.meta.dirname, '../../../examples/records/records'), collection, {
+      recursive: true,
+    })
+    const file = join(folder, 'record.md')
+    await writeFile(
+      file,
+      (await readFile(file, 'utf8')) +
+        '\n\n![Week view](attachments/week.png) [Log](attachments/replay.log) [Notes](attachments/trace.md) [Calendar site](' +
+        url +
+        ')\n',
+    )
+    await writeFile(attachment('replay.log'), 'first line\n' + 'x'.repeat(280000) + '\nlast line')
+    await writeFile(
+      attachment('trace.md'),
+      '# Trace\n\n[Notes](' + url + ') ![remote](https://example.org/remote.png)\n',
+    )
+    const app = await _electron.launch({
+      executablePath: electron,
+      args: ['.'],
+      env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+    })
+    t.after(async () => {
+      await app.close()
+      await rm(home, { recursive: true, force: true })
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(5500)
+    const requests = []
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url())) requests.push(request.url())
+    })
+    await app.evaluate(({ dialog, shell, BrowserWindow }, root) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] })
+      globalThis.actions = []
+      shell.openExternal = async (href) => {
+        globalThis.actions.push(href)
+      }
+      shell.showItemInFolder = (path) => globalThis.actions.push(path)
+      BrowserWindow.getAllWindows()[0].setSize(1230, 790)
+    }, collection)
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 1600
+      canvas.height = 900
+      canvas.getContext('2d').fillRect(0, 0, 600, 600)
+      return canvas.toDataURL().split(',')[1]
+    })
+    await writeFile(attachment('week.png'), Buffer.from(png, 'base64'))
+    const actions = () => app.evaluate(() => globalThis.actions)
+    await page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ }).click()
+    await page.locator('.rows button').filter({ hasText: '002' }).click()
+    const body = page.locator('article .prose')
+    await body.locator('.web-link').filter({ hasText: 'Calendar site' }).click()
+    assert.equal(await page.locator('.link-popup p').innerText(), url)
+    await page.keyboard.press('Escape')
+    await page.locator('.link-popup').waitFor({ state: 'hidden' })
+    await body.getByRole('button', { name: 'Week view' }).click()
+    await page.locator('.image-preview').click()
+    const scale = page.locator('.zoom-percent')
+    await scale.waitFor()
+    await page.keyboard.press('1')
+    await scale.filter({ hasText: '100%' }).waitFor()
+    await page.keyboard.press('0')
+    await scale.filter({ hasText: '100%' }).waitFor({ state: 'hidden' })
+    await page.keyboard.press('Escape')
+    await page.locator('.image-preview:focus').waitFor()
+    const select = async (name) => page.locator('.file-entry').filter({ hasText: name }).click()
+    await select('replay.log')
+    await page.locator('.evidence-omission').waitFor()
+    const parts = await page.locator('.evidence-source pre').allTextContents()
+    assert.equal(parts.length, 2)
+    assert.ok(parts[0].startsWith('first line') && parts[1].endsWith('last line'))
+    await select('trace.md')
+    const link = page.locator('.document .web-link')
+    await link.click()
+    await page.locator('.link-popup').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.link-popup').waitFor({ state: 'hidden' })
+    await link.click()
+    assert.deepEqual(await actions(), [])
+    await page.locator('.link-actions button').last().click()
+    await page.locator('.link-popup').waitFor({ state: 'hidden' })
+    assert.deepEqual(await actions(), [url])
+    await page.locator('.evidence-original button').click()
+    await page.locator('.evidence-original button:enabled').waitFor()
+    assert.deepEqual(await actions(), [url, await realpath(attachment('trace.md'))])
+    assert.deepEqual(requests, [])
   },
 )

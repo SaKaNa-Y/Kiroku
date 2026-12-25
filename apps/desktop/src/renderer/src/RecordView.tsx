@@ -252,7 +252,11 @@ export default function RecordView({
         <div
           className="source-view"
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && !e.defaultPrevented) {
+            if (
+              e.key === 'Escape' &&
+              !e.defaultPrevented &&
+              !document.querySelector('.link-popup')
+            ) {
               setShowEvidence(false)
               recordTab.current?.focus()
             }
@@ -344,7 +348,12 @@ export default function RecordView({
           </div>
         </FieldWarnings>
         <div ref={original} tabIndex={-1}>
-          <Body text={detail.text} citations={detail.citations} choose={choose} />
+          <Body
+            webLinks={detail.webLinks}
+            text={detail.text}
+            citations={detail.citations}
+            choose={choose}
+          />
         </div>
       </article>
     </>

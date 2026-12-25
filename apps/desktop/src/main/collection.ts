@@ -1,6 +1,7 @@
 import type { ParseCache } from './parse-cache'
 import type {
   CollectionView,
+  WebLink,
   EvidenceCitation,
   ImportReport,
   Progress,
@@ -23,7 +24,17 @@ export interface ActiveCollection {
   manifestDigest: string
   view: CollectionView
   inventory: ReturnType<typeof resolveInventory>
-  files: Map<string, { path: string; digest: string; size: number; citations?: EvidenceCitation[] }>
+  files: Map<
+    string,
+    {
+      path: string
+      digest: string
+      size: number
+      citations?: EvidenceCitation[]
+      webLinks?: WebLink[]
+      attachmentLinks?: Map<string, Set<string>>
+    }
+  >
 }
 
 const categories = ['findings', 'improvements', 'explorations', 'archive'] as const

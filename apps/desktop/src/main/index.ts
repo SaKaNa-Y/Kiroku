@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import '@kiroku/github-sync'
 import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
-import { app, powerMonitor, BrowserWindow, dialog, session } from 'electron'
+import { app, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
 import { Connections } from './connections'
@@ -67,6 +67,8 @@ function createWindow() {
     (text, fragment) => parser.locate(text, fragment),
     connections,
     cache,
+    (text, preview) => parser.links(text, preview),
+    { reveal: (path) => shell.showItemInFolder(path), open: (url) => shell.openExternal(url) },
   )
   registerImports(
     contents,

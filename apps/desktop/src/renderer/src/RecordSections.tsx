@@ -1,3 +1,4 @@
+import { WebLink } from './WebLink'
 import { WarningSection, WarningBadge } from './FieldWarnings'
 import Body from './Body'
 import type { ReactNode } from 'react'
@@ -67,6 +68,17 @@ export function RecordSections({
   const { assessment, implementation, nextActions, cases } = reading
   const { decisions, archiveReason, recommendation, scope, headings, connections, options } =
     outline
+  const webByStart = new Map(detail.webLinks?.map((item) => [item.start, item]))
+  function connection(link: (typeof connections)[number]) {
+    const web = webByStart.get(link.at.start)
+    return web && web.end === link.at.end ? (
+      <WebLink key={web.request.linkId} link={web}>
+        {link.url}
+      </WebLink>
+    ) : (
+      link.url
+    )
+  }
   const pending = decisions.filter(
     (item) => item.choice === 'pending' && item.effective && !archived,
   )
@@ -161,7 +173,13 @@ export function RecordSections({
           assessment?.text || introduction,
           <>
             {introduction && (
-              <Body text={text} ranges={descriptionRange} citations={citations} choose={choose} />
+              <Body
+                webLinks={detail.webLinks}
+                text={text}
+                ranges={descriptionRange}
+                citations={citations}
+                choose={choose}
+              />
             )}
             {assessment && (
               <Button onClick={() => source(assessment.line)}>{t('assessmentSource')}</Button>
@@ -186,7 +204,13 @@ export function RecordSections({
             </p>
           )}
           {options && (
-            <Body text={text} ranges={optionsRange} citations={citations} choose={choose} />
+            <Body
+              webLinks={detail.webLinks}
+              text={text}
+              ranges={optionsRange}
+              citations={citations}
+              choose={choose}
+            />
           )}
           {decisions.map((item) => (
             <div key={item.line}>
@@ -245,7 +269,7 @@ export function RecordSections({
                 {connections
                   .filter((link) => outline.owners[link.at.start] === item.line)
                   .map((link) => (
-                    <p key={link.at.start}>{link.url}</p>
+                    <p key={link.at.start}>{connection(link)}</p>
                   ))}
                 <Button onClick={() => source(item.line)}>{t('implementationSource')}</Button>
               </div>
@@ -272,7 +296,7 @@ export function RecordSections({
             {referenced(related)}
             {connections.map((link) => (
               <p key={link.at.start}>
-                {lines[link.at.line - 1]} · {link.url}
+                {lines[link.at.line - 1]} · {connection(link)}
               </p>
             ))}
           </>,
@@ -283,7 +307,13 @@ export function RecordSections({
           t('history'),
           dated.map((entry) => entry.title).join(' · '),
           <>
-            <Body text={text} ranges={history} citations={citations} choose={choose} />
+            <Body
+              webLinks={detail.webLinks}
+              text={text}
+              ranges={history}
+              citations={citations}
+              choose={choose}
+            />
           </>,
         )}
     </>

@@ -10,6 +10,7 @@ import type { Citation } from '../shared/records/facts'
 import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
+import { inspectImage } from './image'
 import { readBoundedFile, validProjectPath } from './source'
 
 export function destination(owner: string, url: string) {
@@ -29,7 +30,7 @@ export function destination(owner: string, url: string) {
     )
       return
     const path = posix.join(posix.dirname(owner), parts.join('/'))
-    if (!validProjectPath(path) || !/\.(md|markdown)$/i.test(path)) return
+    if (!validProjectPath(path) || parts.at(-1) === '.' || parts.at(-1) === '..') return
     return {
       path,
       localPath: path.startsWith(posix.dirname(owner) + '/')
@@ -77,6 +78,20 @@ function dense(text: string) {
   return false
 }
 
+function decode(bytes: Buffer, range?: 'head' | 'tail') {
+  // Only the cut edges can contain partial code points. Streaming mode leaves
+  // an incomplete final sequence pending while still rejecting malformed UTF-8.
+  let start = 0
+  if (range === 'tail') while (start < 3 && (bytes[start] & 0xc0) === 0x80) start++
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: range === 'tail' })
+  const text = decoder.decode(bytes.subarray(start), { stream: range === 'head' })
+  if (text.includes('\0')) throw new Error('Binary content')
+  return text
+}
+
+const unsupported =
+  /\.(?:pdf|gif|apng|avif|heic|ico|tiff?|bmp|zip|tar|gz|tgz|xz|bz2|7z|rar|zst|mp[34]|m4[av]|mov|webm|mkv|avi|wav|ogg|flac|dmg|pkg|exe|wasm|bin)$/i
+
 export async function previewEvidence(
   root: SourceRoot,
   citation: EvidenceCitation,
@@ -84,19 +99,33 @@ export async function previewEvidence(
   locate: Locate,
 ): Promise<Result<EvidencePreview, EvidenceError>> {
   const { path, name, fileId, fragment } = citation
-  const file = await readBoundedFile(root, path, 256 * 1024)
+  const image = /\.(?:png|jpe?g|webp)$/i.test(name)
+  const details = unsupported.test(name)
+  const file = await readBoundedFile(
+    root,
+    path,
+    image ? 8 * 1024 * 1024 : details ? 0 : 256 * 1024,
+    image || details ? 'details' : 'excerpt',
+  )
   if (!file) return { status: 'error', error: { code: 'STALE_VIEW' } }
   const meta = { name, fileId, size: file.size }
-  if (!file.bytes) return { status: 'ok', data: { ...meta, kind: 'details', reason: 'too-large' } }
+  if (details) return { status: 'ok', data: { ...meta, kind: 'details', reason: 'unsupported' } }
+  if (image && file.bytes)
+    return { status: 'ok', data: { ...meta, ...inspectImage(name, file.bytes) } }
   let text: string
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)
+    if (file.excerpt) {
+      const head = decode(file.excerpt.head, 'head')
+      const tail = decode(file.excerpt.tail, 'tail')
+      return { status: 'ok', data: { ...meta, kind: 'excerpt', head, tail } }
+    }
+    if (!file.bytes)
+      return { status: 'ok', data: { ...meta, kind: 'details', reason: 'too-large' } }
+    text = decode(file.bytes)
   } catch {
     return { status: 'ok', data: { ...meta, kind: 'details', reason: 'invalid-encoding' } }
   }
-  if (text.includes('\0'))
-    return { status: 'ok', data: { ...meta, kind: 'details', reason: 'invalid-encoding' } }
-  if (file.size > 64 * 1024 || dense(text))
+  if (!/\.(md|markdown)$/i.test(name) || file.size > 64 * 1024 || dense(text))
     return { status: 'ok', data: { ...meta, kind: 'source', text } }
   if (fragment && (target.kind === 'citation' || target.atCitationId)) {
     const heading = await locate(text, fragment)

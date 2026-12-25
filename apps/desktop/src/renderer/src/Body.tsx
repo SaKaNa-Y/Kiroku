@@ -1,4 +1,5 @@
-import type { EvidenceCitation } from '../../shared/bridge'
+import { WebLink } from './WebLink'
+import type { EvidenceCitation, WebLink as Destination } from '../../shared/bridge'
 import { Button } from '@base-ui/react/button'
 import { memo } from 'react'
 import Markdown from 'react-markdown'
@@ -8,14 +9,17 @@ import remarkGfm from 'remark-gfm'
 export default memo(function Body({
   text,
   citations,
+  webLinks,
   choose,
   ranges,
 }: {
   text: string
+  webLinks?: Destination[]
   citations?: EvidenceCitation[]
   ranges?: { start: number; end?: number }[]
   choose?: (item: EvidenceCitation) => void
 }) {
+  const webByStart = new Map(webLinks?.map((link) => [link.start, link]))
   const byStart = new Map(citations?.map((c) => [c.start, c]))
   // Keep document-wide reference definitions and original node positions.
   function excerpt() {
@@ -52,6 +56,13 @@ export default memo(function Body({
           h6: ({ node, ...props }) => <h6 {...props} data-heading={node?.position?.start.offset} />,
           li: ({ node, ...props }) => <li {...props} data-line={node?.position?.start.line} />,
           a: ({ node, children }) => {
+            const web = webByStart.get(node?.position?.start.offset ?? -1)
+            if (web && web.end === node?.position?.end.offset)
+              return (
+                <WebLink key={web.request.linkId} link={web}>
+                  {children}
+                </WebLink>
+              )
             const item = byStart.get(node?.position?.start.offset ?? -1)
             return item && choose && item.end === (node?.position?.end.offset ?? -1) ? (
               <Button
@@ -65,7 +76,20 @@ export default memo(function Body({
               <span className="citation">{children}</span>
             )
           },
-          img: ({ alt }) => <span>{alt}</span>,
+          img: ({ node, alt }) => {
+            const item = byStart.get(node?.position?.start.offset ?? -1)
+            return item && choose && item.end === node?.position?.end.offset ? (
+              <Button
+                data-citation={item.citationId}
+                className="open-citation"
+                onClick={() => choose(item)}
+              >
+                {alt || item.name}
+              </Button>
+            ) : (
+              <span>{alt}</span>
+            )
+          },
         }}
       >
         {text}

@@ -1,5 +1,6 @@
 import type { Request } from './parser-worker'
 import { parentPort } from 'node:worker_threads'
+import { displayLinks } from '../shared/records/markdown'
 import { findHeading } from '../shared/records/heading'
 import { parseBatch, removeCache, saveCache } from './sqlite-cache'
 
@@ -9,6 +10,8 @@ parentPort!.on('message', (request: Request & { id: number }) => {
   const { id } = request
   if ('batch' in request) {
     parentPort!.postMessage({ id, ...parseBatch(request.batch, request.location, request.files) })
+  } else if ('document' in request) {
+    parentPort!.postMessage({ id, links: displayLinks(request.document, request.preview) })
   } else if ('save' in request) {
     parentPort!.postMessage({ id, result: saveCache(request.save) })
   } else if ('remove' in request) {

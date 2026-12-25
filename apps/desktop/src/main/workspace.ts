@@ -6,19 +6,24 @@ import type { CollectionWatch } from './watch'
 import { setTimeout as delay } from 'node:timers/promises'
 import type {
   ImportProgress,
+  EvidenceTarget,
+  EvidenceCitation,
+  EvidenceError,
+  Result,
   OpenResult,
   RefreshResult,
   Progress,
   ReaderApi,
   RecordSummary,
 } from '../shared/bridge'
-import type { RecordFacts } from '../shared/records/facts'
+import { webDirectory } from './web-links'
+import type { Citation, RecordFacts } from '../shared/records/facts'
 import { projectReading, hasReviewHold, hasConflict } from '../shared/records/reading'
 import type { ActiveCollection, ParseBatch } from './collection'
 import type { Locate } from './evidence'
 import { evidenceDirectory, previewEvidence, selectCitation } from './evidence'
 import { createHash } from 'node:crypto'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import { importCollection } from './collection'
 import { declaration, ImportFailure, SourceMismatch } from './declaration'
 import { authorizeRoot, readBoundedFile, readSourceFile, verifyRoot } from './source'
@@ -77,6 +82,11 @@ export class Workspace {
       (await import('../shared/records/heading')).findHeading(text, fragment),
     readonly connections?: Connections,
     private readonly cache?: ParseCache,
+    private readonly links: (text: string, preview: boolean) => Promise<Citation[] | null> = async (
+      text,
+      preview,
+    ) => (await import('../shared/records/markdown')).displayLinks(text, preview),
+    private readonly external?: { reveal(path: string): void; open(url: string): Promise<void> },
   ) {}
 
   async disconnect(id: string): ReturnType<ImportApi['disconnectCollection']> {
@@ -314,13 +324,18 @@ export class Workspace {
         const record = project.records.find((candidate) => candidate.recordRef === recordRef)
         if (record) {
           if (!file.citations) {
+            // Only issue actions for occurrences in the verified source, never cached paths.
+            const links = await this.links(text, false)
+            if (!links) return stale
+            if (this.current !== active) return stale
             const primary = new Map(
               project.records.map((item) => [
                 active.files.get(item.recordRef)?.path,
                 item.recordRef,
               ]),
             )
-            file.citations = evidenceDirectory(file.path, record.links).map((item) => ({
+            file.webLinks ??= webDirectory({ viewId, recordRef }, text, links)
+            file.citations ??= evidenceDirectory(file.path, links).map((item) => ({
               ...item,
               recordRef: primary.get(item.path),
             }))
@@ -352,7 +367,16 @@ export class Workspace {
             : undefined
           return {
             status: 'ok',
-            data: { recordRef, text, diagnostics, reading, citations, outline, duplicates },
+            data: {
+              recordRef,
+              text,
+              diagnostics,
+              reading,
+              citations,
+              ...(file.webLinks?.length && { webLinks: file.webLinks }),
+              outline,
+              duplicates,
+            },
           }
         }
       }
@@ -368,7 +392,15 @@ export class Workspace {
     }
   }
 
-  openEvidence: ReaderApi['openEvidence'] = async ({ viewId, recordRef, target }) => {
+  private async withEvidence<T>(
+    viewId: string,
+    recordRef: string,
+    target: EvidenceTarget,
+    run: (
+      active: ActiveCollection,
+      citation: EvidenceCitation,
+    ) => Promise<Result<T, EvidenceError>>,
+  ): Promise<Result<T, EvidenceError>> {
     const active = this.current
     if (!active || active.view.viewId !== viewId) return stale
     const file = active.files.get(recordRef)
@@ -386,8 +418,7 @@ export class Workspace {
       )
         return stale
       missing = 'EVIDENCE_MISSING'
-      const result = await previewEvidence(active.root, citation, target, this.locate)
-      return (await this.canRead(active)) ? result : stale
+      return await run(active, citation)
     } catch (error) {
       if (active !== this.current) return stale
       const { code } = error as NodeJS.ErrnoException
@@ -396,6 +427,57 @@ export class Workspace {
       if (code === 'EACCES') return { status: 'error', error: { code: 'ACCESS_DENIED' } }
       return { status: 'error', error: { code: 'INTERNAL' } }
     }
+  }
+
+  openEvidence: ReaderApi['openEvidence'] = async ({ viewId, recordRef, target }) =>
+    this.withEvidence(viewId, recordRef, target, async (active, citation) => {
+      const file = active.files.get(recordRef)!
+      const result = await previewEvidence(active.root, citation, target, this.locate)
+      if (result.status === 'ok' && result.data.kind === 'markdown') {
+        const { text, fileId } = result.data
+        const links = await this.links(text, true)
+        if (!links) {
+          if (!(await this.canRead(active))) return stale
+          const { name, size } = result.data
+          return { status: 'ok', data: { kind: 'source', name, size, fileId, text } }
+        }
+        const webLinks = webDirectory({ viewId, recordRef, fileId }, text, links)
+        if (webLinks.length) {
+          result.data.webLinks = webLinks
+          file.attachmentLinks ??= new Map()
+          file.attachmentLinks.set(fileId, new Set(webLinks.map((link) => link.request.linkId)))
+        }
+      }
+      return (await this.canRead(active)) ? result : stale
+    })
+
+  revealEvidence: ReaderApi['revealEvidence'] = async ({ viewId, recordRef, fileId }) =>
+    this.withEvidence(viewId, recordRef, { kind: 'file', fileId }, async (active, item) => {
+      if (!this.external) return invalid
+      if (!(await readBoundedFile(active.root, item.path, 0)) || this.current !== active)
+        return stale
+      this.external.reveal(join(active.root.path, item.path))
+      return { status: 'ok', data: null }
+    })
+
+  openWebLink: ReaderApi['openWebLink'] = async ({ viewId, recordRef, fileId, linkId }) => {
+    const active = this.current
+    if (!active || active.view.viewId !== viewId) return stale
+    if (!this.external) return invalid
+    const file = active.files.get(recordRef)
+    const issued = fileId
+      ? file?.attachmentLinks?.get(fileId)?.has(linkId)
+      : file?.webLinks?.some((link) => link.request.linkId === linkId)
+    if (!issued) return invalid
+    const result = fileId
+      ? await this.openEvidence({ viewId, recordRef, target: { kind: 'file', fileId } })
+      : await this.getRecord({ viewId, recordRef })
+    if (result.status === 'error') return result
+    if (active !== this.current || !('webLinks' in result.data)) return stale
+    const match = result.data.webLinks?.find((link) => link.request.linkId === linkId)
+    if (!match) return stale
+    await this.external.open(match.href)
+    return { status: 'ok', data: null }
   }
 
   cancel(id: string) {
