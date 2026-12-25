@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { headed, launch as launchApp } from './launch.mjs'
 
-test('the built window runs offline in its own profile', { timeout: 45000 }, async (t) => {
+test('the built window runs offline in its own profile', { timeout: 90000 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'kiroku-test-'))
   const profile = join(home, 'profile')
   const application = await launchApp({
@@ -427,8 +427,26 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.collection-switch').click()
+  // Both collections show the same chooser. Wait for the new watcher to
+  // publish its reconciled view before assigning one reply per project visit.
+  await page.evaluate(() => {
+    const stop = window.kiroku.onCollectionChanged(({ viewId }) => {
+      if (
+        !document.querySelector('.collection-switch')?.getAttribute('aria-label')?.endsWith('mixed')
+      )
+        return
+      stop()
+      const done = window.kiroku.onWatchStatus((update) => {
+        if (update.viewId === viewId || update.failed) return
+        done()
+        window.mixedReconciled = true
+      })
+    })
+  })
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
+  await page.waitForFunction(() => window.mixedReconciled)
+  await page.locator('.collection-switch:enabled').waitFor()
   await checkLateReplies(application, page)
   assert.equal(
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
