@@ -20,16 +20,24 @@ export function importBridge(
     }
   }
 
+  async function run<T>(start: (importId: string) => Promise<T>) {
+    if (active) return { status: 'error', error: { code: 'IMPORT_BUSY' } } as const
+    active = globalThis.crypto.randomUUID()
+    try {
+      return await start(active)
+    } finally {
+      active = undefined
+    }
+  }
+
   return {
     async openCollection(...args) {
       if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
-      if (active) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
-      active = globalThis.crypto.randomUUID()
-      try {
-        return await invoke('openCollection', { importId: active })
-      } finally {
-        active = undefined
-      }
+      return run((importId) => invoke('openCollection', { importId }))
+    },
+    async refreshCollection(...args) {
+      if (args.length !== 1) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
+      return run((importId) => invoke('refreshCollection', { ...args[0], importId }))
     },
     cancelImport: (...args) => invoke('cancelImport', ...args),
     listRecords: (...args) => invoke('listRecords', ...args),

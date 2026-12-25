@@ -1,10 +1,17 @@
 import type { ReactNode } from 'react'
-import type { CollectionView, ImportProgress, ImportReport, OpenResult } from '../../shared/bridge'
+import type {
+  CollectionView,
+  ImportProgress,
+  ImportReport,
+  OpenResult,
+  RefreshResult,
+} from '../../shared/bridge'
 import { isReferenceReason } from '../../shared/bridge'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { Dialog } from '@base-ui/react/dialog'
+import Refresh from './Refresh'
 import { Projects } from './Projects'
 import { Wave } from './Wave'
 
@@ -109,6 +116,11 @@ export function Workspace({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
   const [view, setView] = useState<CollectionView>()
   const [error, setError] = useState<Extract<OpenResult, { status: 'error' }>['error']>()
+  const [session, setSession] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const [warning, setWarning] = useState<Extract<RefreshResult, { status: 'error' }>['error']>()
+  const [success, setSuccess] = useState(false)
+  const clearSuccess = useRef<number>(undefined)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<ImportProgress>()
   const [canceling, setCanceling] = useState(false)
@@ -129,12 +141,59 @@ export function Workspace({ children }: { children: ReactNode }) {
     }
   }, [busy])
 
+  useEffect(() => () => window.clearTimeout(clearSuccess.current), [])
+  const unavailable =
+    warning?.code === 'STALE_VIEW' ||
+    warning?.code === 'IPC_FAILURE' ||
+    (warning?.code === 'IMPORT_FAILED' &&
+      warning.report.diagnostics.some(
+        (d) => d.code === 'ROOT_UNAVAILABLE' || (d.code === 'SOURCE_CHANGED' && d.field === 'id'),
+      ))
+  async function refresh() {
+    if (!view || busy || unavailable) return
+    window.clearTimeout(clearSuccess.current)
+    setSuccess(false)
+    setBusy(true)
+    setRefreshing(true)
+    setError(undefined)
+    const result = await window.kiroku.refreshCollection({ viewId: view.viewId })
+    if (result.status === 'ok') {
+      setView(result.data)
+      setWarning(undefined)
+      setSuccess(true)
+      clearSuccess.current = window.setTimeout(() => setSuccess(false), 1500)
+    } else if (result.error.code !== 'IMPORT_CANCELED') setWarning(result.error)
+    setBusy(false)
+    setRefreshing(false)
+    setCanceling(false)
+    setProgress(undefined)
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        !view ||
+        !event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== 'r'
+      )
+        return
+      event.preventDefault()
+      if (!event.repeat) void refresh()
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  })
   async function open() {
+    if (busy) return
+    setSuccess(false)
     setBusy(true)
     setError(undefined)
     const result = await window.kiroku.openCollection()
     if (result.status === 'ok') {
       setView(result.data)
+      setSession((s) => s + 1)
+      setWarning(undefined)
     } else if (result.status === 'error' && result.error.code !== 'IMPORT_CANCELED') {
       setError(result.error)
       if (result.error.code === 'IPC_FAILURE') setView(undefined)
@@ -146,12 +205,13 @@ export function Workspace({ children }: { children: ReactNode }) {
   }
 
   function cancel() {
-    if (!progress || canceling) return
-    setCanceling(true)
-    void window.kiroku.cancelImport({ importId: progress.importId })
+    if (!canceling) setCanceling(true)
   }
 
-  const importing = progress && visibleImport === progress.importId
+  useEffect(() => {
+    if (canceling && importId) void window.kiroku.cancelImport({ importId })
+  }, [canceling, importId])
+  const importing = !refreshing && progress && visibleImport === progress.importId
   const action = importing ? (
     <div className="progress">
       <span role="status">
@@ -252,10 +312,23 @@ export function Workspace({ children }: { children: ReactNode }) {
             </Dialog.Popup>
           </Dialog.Portal>
         </Dialog.Root>
+        <Refresh
+          failure={warning}
+          unavailable={unavailable}
+          diagnostics={warning?.code === 'IMPORT_FAILED' && <Diagnostics report={warning.report} />}
+          disabled={busy}
+          pending={refreshing}
+          refresh={refresh}
+          cancel={cancel}
+          reopen={open}
+          success={success}
+          canceling={canceling}
+          progress={visibleImport === importId ? progress : undefined}
+        />
         {children}
       </header>
       {failure}
-      <Projects key={view.viewId} view={view} settings={children} />
+      <Projects key={session} refresh={refresh} view={view} settings={children} />
     </>
   )
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -43,6 +43,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   assert.deepEqual(await page.evaluate(() => Object.keys(window.kiroku)), [
     'getSystemLanguage',
     'openCollection',
+    'refreshCollection',
     'cancelImport',
     'listRecords',
     'openEvidence',
@@ -200,6 +201,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       width,
     )
   await checkVerification(page, resize, rows, sidebar)
+  await checkRefresh(page, examples, agenda, sidebar, resize)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
@@ -518,5 +520,124 @@ async function checkVerification(page, resize, rows, sidebar) {
   await verification.getByText('Return to current task').click()
   assert.match(await cases.first().innerText(), /Passed/)
   assert.match(await reading.locator('header').innerText(), /Resolved/)
+  await sidebar.getByRole('button', { name: /Findings/ }).click()
+}
+
+async function checkRefresh(page, examples, agenda, sidebar, resize) {
+  const manifest = join(examples, 'records/records.json')
+  const dir = join(examples, 'records/calendar/findings/002-lost-scroll-position')
+  const record = join(dir, 'record.md')
+  const report = join(dir, 'attachments/scroll-replay.md')
+  const [declaration, body, markdown] = await Promise.all(
+    [manifest, record, report].map((path) => readFile(path, 'utf8')),
+  )
+  const refresh = page.getByRole('button', { name: 'Refresh collection' })
+  const preview = page.locator('.evidence-pane')
+  const marked = preview.locator('h2[data-cited]')
+  const attempts = page.locator('.attempt')
+  await agenda.click()
+  await page.locator('article').getByRole('button', { name: 'Verification', exact: true }).click()
+  await page.locator('.case-row').last().click()
+  await attempts.last().locator('.inspect').click()
+  await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
+  await marked.waitFor()
+  // Click Cancel as soon as the toolbar exposes it, even on a fast scan.
+  await refresh.evaluate((button) => {
+    const controls = button.parentElement
+    const observer = new MutationObserver(() => {
+      const cancel = controls.querySelector('button[title="Cancel"]')
+      if (cancel) {
+        observer.disconnect()
+        cancel.click()
+      }
+    })
+    observer.observe(controls, { childList: true, subtree: true })
+    button.click()
+  })
+  await refresh.and(page.locator(':enabled')).waitFor()
+  assert.equal(await refresh.getAttribute('data-success'), 'false')
+  assert.equal(await page.locator('.refresh-warning').count(), 0)
+  await marked.waitFor()
+  const moved = join(examples, 'records/calendar/findings/002-renamed')
+  await writeFile(report, markdown + '\nMoved report.\n')
+  await rename(dir, moved)
+  await refresh.click()
+  await page.locator('.refresh-controls [data-success=true]').waitFor()
+  await preview
+    .getByText(/Moved report/, { exact: false })
+    .first()
+    .waitFor()
+  await marked.waitFor()
+  await rename(moved, dir)
+  await writeFile(report, markdown.replace('## Review note', '## Maintainer feedback'))
+  await page.keyboard.press('Meta+r')
+  await preview.locator('.section-warning').waitFor()
+  assert.equal(await marked.count(), 0)
+  await writeFile(report, markdown)
+  await resize(650)
+  const files = preview.getByRole('button', { name: 'Files', exact: true })
+  await files.click()
+  await rename(report, report + '.saved')
+  await refresh.click()
+  await preview.getByText('File not found', { exact: true }).waitFor()
+  await preview.locator('.evidence-files [role=img]').waitFor()
+  assert.equal(await files.getAttribute('aria-expanded'), 'true')
+  await files.click()
+  await resize(920)
+  await symlink(report + '.saved', report)
+  const retry = preview.getByRole('button', { name: 'Try again' })
+  await retry.click()
+  await preview.getByText('Access denied', { exact: true }).waitFor()
+  await rm(report)
+  await rename(report + '.saved', report)
+  await retry.click()
+  await marked.waitFor()
+  await page.locator('.view-tabs button').first().click()
+  await page.getByRole('tab', { name: /compact retry/ }).waitFor()
+  const withoutRetry = body.slice(0, body.indexOf('- **Check** [Preview B, compact retry]'))
+  await writeFile(record, withoutRetry)
+  await refresh.click()
+  await page.locator('.attempt-lost').waitFor()
+  const compact = page.locator('.case-row').last()
+  assert.match(await compact.innerText(), /Failed/)
+  assert.match(await compact.innerText(), /Review on hold/)
+  await writeFile(
+    record,
+    withoutRetry.replace(
+      'attachments/scroll-replay.md#calendar-preview-b',
+      'https://github.com/example/calendar/commit/' + 'a'.repeat(40),
+    ),
+  )
+  await refresh.click()
+  await compact.filter({ hasText: 'No check recorded' }).waitFor()
+  await page.locator('.attempt-lost').waitFor()
+  assert.equal(await attempts.count(), 1)
+  assert.equal(await attempts.locator('[aria-pressed=true]').count(), 0)
+  const broken = JSON.parse(declaration)
+  broken.projects[0].name = ''
+  broken.projects[0].path = 'absent'
+  await writeFile(manifest, JSON.stringify(broken))
+  await refresh.click()
+  await page.locator('.refresh-warning').click()
+  await page
+    .locator('.refresh-problem > p')
+    .filter({ hasText: 'The project folder must exist' })
+    .waitFor()
+  await page.locator('.attempt-lost').waitFor()
+  await page.locator('.refresh-problem summary').click()
+  await page
+    .locator('.refresh-problem .diagnostics')
+    .getByText(/The name must fit/)
+    .waitFor()
+  await writeFile(manifest, declaration)
+  await page.locator('.refresh-problem button').click()
+  await page.locator('.refresh-controls [data-success=true]').waitFor()
+  await writeFile(record, body.replace('e8f47452', 'd8f47452'))
+  await refresh.click()
+  await page.locator('.missing-record').waitFor()
+  assert.equal(await page.locator('.rows [aria-current=true]').count(), 0)
+  await writeFile(record, body)
+  await page.locator('.missing-record button').first().click()
+  await page.locator('article header').waitFor()
   await sidebar.getByRole('button', { name: /Findings/ }).click()
 }

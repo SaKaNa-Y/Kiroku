@@ -1,0 +1,97 @@
+.refresh-controls {
+  display: flex;
+  align-items: center;
+  color: var(--sub);
+  font-size: 12px;
+  flex: none;
+}
+.refresh-controls .refresh-warning {
+  gap: 6px;
+  color: light-dark(#905506, #edb675);
+}
+.refresh-controls [data-success='true'] {
+  color: var(--fg);
+}
+.refresh-problem {
+  width: 320px;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--base);
+  border-radius: 10px;
+  box-shadow: 0 8px 26px #0002;
+  padding: 16px;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.refresh-problem h2 {
+  font-size: 15px;
+  margin: 0 0 6px;
+}
+.refresh-problem p {
+  color: var(--sub);
+}
+.refresh-problem summary {
+  cursor: pointer;
+  margin-top: 10px;
+}
+.refresh-problem button,
+.missing-record button {
+  margin-top: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.refresh-problem button:hover,
+.missing-record button:hover {
+  background: var(--plate);
+}
+.missing-record {
+  margin: auto;
+  text-align: center;
+  max-width: 390px;
+  overflow: auto;
+  padding: 20px;
+}
+.missing-record > span {
+  width: 28px;
+  height: 28px;
+  color: var(--sub);
+}
+.missing-record p {
+  margin-block: 10px;
+}
+.missing-record b {
+  font-weight: 570;
+  color: var(--fg);
+}
+.attempt-lost {
+  background: var(--soft);
+  color: var(--sub);
+  padding: 8px 12px;
+  margin-block: 7px;
+  border-radius: 6px;
+}
+.attempts:has(> .attempt:only-child) {
+  grid-template-columns: 1fr;
+}
+@media (width < 820px) {
+  .refresh-warning span + span,
+  .refresh-stage {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .refresh-controls .rotating {
+    animation: refresh-turn 1s linear infinite;
+  }
+}
+@keyframes refresh-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}

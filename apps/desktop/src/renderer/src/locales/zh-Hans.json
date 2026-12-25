@@ -136,5 +136,21 @@
   "largeEvidence": "此文件超出预览大小限制。",
   "invalidEvidence": "此文件不是有效的 UTF-8 文本。",
   "evidenceSource": "正在显示 Markdown 源文，无法确认引用位置。",
-  "previewRetry": "Kiroku 无法加载预览，请重试。"
+  "previewRetry": "Kiroku 无法加载预览，请重试。",
+  "refreshCollection": "刷新集合",
+  "refreshFailed": "刷新失败",
+  "collectionUnavailable": "集合不可用",
+  "viewDiagnostics": "查看详情",
+  "reopenCollection": "重新打开集合",
+  "lostRecord": "记录已不可用",
+  "ambiguousRecord": "无法识别这条记录",
+  "refreshAgain": "重新刷新",
+  "lostAttempt": "之前选中的尝试已不可用。",
+  "lostCitation": "之前选中的引用已不可用。",
+  "ambiguousReason": "记录标识缺失或被多条记录共用。",
+  "lostReason": "当前项目中已找不到这条记录。",
+  "backRecords": "返回记录列表",
+  "sourceReplaced": "此文件夹中的集合标识已改变，已停止读取。",
+  "refreshInterrupted": "Kiroku 未能完成集合读取。",
+  "projectLost": "此集合中已找不到项目“{{name}}”。"
 }

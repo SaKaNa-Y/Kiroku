@@ -159,6 +159,12 @@ export default function Evidence({ detail, viewId, selected, choose }: Props) {
   const [heading, onHeading] = useState('')
   const [warning, warn] = useState('')
   const [drawer, setDrawer] = useState(false)
+  const [previousRecord, setPreviousRecord] = useState(detail.recordRef)
+  if (previousRecord !== detail.recordRef) {
+    setPreviousRecord(detail.recordRef)
+    onHeading('')
+    warn('')
+  }
   const files = new Map<string, EvidenceCitation[]>()
   for (const citation of detail.citations) {
     const group = files.get(citation.fileId)

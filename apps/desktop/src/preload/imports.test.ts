@@ -50,3 +50,25 @@ it('returns a lost reply without replaying the request or exposing the error', a
     [channels.openEvidence, evidence],
   ])
 })
+
+it('shares import progress and exclusion with a manual refresh, releasing the slot after a lost reply', async () => {
+  const invoke = vi.fn().mockRejectedValue(new Error('private'))
+  const ipc = Object.assign(new EventEmitter(), { invoke })
+  const api = importBridge(ipc as unknown as IpcRenderer)
+  const listener = vi.fn()
+  const off = api.onImportProgress(listener)
+  const pending = api.refreshCollection({ viewId: 'current' })
+  const [channel, request] = invoke.mock.calls[0]
+  expect(channel).toBe(channels.refreshCollection)
+  expect(request).toEqual({ viewId: 'current', importId: expect.any(String) })
+  const event = { stage: 'scanning', importId: request.importId }
+  ipc.emit(channels.progress, {}, event)
+  const busy = api.openCollection()
+  expect(await pending).toEqual({ status: 'error', error: { code: 'IPC_FAILURE' } })
+  expect(await busy).toMatchObject({ error: { code: 'IMPORT_BUSY' } })
+  ipc.emit(channels.progress, {}, event)
+  expect(listener.mock.calls).toEqual([[event]])
+  off()
+  expect(await api.openCollection()).toMatchObject({ error: { code: 'IPC_FAILURE' } })
+  expect(invoke).toHaveBeenCalledTimes(2)
+})

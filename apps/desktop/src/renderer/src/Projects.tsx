@@ -58,12 +58,21 @@ function Mark({ label }: { label: string }) {
   )
 }
 
-export function Projects({ view, settings }: { view: CollectionView; settings: ReactNode }) {
+export function Projects({
+  view,
+  settings,
+  refresh,
+}: {
+  refresh: () => void
+  view: CollectionView
+  settings: ReactNode
+}) {
   const { t } = useTranslation()
   const { projects } = view
-  const [selected, setSelected] = useState<Project | undefined>(
+  const [choice, setSelected] = useState<Project | undefined>(
     projects.length === 1 ? projects[0] : undefined,
   )
+  const selected = projects.find((p) => p.projectId === choice?.projectId)
   const [collapsed, setCollapsed] = useState(false)
   const [menu, setMenu] = useState(false)
   const [menuQuery, setMenuQuery] = useState('')
@@ -77,7 +86,7 @@ export function Projects({ view, settings }: { view: CollectionView; settings: R
   useEffect(() => {
     const target = search.current ?? heading.current
     target?.focus()
-  }, [selected])
+  }, [selected?.projectId])
 
   if (!projects.length)
     return (
@@ -85,6 +94,7 @@ export function Projects({ view, settings }: { view: CollectionView; settings: R
         <h1 ref={heading} tabIndex={-1}>
           {t('projects')}
         </h1>
+        {choice && <p role="status">{t('projectLost', { name: choice.label })}</p>}
         <p>{t('empty')}</p>
       </section>
     )
@@ -169,6 +179,7 @@ export function Projects({ view, settings }: { view: CollectionView; settings: R
           {t('projectCount', { count: projects.length })} ·{' '}
           {countLabel(projects.reduce((sum, project) => sum + project.recordCount, 0))}
         </p>
+        {choice && <p role="status">{t('projectLost', { name: choice.label })}</p>}
         {choices(setSelected)}
       </section>
     )
@@ -224,6 +235,7 @@ export function Projects({ view, settings }: { view: CollectionView; settings: R
   )
   return (
     <Reader
+      refresh={refresh}
       key={selected.projectId}
       viewId={view.viewId}
       projectId={selected.projectId}

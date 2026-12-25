@@ -44,6 +44,14 @@ export function registerImports(
       if (!frame.detached) frame.send(channels.progress, update)
     }),
   )
+  handle(
+    'refreshCollection',
+    z.strictObject({ importId: z.uuidv4(), viewId: z.uuidv4() }),
+    ({ importId, viewId }, frame) =>
+      workspace.refresh(importId, viewId, (update) => {
+        if (!frame.detached) frame.send(channels.progress, update)
+      }),
+  )
   handle('cancelImport', importRequest, async ({ importId }) => ({
     status: 'ok' as const,
     data: { accepted: workspace.cancel(importId) },

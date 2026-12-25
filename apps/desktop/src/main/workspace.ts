@@ -1,6 +1,7 @@
 import type {
   ImportProgress,
   OpenResult,
+  RefreshResult,
   Progress,
   ReaderApi,
   RecordSummary,
@@ -13,8 +14,8 @@ import { evidenceDirectory, previewEvidence, selectCitation } from './evidence'
 import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { importCollection } from './collection'
-import { ImportFailure } from './declaration'
-import { authorizeRoot, readBoundedFile, readSourceFile } from './source'
+import { ImportFailure, SourceMismatch } from './declaration'
+import { authorizeRoot, readBoundedFile, readSourceFile, verifyRoot } from './source'
 
 const stopped = { status: 'error', error: { code: 'IMPORT_CANCELED' } } as const
 
@@ -35,6 +36,7 @@ function summary(record: RecordFacts): RecordSummary {
     number,
     title,
     ...(uuid && { uuid }),
+    duplicateUuid: record.diagnostics.find((d) => d.code === 'duplicate-id')?.value,
     type: archived ? (archive?.kind ?? 'unknown') : kinds[directory],
     lifecycle: archived ? 'archived' : 'active',
     ...(archived && { archiveOutcome: archive?.outcome ?? 'unknown' }),
@@ -60,12 +62,31 @@ export class Workspace {
     choose: () => Promise<string | undefined>,
     notify: (progress: ImportProgress) => void,
   ): Promise<OpenResult> {
+    return this.run(id, choose, notify)
+  }
+
+  async refresh(
+    id: string,
+    viewId: string,
+    notify: (progress: ImportProgress) => void,
+  ): Promise<RefreshResult> {
+    const active = this.current
+    if (!active || active.view.viewId !== viewId) return stale
+    const result = await this.run(id, active, notify)
+    return result.status === 'canceled' ? stopped : result
+  }
+
+  private async run(
+    id: string,
+    source: ActiveCollection | (() => Promise<string | undefined>),
+    notify: (progress: ImportProgress) => void,
+  ): Promise<OpenResult> {
     if (this.task) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
     const task = { id, controller: new AbortController(), scanning: false }
     this.task = task
     const { signal } = task.controller
     try {
-      const path = await choose()
+      const path = typeof source === 'function' ? await source() : source.root.path
       if (signal.aborted) return stopped
       if (!path) return { status: 'canceled' }
       task.scanning = true
@@ -73,22 +94,44 @@ export class Workspace {
         if (!signal.aborted) notify({ ...update, importId: id })
       }
       send({ stage: 'scanning' })
-      const root = await authorizeRoot(path).catch((error: NodeJS.ErrnoException) => {
+      const opening =
+        typeof source === 'function'
+          ? authorizeRoot(path)
+          : verifyRoot(source.root).then(() => source.root)
+      const root = await opening.catch((error: NodeJS.ErrnoException) => {
         const unavailable = error.code === 'MODULE_NOT_FOUND' || error.code === 'ERR_DLOPEN_FAILED'
         throw new ImportFailure(
           { root: basename(path), ignored: [], diagnostics: [] },
           { code: unavailable ? 'READER_UNAVAILABLE' : 'ROOT_UNAVAILABLE', file: '.' },
         )
       })
-      const candidate = await importCollection(root, this.parse, signal, send)
+      const expected = typeof source === 'function' ? undefined : source.view.collection.sourceId
+      const candidate = await importCollection(root, this.parse, signal, send, expected)
       // Cancellation and publication run in the same event loop. Do not await here.
       if (signal.aborted || this.task !== task) return stopped
       this.current = candidate
       return { status: 'ok', data: candidate.view }
     } catch (error) {
+      let failure = error instanceof ImportFailure ? error : undefined
+      if (typeof source !== 'function' && this.current === source && !signal.aborted) {
+        // A folder may disappear during any pass. Even an unchanged path or
+        // identical declaration cannot grant access to a replacement root.
+        if (
+          error instanceof SourceMismatch ||
+          failure?.message === 'ROOT_UNAVAILABLE' ||
+          !(await verifyRoot(source.root).catch(() => undefined))
+        ) {
+          if (this.current === source) this.current = undefined
+          if (!(error instanceof SourceMismatch))
+            failure = new ImportFailure(
+              { root: source.view.report.root, ignored: [], diagnostics: [] },
+              { code: 'ROOT_UNAVAILABLE', file: '.' },
+            )
+        }
+      }
       if (signal.aborted) return stopped
-      if (error instanceof ImportFailure)
-        return { status: 'error', error: { code: 'IMPORT_FAILED', report: error.report } }
+      if (failure)
+        return { status: 'error', error: { code: 'IMPORT_FAILED', report: failure.report } }
       return { status: 'error', error: { code: 'INTERNAL' } }
     } finally {
       if (this.task === task) this.task = undefined

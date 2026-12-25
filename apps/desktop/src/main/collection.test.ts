@@ -676,3 +676,156 @@ it('keeps duplicate UUIDs out of summaries but shows each record’s own diagnos
     })
   }
 })
+
+it('keeps the last good view on failed and canceled refresh, publishing new references only on success', async () => {
+  const root = await copy()
+  const { workspace, viewId, list } = await reader(root)
+  const { recordRef } = (await list())[6]
+  const active = workspace.current
+  const manifest = join(root, 'records.json')
+  const original = await readFile(manifest, 'utf8')
+  await writeFile(manifest, '{')
+  expect(await workspace.refresh('bad', viewId, silent)).toMatchObject({
+    error: { code: 'IMPORT_FAILED' },
+  })
+  expect(workspace.current).toBe(active)
+  await writeFile(manifest, original)
+  const canceled = await workspace.refresh('stop', viewId, ({ stage, importId }) => {
+    if (stage === 'checking') expect(workspace.cancel(importId)).toBe(true)
+  })
+  expect(canceled).toMatchObject({ error: { code: 'IMPORT_CANCELED' } })
+  expect(workspace.current).toBe(active)
+  expect((await workspace.getRecord({ viewId, recordRef })).status).toBe('ok')
+  const path = join(root, active!.files.get(recordRef)!.path)
+  await writeFile(path, (await readFile(path, 'utf8')).replace('agenda', 'evening list'))
+  const pending = workspace.refresh('fresh', viewId, silent)
+  expect(await workspace.refresh('overlap', viewId, silent)).toMatchObject({
+    error: { code: 'IMPORT_BUSY' },
+  })
+  expect(await workspace.open('open', async () => root, silent)).toMatchObject({
+    error: { code: 'IMPORT_BUSY' },
+  })
+  const result = await pending
+  if (result.status !== 'ok') throw new Error(result.error.code)
+  expect(result.data.viewId).not.toBe(viewId)
+  expect(workspace.cancel('fresh')).toBe(false)
+  expect(await workspace.refresh('old', viewId, silent)).toMatchObject({
+    error: { code: 'STALE_VIEW' },
+  })
+  expect(await workspace.getRecord({ viewId, recordRef })).toMatchObject({
+    error: { code: 'STALE_VIEW' },
+  })
+  expect(workspace.current?.files.has(recordRef)).toBe(false)
+  expect(
+    workspace.current?.inventory.projects[0].records.find((item) => item.number === '002')?.title,
+  ).toContain('evening list')
+})
+
+it.each(['source', 'folder', 'missing'] as const)(
+  'suspends stale reads before scanning a replacement %s',
+  async (scenario) => {
+    const root = await copy()
+    const { workspace, viewId, list } = await reader(root)
+    const { recordRef } = (await list())[6]
+    const record = await workspace.getRecord({ viewId, recordRef })
+    if (record.status !== 'ok') throw new Error(record.error.code)
+    if (scenario === 'source') {
+      const manifest = join(root, 'records.json')
+      await writeFile(
+        manifest,
+        (await readFile(manifest, 'utf8')).replace('example-workspace', 'other'),
+      )
+    } else {
+      await rename(root, root + '-moved')
+      if (scenario === 'folder') await cp(root + '-moved', root, { recursive: true })
+    }
+    const read = vi.spyOn(source, 'readSourceFile')
+    const directories = vi.spyOn(source, 'listDirectory')
+    try {
+      const result = await workspace.refresh('refresh', viewId, silent)
+      expect(result).toMatchObject({
+        error: {
+          code: 'IMPORT_FAILED',
+          report: {
+            diagnostics: [
+              scenario === 'source'
+                ? { code: 'SOURCE_CHANGED', field: 'id' }
+                : { code: 'ROOT_UNAVAILABLE' },
+            ],
+          },
+        },
+      })
+      expect(await workspace.getRecord({ viewId, recordRef })).toMatchObject({
+        error: { code: 'STALE_VIEW' },
+      })
+      expect(
+        await workspace.openEvidence({
+          viewId,
+          recordRef,
+          target: { kind: 'citation', citationId: record.data.citations[0].citationId },
+        }),
+      ).toMatchObject({ error: { code: 'STALE_VIEW' } })
+      expect(read.mock.calls.map((args) => args[1])).toEqual(
+        scenario === 'source' ? ['records.json'] : [],
+      )
+      expect(directories).not.toHaveBeenCalled()
+    } finally {
+      read.mockRestore()
+      directories.mockRestore()
+    }
+  },
+)
+
+it('revokes the old view when the source changes during the last pass', async () => {
+  const root = await copy()
+  const manifest = join(root, 'records.json')
+  const original = await readFile(manifest, 'utf8')
+  let pass = 0
+  const workspace = new Workspace(async (batch) => {
+    if (pass === 1) await writeFile(manifest, original + ' ')
+    if (pass === 2) await writeFile(manifest, original.replace('example-workspace', 'replacement'))
+    return parse(batch)
+  })
+  await workspace.open('first', async () => root, silent)
+  const { viewId } = workspace.current!.view
+  const recordRef = Array.from(workspace.current!.files.keys())[0]
+  const result = await workspace.refresh('last', viewId, ({ stage }) => {
+    if (stage === 'scanning') pass++
+  })
+  expect(pass).toBe(2)
+  expect(result).toMatchObject({
+    error: { report: { diagnostics: [{ code: 'SOURCE_CHANGED', field: 'id' }] } },
+  })
+  expect(await workspace.getRecord({ viewId, recordRef })).toMatchObject({
+    error: { code: 'STALE_VIEW' },
+  })
+})
+
+it('rechecks source ownership on a scan retry and never republishes after navigation', async () => {
+  const root = await copy()
+  const manifest = join(root, 'records.json')
+  const original = await readFile(manifest, 'utf8')
+  let change = false
+  const workspace = new Workspace(async (batch) => {
+    if (change) await writeFile(manifest, original.replace('example-workspace', 'replacement'))
+    return parse(batch)
+  })
+  await workspace.open('first', async () => root, silent)
+  change = true
+  const result = await workspace.refresh('retry', workspace.current!.view.viewId, silent)
+  expect(result).toMatchObject({
+    error: {
+      code: 'IMPORT_FAILED',
+      report: { diagnostics: [{ code: 'SOURCE_CHANGED', field: 'id' }] },
+    },
+  })
+  expect(workspace.current).toBeUndefined()
+
+  change = false
+  await workspace.open('again', async () => root, silent)
+  const pending = workspace.refresh('late', workspace.current!.view.viewId, ({ stage }) => {
+    if (stage === 'checking') workspace.reset()
+  })
+  expect(await pending).toMatchObject({ error: { code: 'IMPORT_CANCELED' } })
+  expect(workspace.current).toBeUndefined()
+})

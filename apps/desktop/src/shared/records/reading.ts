@@ -91,7 +91,13 @@ function agreedCases(record: RecordFacts) {
       continue
     if (decision.cases.some((entry) => !entry.id || invalid.has(entry.at.start))) continue
     for (const entry of decision.cases) {
-      cases.set(entry.at.start, { ...prose(entry), id: entry.id!, attempts: [], reviewHold: false })
+      cases.set(entry.at.start, {
+        ...prose(entry),
+        decisionId: decision.id,
+        id: entry.id!,
+        attempts: [],
+        reviewHold: false,
+      })
     }
   }
   return cases
@@ -151,6 +157,7 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
         row.attempts.push({
           line: result.at.line,
           citationIds: ids([...check.links, ...result.links]),
+          checkTarget: check.links[0]?.url,
           name: check.links[0]?.label,
           text: [check.description, result.description].filter(Boolean).join(' '),
           day: group.day,

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { EvidenceCitation, RecordDetail, RecordSummary } from '../../shared/bridge'
+import { restoreItem, sameCitation } from './restore'
 import Evidence from './Evidence'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,8 +20,19 @@ export default function RecordView({ viewId, detail, record, status }: Props) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<EvidenceCitation>()
   const [showEvidence, setShowEvidence] = useState(false)
+  const [previous, setPrevious] = useState(detail)
+  const [lost, setLost] = useState(false)
+  if (previous !== detail) {
+    setPrevious(detail)
+    if (selected) {
+      const match = restoreItem(previous.citations, detail.citations, selected, sameCitation)
+      setSelected(match)
+      setLost(!match)
+    }
+  }
   const recordTab = useRef<HTMLButtonElement>(null)
   function choose(item: EvidenceCitation) {
+    setLost(false)
     setSelected(item)
     setShowEvidence(true)
   }
@@ -102,6 +114,7 @@ export default function RecordView({ viewId, detail, record, status }: Props) {
           }}
         >
           {header}
+          {lost && <p role="status">{t('lostCitation')}</p>}
           <Evidence viewId={viewId} detail={detail} selected={selected} choose={choose} />
         </div>
       )}
