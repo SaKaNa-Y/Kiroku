@@ -3,7 +3,9 @@ import { expect, it } from 'vitest'
 import type { RecordInput } from '../shared/records/facts'
 import { resolveInventory } from '../shared/records/inventory'
 import { parseRecord } from '../shared/records/parser'
-import { hasReviewHold, projectReading } from '../shared/records/reading'
+import { progressFor, statusFor } from '../shared/records/progress'
+import { evidenceDirectory } from './evidence'
+import { hasConflict, hasReviewHold, projectReading } from '../shared/records/reading'
 
 const examples = new URL('../../../../examples/records/', import.meta.url)
 function read(path: string) {
@@ -308,4 +310,71 @@ it('projects only the recorded Calendar observations and keeps a retry separate 
     { build: week.builds[1].id, phase: 'baseline', status: 'failed' },
     { build: week.currentBuild, phase: 'integrated', status: 'passed' },
   ])
+})
+
+function annotated(number: string, folder: string, edit: (text: string) => string) {
+  const recordRef = 'calendar/findings/' + number + '-' + folder + '/record.md'
+  const input = parseRecord({
+    recordRef,
+    directory: 'findings',
+    number,
+    text: edit(read('records/' + recordRef)),
+  })
+  return resolveInventory('examples', [{ projectId: 'calendar', records: [input] }]).projects[0]
+    .records[0]
+}
+
+it('identifies the compact conflict on preview B without selecting it as the task', () => {
+  const record = annotated('002', 'lost-scroll-position', (text) =>
+    text
+      .replaceAll('**Check**', '**Check** `build=preview-b`')
+      .replaceAll('`covers=compact`', '`covers=compact` `conditions=compact-replay`'),
+  )
+  expect(record.diagnostics).toEqual([])
+  expect(hasConflict(record)).toBe(true)
+  const { cases, currentBuild } = projectReading(record)
+  expect(currentBuild).toBeUndefined()
+  expect(cases[1].reviewHold).toBe(true)
+  expect(statusFor(cases[1])).toBe('conflict')
+  expect(progressFor(cases, 'local:preview-b')).toEqual({
+    passed: 1,
+    reused: 0,
+    failed: 0,
+    conflict: 1,
+  })
+})
+
+it('ties a comparison to its own citation and to the original Calendar check', () => {
+  const record = annotated(
+    '001',
+    'duplicate-reminder',
+    (text) =>
+      text
+        .replace(
+          '## Current summary',
+          '## Current summary\n\n- **Next action** `now` `build=preview-b` Verify the reminder.',
+        )
+        .replace('`covers=single`', '`covers=single` `id=reminder-a`') +
+      [
+        '',
+        '## 2001-03-12',
+        '',
+        '### `patch` `for=calendar`',
+        '',
+        '- **Reuse** `build=preview-b`',
+        '  - `covers=single` `from=reminder-a`',
+        '  - [Comparison](attachments/comparison.md)',
+      ].join('\n'),
+  )
+  expect(record.diagnostics).toEqual([])
+  const citations = evidenceDirectory(record.recordRef, record.links)
+  const { cases, currentBuild } = projectReading(record, citations)
+  expect(currentBuild).toBe('local:preview-b')
+  expect(statusFor(cases[0], currentBuild)).toBe('noCheck')
+  expect(cases[0].reuses[0].pending).toBe(true)
+  expect(cases[0].reuses[0]).toMatchObject({
+    sourceLine: cases[0].attempts[0].line,
+    citationIds: [citations.find((c) => c.label === 'Comparison')?.citationId],
+  })
+  expect(statusFor(projectReading(record, []).cases[0], currentBuild)).toBe('noCheck')
 })

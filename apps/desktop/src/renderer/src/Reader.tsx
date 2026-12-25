@@ -307,6 +307,12 @@ export function Reader({
                     {t(`outcome.${record.archiveOutcome}`)}
                   </small>
                 )}
+                {record.conflict && (
+                  <small className="hold">
+                    <span aria-hidden="true" className="icon i-lucide-triangle-alert" />
+                    {t('conflict')}
+                  </small>
+                )}
                 {record.reviewHold && (
                   <small className="hold">
                     <span aria-hidden="true" className="icon i-lucide-circle-pause" />

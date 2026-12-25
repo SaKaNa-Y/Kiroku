@@ -1,3 +1,5 @@
+import { ComparisonRead } from './Comparison'
+import { useContext } from 'react'
 import type {
   EvidenceCitation,
   EvidencePreview,
@@ -69,6 +71,7 @@ function Document({
   citation: EvidenceCitation
 }) {
   const { t } = useTranslation()
+  const observe = useContext(ComparisonRead)
   const [reply, setReply] = useState<Reply>()
   const [retry, setRetry] = useState(0)
   const [unresolved, setUnresolved] = useState(false)
@@ -81,6 +84,13 @@ function Document({
         target: { kind: 'citation', citationId: citation.citationId },
       })
       if (!current) return
+      observe(
+        citation.citationId,
+        result.status === 'ok' &&
+          result.data.kind !== 'details' &&
+          !!result.data.text.trim() &&
+          (!citation.fragment || (result.data.kind === 'markdown' && !!result.data.heading)),
+      )
       const unavailableHeading =
         result.status === 'error' && result.error.code === 'PASSAGE_NOT_FOUND'
       if (unavailableHeading) {
@@ -111,7 +121,7 @@ function Document({
     return () => {
       current = false
     }
-  }, [viewId, recordRef, citation, retry, warn, onHeading])
+  }, [viewId, recordRef, citation, retry, warn, onHeading, observe])
   if (!reply) return <p role="status">{t('loadingRecords')}</p>
   if (reply.status === 'error') {
     const denied = reply.error.code === 'ACCESS_DENIED'

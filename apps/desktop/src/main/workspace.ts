@@ -7,7 +7,7 @@ import type {
   RecordSummary,
 } from '../shared/bridge'
 import type { RecordFacts } from '../shared/records/facts'
-import { projectReading, hasReviewHold } from '../shared/records/reading'
+import { projectReading, hasReviewHold, hasConflict } from '../shared/records/reading'
 import type { ActiveCollection, ParseBatch } from './collection'
 import type { Locate } from './evidence'
 import { evidenceDirectory, previewEvidence, selectCitation } from './evidence'
@@ -41,6 +41,7 @@ function summary(record: RecordFacts): RecordSummary {
     lifecycle: archived ? 'archived' : 'active',
     ...(archived && { archiveOutcome: archive?.outcome ?? 'unknown' }),
     assessment: record.assessment?.status ?? 'unknown',
+    ...(hasConflict(record) && { conflict: true }),
     reviewHold: hasReviewHold(record),
     decisionPending: record.decisionPending ?? false,
   }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Attempt, Reading, VerificationCase } from '../../shared/bridge'
+import { statusFor, progressFor } from '../../shared/records/progress'
 import { restoreItem, sameAttempt } from './restore'
 import { useRef, useState } from 'react'
 import { Button } from '@base-ui/react/button'
@@ -8,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 
 interface Props {
   links: (ids?: string[]) => ReactNode
+  onHeading: (fragment: string) => void
   reading: Reading
   onSource: (line: number) => void
 }
@@ -16,6 +18,8 @@ function Outcome({ status }: { status: string }) {
   const { t } = useTranslation()
   const labels = new Map([
     ['passed', t('passed')],
+    ['conflict', t('conflict')],
+    ['reused', t('reused')],
     ['failed', t('checkFailed')],
     ['blocked', t('blocked')],
     ['skipped', t('skipped')],
@@ -35,40 +39,44 @@ function Outcome({ status }: { status: string }) {
   )
 }
 
-function Observation({ attempt, reading, onSource, links }: Props & { attempt: Attempt }) {
+function Observation({
+  attempt,
+  reading,
+  onSource,
+  links,
+  details,
+  deferHold,
+}: Props & { attempt: Attempt; details?: boolean; deferHold?: boolean }) {
   const { t } = useTranslation()
   const build = reading.builds.find((b) => b.id === attempt.build)
   return (
     <>
       <div className="attempt-meta">
-        {build?.label ?? t('buildUnknown')} · {attempt.day} · {attempt.phase}
+        {build?.label ?? t('buildUnknown')} · {attempt.day}
+        {details && ' · ' + [attempt.phase, attempt.conditions].filter(Boolean).join(' · ')}
       </div>
       <p>{attempt.text}</p>
       {links(attempt.citationIds)}
-      {attempt.dispositions.map((d) => (
-        <div key={d.line} className="disposition">
-          <b>
-            {d.stage === 'review' && d.action === 'hold'
-              ? t('reviewHold')
-              : d.stage + ' · ' + d.action}
-          </b>
-          <div>{[d.by, d.on].filter(Boolean).join(' · ')}</div>
-          <p>{[d.reason, d.text].filter(Boolean).join(' · ')}</p>
-          {links(d.citationIds)}
-        </div>
-      ))}
+      {attempt.dispositions
+        .filter((d) => !deferHold || d.stage !== 'review' || d.action !== 'hold')
+        .map((d) => (
+          <div key={d.line} className="disposition">
+            <b>
+              {d.stage === 'review' && d.action === 'hold'
+                ? t('reviewHold')
+                : d.stage + ' · ' + d.action}
+            </b>
+            <div>{[d.by, d.on].filter(Boolean).join(' · ')}</div>
+            <p>{[d.reason, d.text].filter(Boolean).join(' · ')}</p>
+            {links(d.citationIds)}
+          </div>
+        ))}
       <Button className="original-check" onClick={() => onSource(attempt.line)}>
         <span className="icon i-lucide-file-text" aria-hidden="true" />
         {t('originalCheck')}
       </Button>
     </>
   )
-}
-
-// Only count a case on a known target. Mixed observations need further review.
-function confirmed(attempts: Attempt[], target: string) {
-  const checks = attempts.filter((a) => a.build === target)
-  return checks.length > 0 && checks.every((a) => a.status === 'passed')
 }
 
 function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; target?: string }) {
@@ -102,15 +110,15 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
     if (names.has(name)) repeated.add(name)
     names.add(name)
   }
-  const outcomes = new Set(attempts.filter((a) => a.build === target).map((a) => a.status))
-  const state =
-    !attempts.length || (target && !outcomes.size) ? (
-      t('noCheck')
-    ) : (target || attempts.length === 1) && outcomes.size === 1 ? (
-      <Outcome status={[...outcomes][0]} />
-    ) : (
-      t('assessment.unknown')
-    )
+  const status = statusFor(row, target)
+  const state = status === 'noCheck' ? t('noCheck') : <Outcome status={status} />
+  const reuse =
+    row.reuses.find((item) => item.target === target && !item.pending) ??
+    row.reuses.find((item) => item.target === target)
+  const gap = row.reuseGaps?.find((item) => item.target === target)
+  const original = attempts.find((a) => a.line === reuse?.sourceLine)
+  const source = props.reading.builds.find((b) => b.id === original?.build)
+  const conflict = status === 'conflict'
 
   function inspect(index: number, show: boolean) {
     setSelected(index)
@@ -158,6 +166,11 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
           </span>
           <span className="signals">
             {state}
+            {status === 'reused' && source && original && (
+              <span>
+                {source.label} · {original.day}
+              </span>
+            )}
             {(target
               ? attempts.some((a) => a.reviewHold && a.build === target)
               : row.reviewHold) && (
@@ -168,6 +181,12 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
             )}
           </span>
           {row.text}
+          {status === 'unknown' && <small>{t('comparisonUnknown')}</small>}
+          {status === 'noCheck' && (reuse?.pending || gap) && (
+            <small>
+              {reuse?.pending ? t('pendingComparison') : gap && t(`reuseGap.${gap.reason}`)}
+            </small>
+          )}
         </span>
       </Button>
       {expanded && (
@@ -184,6 +203,27 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
             <p className="attempt-lost" role="status">
               {t('lostAttempt')}
             </p>
+          )}
+          {reuse && original && source && (
+            <div className="reuse-note">
+              <Button
+                className="build-link"
+                onClick={() => inspect(attempts.indexOf(original), true)}
+              >
+                {t('reuseSource', { build: source.label, day: original.day })}
+              </Button>
+              <p>{reuse.text}</p>
+              {props.links(reuse.citationIds)}
+              {props.links(original.citationIds)}
+              {original.checkTarget?.startsWith('#') && (
+                <Button
+                  className="build-link"
+                  onClick={() => props.onHeading(original.checkTarget!.slice(1))}
+                >
+                  {original.name || t('originalCheck')}
+                </Button>
+              )}
+            </div>
           )}
           {details ? (
             <Tabs.Root value={selected} onValueChange={(value) => setSelected(Number(value))}>
@@ -230,7 +270,7 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
               )}
               {attempts.map((a, i) => (
                 <Tabs.Panel key={a.line} value={i}>
-                  <Observation attempt={a} {...props} />
+                  <Observation details attempt={a} {...props} />
                 </Tabs.Panel>
               ))}
             </Tabs.Root>
@@ -242,7 +282,7 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
                     {t('attemptNumber', { number: i + 1 })}
                     <Outcome status={a.status} />
                   </Button>
-                  <Observation attempt={a} {...props} />
+                  <Observation deferHold={conflict} attempt={a} {...props} />
                   <Button className="inspect" onClick={() => inspect(i, true)}>
                     {t('viewDetails')}
                     <span aria-hidden="true" className="icon i-lucide-arrow-right" />
@@ -251,6 +291,23 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
               ))}
             </div>
           )}
+          {conflict &&
+            !details &&
+            attempts.map(
+              (a, i) =>
+                a.reviewHold &&
+                a.dispositions
+                  .filter((d) => d.stage === 'review' && d.action === 'hold')
+                  .map((d) => (
+                    <div className="disposition" key={d.line}>
+                      <b>
+                        {t('reviewHold')} · {t('attemptNumber', { number: i + 1 })}
+                      </b>
+                      <p>{[d.reason, d.text, d.by, d.on].filter(Boolean).join(' · ')}</p>
+                      {props.links(d.citationIds)}
+                    </div>
+                  )),
+            )}
         </div>
       )}
     </div>
@@ -270,14 +327,27 @@ export default function Verification(props: Props) {
   if (historical && (target !== historical || target === currentBuild)) setHistorical(undefined)
   const active = builds.find((b) => b.id === target)
   function progress(id: string) {
+    const { passed, reused, failed, conflict } = progressFor(cases, id)
     const summary = t('confirmedCases', {
-      passed: cases.filter((c) => confirmed(c.attempts, id)).length,
+      passed: passed + reused,
       total: cases.length,
     })
-    const failed = cases.filter((c) =>
-      c.attempts.some((a) => a.build === id && a.status === 'failed'),
-    ).length
-    return failed ? summary + ' · ' + t('casesWithFailures', { failed }) : summary
+    const parts = [summary]
+    if (cases.some((c) => c.reuses.some((reuse) => reuse.target === id)))
+      parts.push(
+        t('passSources', {
+          passed,
+          reused,
+          run: cases.filter((c) =>
+            c.attempts.some(
+              (a) => a.build === id && (a.status === 'passed' || a.status === 'failed'),
+            ),
+          ).length,
+        }),
+      )
+    if (conflict) parts.push(t('conflictCount', { total: conflict }))
+    if (failed) parts.push(t('casesWithFailures', { failed }))
+    return parts.join(' · ')
   }
   if (!cases.length) return <p>{t('noCases')}</p>
   return (
@@ -304,8 +374,9 @@ export default function Verification(props: Props) {
           )
           return (
             <Button className="build-link" key={build.id} onClick={() => changeBuild(build.id)}>
-              {t('inspectBuild', { build: build.label })} · {[...days].join(', ')} ·{' '}
-              {progress(build.id)}
+              {[t('inspectBuild', { build: build.label }), [...days].join(', '), progress(build.id)]
+                .filter(Boolean)
+                .join(' · ')}
             </Button>
           )
         })}

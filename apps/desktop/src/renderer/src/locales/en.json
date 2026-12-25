@@ -96,6 +96,10 @@
     "partial": "Partly resolved",
     "unknown": "Unknown outcome"
   },
+  "conflict": "Conflict",
+  "reused": "Reused",
+  "reuseSource": "Original pass · {{build}} · {{day}}",
+  "passSources": "{{passed}} passed here · {{reused}} reused · Cases run here: {{run}}",
   "reviewHold": "Review on hold",
   "nextAction": "Next action",
   "waitingFor": "After merge",
@@ -175,5 +179,13 @@
     "duplicate-field": "Keep one {{field}} entry in this section.",
     "invalid-value": "Check the value of {{field}}. Kiroku cannot use it.",
     "other": "Check the format and references for {{field}}. This entry needs review."
+  },
+  "conflictCount": "Conflicts · {{total}}",
+  "comparisonUnknown": "Check the build, phase and conditions before comparing these attempts.",
+  "pendingComparison": "Open the cited comparison to confirm that the evidence is available.",
+  "reuseGap": {
+    "identity": "The original result ID is missing or ambiguous.",
+    "scope": "No uncontested pass matches this case and phase on the earlier build.",
+    "comparison": "The comparison reference does not resolve to a local report."
   }
 }
