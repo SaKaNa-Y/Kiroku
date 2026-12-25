@@ -214,15 +214,7 @@ function QuickLook({
   )
 }
 
-export default function ImagePreview({
-  image,
-  size,
-  onDecoded,
-}: {
-  image: Raster
-  size: string
-  onDecoded: (success: boolean) => void
-}) {
+export default function ImagePreview({ image, size }: { image: Raster; size: string }) {
   const { t } = useTranslation()
   const thumbnail = useRef<HTMLImageElement>(null)
   // Browser dimensions include EXIF rotation. The file header describes encoded pixels.
@@ -241,7 +233,6 @@ export default function ImagePreview({
   }, [image, failed])
   function fail() {
     setFailed(true)
-    onDecoded(false)
   }
   function close() {
     setSrc('')
@@ -271,7 +262,6 @@ export default function ImagePreview({
               width: currentTarget.naturalWidth,
               height: currentTarget.naturalHeight,
             })
-            onDecoded(true)
           }}
           draggable={false}
         />

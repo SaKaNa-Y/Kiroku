@@ -87,13 +87,7 @@ function Original({
   )
 }
 
-function Preview({
-  preview,
-  onDecoded,
-}: {
-  preview: EvidencePreview
-  onDecoded: (success: boolean) => void
-}) {
+function Preview({ preview }: { preview: EvidencePreview }) {
   const { t, i18n } = useTranslation()
   const content = useRef<HTMLDivElement>(null)
   const positioned = useRef(false)
@@ -129,13 +123,7 @@ function Preview({
     )
   }
   if (preview.kind === 'image')
-    return (
-      <ImagePreview
-        image={preview}
-        size={fileSize(preview.size, i18n.language)}
-        onDecoded={onDecoded}
-      />
-    )
+    return <ImagePreview image={preview} size={fileSize(preview.size, i18n.language)} />
   if (preview.kind === 'source' || preview.kind === 'excerpt')
     return (
       <div className="evidence-source">
@@ -281,14 +269,7 @@ function Document({
         </div>
       )}
       <div key={unresolved ? 'missing' : reply.data.kind} className="document" tabIndex={0}>
-        <Preview
-          key={reply.data.kind === 'image' ? loadedView : 'text'}
-          preview={reply.data}
-          onDecoded={(success) => {
-            if (!whole && loadedView === viewId && !citation.fragment)
-              observe(citation.citationId, success)
-          }}
-        />
+        <Preview key={reply.data.kind === 'image' ? loadedView : 'text'} preview={reply.data} />
       </div>
     </>
   )

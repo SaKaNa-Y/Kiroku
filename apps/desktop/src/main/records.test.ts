@@ -344,7 +344,7 @@ it('identifies the compact conflict on preview B without selecting it as the tas
   })
 })
 
-it('ties a comparison to its own citation and to the original Calendar check', () => {
+function comparisonRecord(file: string) {
   const record = annotated(
     '001',
     'duplicate-reminder',
@@ -363,18 +363,37 @@ it('ties a comparison to its own citation and to the original Calendar check', (
         '',
         '- **Reuse** `build=preview-b`',
         '  - `covers=single` `from=reminder-a`',
-        '  - [Comparison](attachments/comparison.md)',
+        '  - [Comparison](attachments/' + file + ')',
       ].join('\n'),
   )
   expect(record.diagnostics).toEqual([])
   const citations = evidenceDirectory(record.recordRef, record.links)
-  const { cases, currentBuild } = projectReading(record, citations)
-  expect(currentBuild).toBe('local:preview-b')
-  expect(statusFor(cases[0], currentBuild)).toBe('noCheck')
-  expect(cases[0].reuses[0].pending).toBe(true)
-  expect(cases[0].reuses[0]).toMatchObject({
-    sourceLine: cases[0].attempts[0].line,
-    citationIds: [citations.find((c) => c.label === 'Comparison')?.citationId],
-  })
-  expect(statusFor(projectReading(record, []).cases[0], currentBuild)).toBe('noCheck')
-})
+  return { record, citations }
+}
+
+it.each(['comparison.log', 'comparison.png'])(
+  'keeps %s available without counting it as a comparison',
+  (file) => {
+    const { record, citations } = comparisonRecord(file)
+    expect(citations.find((c) => c.label === 'Comparison')?.name).toBe(file)
+    const { cases, currentBuild } = projectReading(record, citations)
+    expect(cases[0].reuses).toEqual([])
+    expect(cases[0].reuseGaps).toEqual([{ target: currentBuild, reason: 'comparison' }])
+  },
+)
+
+it.each(['comparison.md', 'comparison.MARKDOWN#scope'])(
+  'ties %s to its own citation and to the original Calendar check',
+  (file) => {
+    const { record, citations } = comparisonRecord(file)
+    const { cases, currentBuild } = projectReading(record, citations)
+    expect(currentBuild).toBe('local:preview-b')
+    expect(statusFor(cases[0], currentBuild)).toBe('noCheck')
+    expect(cases[0].reuses[0].pending).toBe(true)
+    expect(cases[0].reuses[0]).toMatchObject({
+      sourceLine: cases[0].attempts[0].line,
+      citationIds: [citations.find((c) => c.label === 'Comparison')?.citationId],
+    })
+    expect(statusFor(projectReading(record, []).cases[0], currentBuild)).toBe('noCheck')
+  },
+)

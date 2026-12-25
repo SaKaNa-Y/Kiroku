@@ -14,7 +14,7 @@ function prose(field: Field): ReadingText {
   return { text: field.description ?? '', line: field.at.line }
 }
 
-type CitationIds = (links: Citation[]) => string[]
+type CitationIds = (links: Citation[], kind?: 'comparison') => string[]
 
 function dispositions(result: Result, ids?: CitationIds): Attempt['dispositions'] {
   if (result.status !== 'failed' && result.status !== 'blocked') return []
@@ -160,10 +160,13 @@ function targets(record: RecordFacts) {
 
 export function projectReading(record: RecordFacts, citations: EvidenceCitation[] = []): Reading {
   const byStart = new Map(citations.map((item) => [item.start, item]))
-  const ids: CitationIds = (links) =>
+  const ids: CitationIds = (links, kind) =>
     links.flatMap(({ at }) => {
       const citation = byStart.get(at.start)
-      return citation?.end === at.end ? [citation.citationId] : []
+      if (!citation || citation.end !== at.end) return []
+      // Without an inline explanation, only a local Markdown report can justify reuse.
+      if (kind === 'comparison' && !/\.(md|markdown)$/i.test(citation.name)) return []
+      return [citation.citationId]
     })
   const cases = agreedCases(record)
   const { current, identify } = targets(record)
@@ -271,7 +274,7 @@ function projectReuse(
       gap('scope')
       continue
     }
-    const citationIds = ids(reuse.links)
+    const citationIds = ids(reuse.links, reuse.inline ? undefined : 'comparison')
     if (!reuse.inline && citationIds.length !== 1) {
       gap('comparison')
       continue
