@@ -51,6 +51,7 @@ async function setup(name = 'records') {
       }
     },
   }
+  const onRebuild = vi.fn()
   const hits: boolean[] = []
   const scan = async () => {
     hits.length = 0
@@ -62,7 +63,7 @@ async function setup(name = 'records') {
       new AbortController().signal,
       () => {},
       undefined,
-      new ParseCache(profile, worker, bindings),
+      new ParseCache(profile, worker, bindings, onRebuild),
     )
   }
   const accepted = async () => {
@@ -81,7 +82,7 @@ async function setup(name = 'records') {
       db.close()
     }
   }
-  return { folder, scan, accepted, worker, hits, sql, location, dbPath }
+  return { onRebuild, folder, scan, accepted, worker, hits, sql, location, dbPath }
 }
 
 function stable(value: ActiveCollection) {
@@ -204,6 +205,21 @@ it('rotates damaged or incompatible databases and keeps busy ones intact', async
     expect(stable(rebuilt)).toEqual(stable(original))
     expect(hits).toEqual(Array(8).fill(true))
   }
+})
+
+it('reports a rebuild after failed cleanup and keeps the new cache usable', async () => {
+  const { accepted, dbPath, worker, onRebuild, hits } = await setup()
+  await accepted()
+  expect(onRebuild).not.toHaveBeenCalled()
+  const old = dbPath()
+  await writeFile(old, 'broken')
+  const remove = vi.spyOn(worker, 'remove').mockRejectedValueOnce(new Error('busy'))
+  await accepted()
+  expect(onRebuild).toHaveBeenCalledAfter(remove)
+  expect(existsSync(old)).toBe(true)
+  expect(dbPath()).not.toBe(old)
+  await accepted()
+  expect(hits).toEqual(Array(8).fill(true))
 })
 
 it('removes only the retired directory and refuses a redirected path', async () => {

@@ -14,6 +14,7 @@ export class ParseCache {
     private readonly profile: string,
     private readonly worker: Pick<ParserWorker, 'parseFiles' | 'save' | 'remove'>,
     private readonly bindings: Bindings,
+    private readonly onRebuild?: () => void,
   ) {}
 
   async cleanup() {
@@ -52,13 +53,18 @@ export class ParseCache {
         const result = await worker.save({ location: { profile, key }, rows })
         if (result !== 'rebuild' || !live()) return
         const replacement = await bindings.rotateCacheKey(key)
-        if (replacement && live()) {
-          await worker.save({
-            location: { profile, key: replacement },
-            rows: complete,
-          })
+        if (!replacement) return
+        try {
+          if (live()) {
+            await worker.save({
+              location: { profile, key: replacement },
+              rows: complete,
+            })
+          }
+        } finally {
+          await this.cleanup()
+          this.onRebuild?.()
         }
-        await this.cleanup()
       },
     }
   }

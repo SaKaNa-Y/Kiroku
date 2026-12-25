@@ -63,6 +63,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'listRecords',
     'openEvidence',
     'getRecord',
+    'onCacheRebuilt',
     'onCollectionChanged',
     'onWatchStatus',
     'onImportProgress',

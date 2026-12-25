@@ -120,6 +120,7 @@ export function Workspace({ children }: { children: ReactNode }) {
     items: [],
     cleanupPending: false,
   })
+  const [disconnected, setDisconnected] = useState(false)
   const [unreadable, setUnreadable] = useState(false)
   const [uncertain, setUncertain] = useState(false)
   const [unsaved, setUnsaved] = useState<string>()
@@ -136,6 +137,10 @@ export function Workspace({ children }: { children: ReactNode }) {
   }
   useEffect(() => {
     void Promise.resolve().then(loadConnections)
+    return window.kiroku.onCacheRebuilt(() => {
+      setDisconnected(false)
+      void loadConnections()
+    })
   }, [])
   const [view, setView] = useState<CollectionView>()
   const [error, setError] = useState<Extract<OpenResult, { status: 'error' }>['error']>()
@@ -236,6 +241,7 @@ export function Workspace({ children }: { children: ReactNode }) {
         setWarning(undefined)
       }
       setUncertain(result.status === 'error' && result.error.code !== 'SAVE_FAILED')
+      setDisconnected(result.status === 'ok')
       setUnsaved(result.status === 'ok' ? undefined : id)
       await loadConnections()
     }
@@ -260,6 +266,7 @@ export function Workspace({ children }: { children: ReactNode }) {
       await loadConnections()
     if (result.status === 'ok') {
       setView(result.data)
+      setDisconnected(false)
       setSession((s) => s + 1)
       setWarning(undefined)
     } else if (result.status === 'error' && result.error.code !== 'IMPORT_CANCELED') {
@@ -305,7 +312,7 @@ export function Workspace({ children }: { children: ReactNode }) {
     </div>
   ) : connections.cleanupPending ? (
     <div className="connection-problem" role="status">
-      {t('cleanupPending')}
+      {disconnected && t('disconnected')} {t('cleanupPending')}
     </div>
   ) : null
   const action = importing ? (
