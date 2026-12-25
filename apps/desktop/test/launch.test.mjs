@@ -198,7 +198,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await open.and(page.locator(':enabled')).waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
   assert.equal(await page.locator('.totals').count(), 0)
-  await openDuplicates(open)
+  await openAndRecheck(open)
   await page.locator('.project-row').filter({ hasText: 'calendar' }).click()
   const badge = page.locator('.rows .hold')
   assert.equal(await badge.evaluate((el) => getComputedStyle(el).color), 'rgb(237, 182, 117)')
@@ -211,7 +211,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await searchProject.press('Enter')
   await badge.waitFor()
   assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'false')
-  await open.click()
+  await openAndRecheck(open)
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
   await calendar.waitFor()
   await page.getByText('calendar · 8 records').waitFor()
@@ -316,7 +316,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await report.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await openDuplicates(open)
+  await openAndRecheck(open)
   await checkDuplicateWarnings(page, examples)
   await open.click()
   await page.getByText('This collection has no projects.').waitFor()
@@ -1171,8 +1171,8 @@ async function checkPrintEvidence(page, resize, rows, examples) {
   await resize(920)
 }
 
-// Duplicate IDs cannot carry a selection across the watcher's initial recheck.
-async function openDuplicates(open) {
+// The initial recheck replaces DOM nodes and invalidates ambiguous selections.
+async function openAndRecheck(open) {
   await open.evaluate(
     (button) =>
       new Promise((resolve) => {
