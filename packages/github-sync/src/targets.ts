@@ -37,7 +37,7 @@ export function targetResolver(host = 'github.com') {
       !Number.isSafeInteger(Number(ref.number)) ||
       typeof ref.repo.owner !== 'string' ||
       typeof ref.repo.name !== 'string' ||
-      !/^[a-z0-9-]+$/i.test(ref.repo.owner) ||
+      !/^[a-z0-9_-]+$/i.test(ref.repo.owner) ||
       !/^[a-z0-9_.-]+$/i.test(ref.repo.name) ||
       ref.repo.name === '.' ||
       ref.repo.name === '..'

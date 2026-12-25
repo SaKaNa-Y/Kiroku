@@ -7,11 +7,11 @@ import { createGitHubSync } from '@kiroku/github-sync'
 
 const pr = 'https://github.com/example/calendar/pull/42'
 const issue = 'https://github.com/example/calendar/issues/42'
-const provider: RequestProvider = {
+const provider = {
   async request() {
     return { data: {}, status: 200, headers: new Headers() }
   },
-}
+} satisfies RequestProvider
 const checkedAt = new Date('2026-01-01T00:00:00Z')
 const data = {
   title: 'Calendar',
@@ -38,7 +38,7 @@ test('maps reordered results back to each input and reads one copy of each targe
     )
     return [
       { ref: refs[1], ok: false, error: { code: 'not_found', message: 'Missing issue.' } },
-      { ref: { ...refs[0], kind: 'pull_request' }, ok: true, data },
+      { input: pr, ref: { ...refs[0], kind: 'pull_request' }, ok: true, data },
     ]
   })
   const link = new URL(pr + '/files#diff-123')
@@ -57,6 +57,32 @@ test('maps reordered results back to each input and reads one copy of each targe
     ['issue', 'invalid'],
   )
   assert.equal(results[2].input, link)
+})
+
+test('reads managed user repositories once across links and refs', async () => {
+  const forge = github({ readOnly: true })
+  const url = 'https://github.com/Alice_acme/calendar/issues/42'
+  const ref = forge.parseUrl(url)!.thread!
+  const owners: string[] = []
+  const client = createGitHubSync({ provider: forge }, async (_, refs) => {
+    owners.push(...refs.map((target) => target.repo.owner))
+    return []
+  })
+  const results = await client.fetch([url, new URL(url), ref])
+  assert.deepEqual(owners, ['alice_acme'])
+  assert.deepEqual(
+    results.map((result) => result.ref?.repo.owner),
+    ['alice_acme', 'alice_acme', 'alice_acme'],
+  )
+})
+
+test('preserves a forge passed through the request provider interface', () => {
+  const forge = github({ readOnly: true })
+  const transport: RequestProvider = forge
+  const client = createGitHubSync({ provider: transport }, async () => [])
+  // @ts-expect-error A request provider can also be a GitHub forge.
+  client.forge satisfies undefined
+  assert.equal(client.forge, forge)
 })
 
 test('keeps scalar and singleton array results distinct', async () => {

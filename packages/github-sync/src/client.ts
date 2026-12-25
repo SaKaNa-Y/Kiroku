@@ -97,7 +97,7 @@ export function createGitHubSync(options: SyncOptions, read: Reader): GitHubSync
           ok: false,
           error: { code: 'provider_error', message: 'Missing result for this target.' },
         }
-      return { input, ...outcome }
+      return { ...outcome, input }
     })
     return Array.isArray(input) ? results : results[0]
   }

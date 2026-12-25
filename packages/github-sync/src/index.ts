@@ -71,9 +71,15 @@ export interface GitHubSync<Forge extends GitHubProvider | undefined = GitHubPro
   fetch(targets: readonly GitHubTarget[], options?: BaseOptions): Promise<SyncResult[]>
 }
 
-/** A supplied forge keeps its own type. A request-only provider exposes no forge. */
+// A provider typed as RequestProvider can still be a full GitHub client at runtime.
+type ForgeFor<P> = P extends GitHubProvider
+  ? P
+  : GitHubProvider extends P
+    ? GitHubProvider | undefined
+    : undefined
+
 export type ClientFor<Options extends SyncOptions> = Options extends { token: string }
   ? GitHubSync<GitHubProvider>
-  : Options extends { provider: infer P extends GitHubProvider }
-    ? GitHubSync<P>
+  : Options extends { provider: infer P }
+    ? GitHubSync<ForgeFor<P>>
     : GitHubSync<undefined>
