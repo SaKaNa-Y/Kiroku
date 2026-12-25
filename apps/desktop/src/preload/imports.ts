@@ -43,6 +43,24 @@ export function importBridge(
     listRecords: (...args) => invoke('listRecords', ...args),
     openEvidence: (...args) => invoke('openEvidence', ...args),
     getRecord: (...args) => invoke('getRecord', ...args),
+    onCollectionChanged(listener) {
+      const forward = (_event: IpcRendererEvent, { viewId }: { viewId: string }) =>
+        listener({ viewId })
+      ipc.on(channels.changed, forward)
+      return () => {
+        ipc.removeListener(channels.changed, forward)
+      }
+    },
+    onWatchStatus(listener) {
+      const forward = (
+        _event: IpcRendererEvent,
+        { viewId, failed }: { viewId: string; failed: boolean | 'revoked' },
+      ) => listener({ viewId, failed })
+      ipc.on(channels.watchStatus, forward)
+      return () => {
+        ipc.removeListener(channels.watchStatus, forward)
+      }
+    },
     onImportProgress(listener) {
       const forward = (_event: IpcRendererEvent, update: ImportProgress) => {
         if (active && update.importId === active) listener(update)

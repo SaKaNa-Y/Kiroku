@@ -1,4 +1,6 @@
 import { projectOutline } from '../shared/records/outline'
+import type { CollectionWatch } from './watch'
+import { setTimeout as delay } from 'node:timers/promises'
 import type {
   ImportProgress,
   OpenResult,
@@ -51,17 +53,18 @@ function summary(record: RecordFacts): RecordSummary {
 // A stable directory can contain a different collection after a branch switch.
 async function verifySource(active: ActiveCollection) {
   const { text, digest } = await readSourceFile(active.root, 'records.json')
-  if (digest === active.manifestDigest) return
-  declaration(
+  if (digest === active.manifestDigest) return active.view.projects
+  return declaration(
     text,
     { root: active.view.report.root, ignored: [], diagnostics: [] },
     active.view.collection.sourceId,
-  )
+  ).projects
 }
 
 // A workspace belongs to one window. Navigation revokes the document's grant.
 export class Workspace {
   current?: ActiveCollection
+  watch?: CollectionWatch
   private task?: { id: string; controller: AbortController; scanning: boolean }
 
   constructor(
@@ -82,10 +85,13 @@ export class Workspace {
     id: string,
     viewId: string,
     notify: (progress: ImportProgress) => void,
+    retryWatch = false,
   ): Promise<RefreshResult> {
     const active = this.current
     if (!active || active.view.viewId !== viewId) return stale
     const result = await this.run(id, active, notify)
+    if (retryWatch && result.status === 'ok' && this.current?.view === result.data)
+      this.watch?.retry()
     return result.status === 'canceled' ? stopped : result
   }
 
@@ -98,6 +104,8 @@ export class Workspace {
     const task = { id, controller: new AbortController(), scanning: false }
     this.task = task
     const { signal } = task.controller
+    const refreshing = typeof source !== 'function'
+    let revision = this.watch?.begin(refreshing)
     try {
       const path = typeof source === 'function' ? await source() : source.root.path
       if (signal.aborted) return stopped
@@ -119,7 +127,28 @@ export class Workspace {
         )
       })
       const expected = typeof source === 'function' ? undefined : source.view.collection.sourceId
-      const candidate = await importCollection(root, this.parse, signal, send, expected)
+      const scan = () => importCollection(root, this.parse, signal, send, expected)
+      let candidate: ActiveCollection
+      for (let attempt = 0; ; attempt++) {
+        try {
+          candidate = await scan()
+          if (!refreshing || revision === undefined || !this.watch?.changedSince(revision)) break
+          if (attempt)
+            throw new ImportFailure(candidate.view.report, { code: 'SOURCE_CHANGED', file: '.' })
+        } catch (error) {
+          if (
+            attempt ||
+            !refreshing ||
+            !this.watch ||
+            !(error instanceof ImportFailure) ||
+            error instanceof SourceMismatch
+          )
+            throw error
+        }
+        await delay(500, undefined, { signal })
+        revision = this.watch?.consume()
+        send({ stage: 'scanning' })
+      }
       // Cancellation and publication run in the same event loop. Do not await here.
       if (signal.aborted || this.task !== task) return stopped
       if (typeof source !== 'function' && this.current !== source)
@@ -128,6 +157,7 @@ export class Workspace {
           { code: 'SOURCE_CHANGED', file: 'records.json', field: 'id' },
         )
       this.current = candidate
+      this.watch?.publish(candidate, !refreshing)
       return { status: 'ok', data: candidate.view }
     } catch (error) {
       let failure = error instanceof ImportFailure ? error : undefined
@@ -135,7 +165,9 @@ export class Workspace {
         // Cancellation retains the screen, but must not retain a different source's grant.
         if (!(failure instanceof SourceMismatch) && failure?.message !== 'ROOT_UNAVAILABLE') {
           try {
-            await verifySource(source)
+            const projects = await verifySource(source)
+            if (!signal.aborted && this.current === source)
+              this.watch?.follow(projects.map((p) => p.path))
           } catch (check) {
             if (check instanceof SourceMismatch) failure = check
           }
@@ -147,7 +179,10 @@ export class Workspace {
           failure?.message === 'ROOT_UNAVAILABLE' ||
           !(await verifyRoot(source.root).catch(() => undefined))
         ) {
-          if (this.current === source) this.current = undefined
+          if (this.current === source) {
+            this.current = undefined
+            this.watch?.revoke()
+          }
           if (!(failure instanceof SourceMismatch))
             failure = new ImportFailure(
               { root: source.view.report.root, ignored: [], diagnostics: [] },
@@ -160,7 +195,11 @@ export class Workspace {
         return { status: 'error', error: { code: 'IMPORT_FAILED', report: failure.report } }
       return { status: 'error', error: { code: 'INTERNAL' } }
     } finally {
-      if (this.task === task) this.task = undefined
+      if (this.task === task) {
+        this.task = undefined
+        if (!this.current) this.watch?.close()
+        else this.watch?.finish()
+      }
     }
   }
 
@@ -170,7 +209,10 @@ export class Workspace {
       await verifySource(active)
       return this.current === active
     } catch (error) {
-      if (error instanceof SourceMismatch && this.current === active) this.current = undefined
+      if (error instanceof SourceMismatch && this.current === active) {
+        this.current = undefined
+        this.watch?.revoke()
+      }
       return false
     }
   }
@@ -286,11 +328,13 @@ export class Workspace {
   cancel(id: string) {
     if (!this.task?.scanning || this.task.id !== id || this.task.controller.signal.aborted)
       return false
+    this.watch?.consume()
     this.task.controller.abort()
     return true
   }
 
   reset() {
+    this.watch?.close()
     this.task?.controller.abort()
     this.task = undefined
     this.current = undefined

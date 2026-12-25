@@ -58,6 +58,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'listRecords',
     'openEvidence',
     'getRecord',
+    'onCollectionChanged',
+    'onWatchStatus',
     'onImportProgress',
   ])
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
@@ -196,7 +198,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await open.and(page.locator(':enabled')).waitFor()
   assert.equal(await page.getByRole('alert').count(), 0)
   assert.equal(await page.locator('.totals').count(), 0)
-  await open.click()
+  await openAndRecheck(open)
   await page.locator('.project-row').filter({ hasText: 'calendar' }).click()
   const badge = page.locator('.rows .hold')
   assert.equal(await badge.evaluate((el) => getComputedStyle(el).color), 'rgb(237, 182, 117)')
@@ -209,7 +211,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await searchProject.press('Enter')
   await badge.waitFor()
   assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'false')
-  await open.click()
+  await openAndRecheck(open)
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
   await calendar.waitFor()
   await page.getByText('calendar · 8 records').waitFor()
@@ -301,6 +303,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     .waitFor()
   assert.equal(await calendar.isVisible(), true)
   assert.equal(await body.isVisible(), true)
+  await refreshFromAnotherFile(page, examples)
+  assert.match(await page.getByRole('alert').innerText(), /version 2.*version 1/)
   await rows.first().click()
   await writeFile(
     join(examples, 'records/calendar/findings/002-lost-scroll-position/record.md'),
@@ -312,7 +316,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await report.click()
   await page.getByText('example-workspace', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await open.click()
+  await openAndRecheck(open)
   await checkDuplicateWarnings(page, examples)
   await open.click()
   await page.getByText('This collection has no projects.').waitFor()
@@ -608,7 +612,7 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
     await reading.locator('.implementation').innerText(),
     /Page header change.*Time zone label change/s,
   )
-  await checkPrintEvidence(page, resize, rows)
+  await checkPrintEvidence(page, resize, rows, examples)
   await rows.filter({ hasText: '005' }).click()
   await reading
     .locator('.checks > summary')
@@ -660,6 +664,18 @@ async function checkVerification(page, resize, rows, sidebar, examples) {
   await sidebar.getByRole('button', { name: /Findings/ }).click()
 }
 
+// Wait for the new detail, not just the start of a scan.
+async function refreshFromAnotherFile(page, examples) {
+  const citation = page.locator('article [data-citation]').first()
+  const before = await citation.getAttribute('data-citation')
+  const file = join(examples, 'records/calendar/evidence/travel/README.md')
+  await writeFile(file, (await readFile(file, 'utf8')) + '\n')
+  await page.waitForFunction((id) => {
+    const next = document.querySelector('article [data-citation]')?.dataset.citation
+    return next && next !== id
+  }, before)
+}
+
 async function checkRefresh(page, examples, agenda, sidebar, resize, application) {
   const manifest = join(examples, 'records/records.json')
   const dir = join(examples, 'records/calendar/findings/002-lost-scroll-position')
@@ -677,6 +693,36 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   await page.locator('.case-row').last().click()
   await attempts.last().locator('.inspect').click()
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
+  await marked.waitFor()
+  // A replaced attachment must update the open passage without a manual refresh.
+  await writeFile(
+    report + '.tmp',
+    markdown.replace('## Review note', 'Outside the citation.\n\n## Review note') +
+      '\nExternal save.\n' +
+      '\nExtra content.\n'.repeat(100),
+  )
+  await rename(report + '.tmp', report)
+  await preview
+    .getByText(/External save/)
+    .first()
+    .waitFor()
+  await marked.waitFor()
+  assert.equal(await refresh.getAttribute('data-success'), 'false')
+  assert.equal(await preview.getByText('Outside the citation.').getAttribute('data-cited'), null)
+  const attachment = preview.locator('.document')
+  const position = await attachment.evaluate((el) => {
+    el.scrollTop = 1300
+    return el.scrollTop
+  })
+  assert.ok(position > 1000)
+  await refreshFromAnotherFile(page, examples)
+  await preview.locator('.evidence-tools').filter({ hasText: 'Review note' }).waitFor()
+  assert.equal(await attachment.evaluate((el) => el.scrollTop), position)
+  await writeFile(report, markdown)
+  await preview
+    .getByText(/External save/)
+    .first()
+    .waitFor({ state: 'hidden' })
   await marked.waitFor()
   // Hold only the next parser batch until the main process accepts cancellation.
   // The real IPC handler, scan, parser and publication checks still run.
@@ -707,7 +753,7 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   const cancelVisible = await refresh.evaluate(
     (button) =>
       new Promise((resolve) => {
-        const controls = button.parentElement
+        const controls = button.closest('.refresh-controls')
         const observer = new MutationObserver(() => {
           const cancel = controls.querySelector('button[title="Cancel"]')
           if (cancel) {
@@ -837,7 +883,8 @@ async function checkFieldWarnings(page, examples, rows) {
     file,
     original
       .replace('covers=single', 'covers=recurring')
-      .replace('- **Assessment**', '\n**Assessment**'),
+      .replace('- **Assessment**', '\n**Assessment**') +
+      '\n[Report](../../evidence/travel/README.md)\n',
   )
   await refresh.click()
   await page.locator('.refresh-controls [data-success=true]').waitFor()
@@ -852,6 +899,8 @@ async function checkFieldWarnings(page, examples, rows) {
   const warning = page.locator('.field-warning').filter({ hasText: 'recurring' })
   await warning.getByRole('button').click()
   const source = page.locator('.warning-source')
+  assert.match(await source.locator('mark').innerText(), /covers=recurring/)
+  await refreshFromAnotherFile(page, examples)
   assert.match(await source.locator('mark').innerText(), /covers=recurring/)
   const copied = await source.locator('pre').evaluate((el) => {
     const selection = window.getSelection()
@@ -1030,7 +1079,7 @@ async function checkComparison(page, examples, rows) {
   assert.match(await row.innerText(), /Review on hold/)
 }
 
-async function checkPrintEvidence(page, resize, rows) {
+async function checkPrintEvidence(page, resize, rows, examples) {
   await resize(1320)
   const article = page.locator('article')
   const actions = article.locator('.next-action')
@@ -1042,6 +1091,16 @@ async function checkPrintEvidence(page, resize, rows) {
     await delivery.getByRole('button', { name: label, exact: true }).click()
     await article.locator('.prose h2[data-marked]').filter({ hasText: label }).waitFor()
   }
+  const print = join(examples, 'records/calendar/improvements/004-print-time-zone/record.md')
+  const original = await readFile(print, 'utf8')
+  await writeFile(print, original.replace('## Time zone label change', '## Renamed label'))
+  await article.locator('.section-warning').filter({ hasText: 'time-zone-label-change' }).waitFor()
+  await writeFile(print, original)
+  await article
+    .locator('.prose h2[data-marked]')
+    .filter({ hasText: 'Time zone label change' })
+    .waitFor()
+  assert.equal(await article.locator('.section-warning').count(), 0)
   await delivery.locator('summary').click()
   const background = article.locator('details.background')
   await background.locator('summary').click()
@@ -1092,12 +1151,42 @@ async function checkPrintEvidence(page, resize, rows) {
   await related.getByRole('button', { name: 'print check', exact: true }).click()
   await article.locator('h2[data-marked]').filter({ hasText: 'Calendar print build C' }).waitFor()
   assert.match(await article.locator('header').innerText(), /Resolved/)
+  await article.evaluate((el) => {
+    el.scrollTop = 0
+  })
+  const archive = join(examples, 'records/calendar/archive/007-last-day/record.md')
+  const previous = await readFile(archive, 'utf8')
+  await writeFile(archive, previous + '\nUpdated footer.\n')
+  await article.locator('.prose').getByText('Updated footer.', { exact: true }).waitFor()
+  assert.equal(await article.evaluate((el) => el.scrollTop), 0)
+  await writeFile(archive, previous.replace('## Calendar print build C', '## Renamed build'))
+  await article.locator('.section-warning').waitFor()
+  await writeFile(archive, previous)
+  await article.locator('.section-warning').waitFor({ state: 'detached' })
   await page
     .getByRole('navigation')
     .getByRole('button', { name: /Improvements/ })
     .click()
   await rows.filter({ hasText: '004' }).click()
   await resize(920)
+}
+
+// The initial recheck replaces DOM nodes and invalidates ambiguous selections.
+async function openAndRecheck(open) {
+  await open.evaluate(
+    (button) =>
+      new Promise((resolve) => {
+        let first
+        const unsubscribe = window.kiroku.onWatchStatus(({ viewId, failed }) => {
+          if (failed) return
+          first ??= viewId
+          if (viewId === first) return
+          unsubscribe()
+          resolve()
+        })
+        button.click()
+      }),
+  )
 }
 
 async function checkDuplicateWarnings(page, examples) {

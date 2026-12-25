@@ -120,7 +120,13 @@ export default function RecordView({
         waiting && t('waitingFor') + ' · ' + waiting.text,
       ]
 
+  const activeHeading = useRef<string | undefined>(undefined)
+  function clearHeading() {
+    activeHeading.current = undefined
+    setMissing(undefined)
+  }
   function reveal(item: EvidenceCitation) {
+    clearHeading()
     setPendingReveal(item)
     setTarget(item)
     setShowEvidence(false)
@@ -143,23 +149,28 @@ export default function RecordView({
     link.scrollIntoView({ block: 'center' })
   }, [showEvidence, pendingReveal])
   const headingTarget = useCallback(
-    (fragment: string) => {
+    (fragment: string, navigate = true) => {
+      activeHeading.current = fragment
       const heading = findHeading(detail.text, fragment)
       const element =
         heading && original.current?.querySelector<HTMLElement>(`[data-heading="${heading.start}"]`)
       setMissing(element ? undefined : fragment)
-      if (!element) return
       marked.current?.removeAttribute('data-marked')
+      if (!element) return
       marked.current = element
       element.dataset.marked = 'true'
       element.tabIndex = -1
+      if (!navigate) return
       element.focus({ preventScroll: true })
       element.scrollIntoView({ block: 'center' })
     },
     [detail.text],
   )
+  const visited = useRef<string | undefined>(undefined)
   useLayoutEffect(() => {
-    if (fragment) headingTarget(fragment)
+    if (fragment && fragment !== visited.current) headingTarget(fragment)
+    else if (activeHeading.current) headingTarget(activeHeading.current, false)
+    visited.current = fragment
   }, [fragment, headingTarget])
 
   function jump(target: HTMLElement | null) {
@@ -167,6 +178,7 @@ export default function RecordView({
     target?.scrollIntoView({ block: 'start' })
   }
   function source(line?: number) {
+    clearHeading()
     const target = original.current?.querySelector<HTMLElement>(`[data-line="${line}"]`)
     marked.current?.removeAttribute('data-marked')
     if (target) {

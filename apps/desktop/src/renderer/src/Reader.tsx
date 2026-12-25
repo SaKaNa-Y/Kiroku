@@ -150,9 +150,10 @@ export function Reader({
     })
     return () => {
       current = false
-      window.clearTimeout(timer.current)
     }
   }, [viewId, projectId])
+  // A refreshed view does not end the pending sidebar hover.
+  useEffect(() => () => window.clearTimeout(timer.current), [projectId])
   function reveal(open: boolean, delay = 0) {
     window.clearTimeout(timer.current)
     if (delay) timer.current = window.setTimeout(() => setPeek(open), delay)

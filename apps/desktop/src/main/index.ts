@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import '@kiroku/github-sync'
-import { app, BrowserWindow, dialog, session } from 'electron'
+import { CollectionWatch } from './watch'
+import { channels } from '../shared/bridge'
+import { app, powerMonitor, BrowserWindow, dialog, session } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
 import { registerImports } from './ipc'
@@ -55,12 +57,24 @@ function createWindow() {
     (batch) => parser.parse(batch),
     (text, fragment) => parser.locate(text, fragment),
   )
+  workspace.watch = new CollectionWatch((viewId, failed) => {
+    if (contents.isDestroyed()) return
+    const frame = contents.mainFrame
+    if (frame.detached || frame.url !== entry.href) return
+    if (failed === undefined) frame.send(channels.changed, { viewId })
+    else frame.send(channels.watchStatus, { viewId, failed })
+  })
+  const resume = () => workspace.watch?.changed()
+  powerMonitor.on('resume', resume)
+  contents.once('destroyed', () => {
+    powerMonitor.off('resume', resume)
+  })
   registerImports(contents, entry.href, workspace, async () => {
     const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
     return result.canceled ? undefined : result.filePaths[0]
   })
   contents.once('destroyed', () => {
-    void parser.close()
+    void workspace.watch?.close().then(() => parser.close())
   })
   contents.setWindowOpenHandler(() => ({ action: 'deny' }))
   contents.on('will-navigate', (event) => event.preventDefault())

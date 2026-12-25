@@ -9,6 +9,8 @@ interface Props {
   failure?: Extract<RefreshResult, { status: 'error' }>['error']
   diagnostics: ReactNode
   unavailable: boolean
+  watchFailed: boolean
+  retryWatch: () => void
   pending: boolean
   disabled: boolean
   canceling: boolean
@@ -23,6 +25,8 @@ export default function Refresh({
   unavailable,
   failure,
   diagnostics,
+  watchFailed,
+  retryWatch,
   pending,
   disabled,
   canceling,
@@ -92,22 +96,49 @@ export default function Refresh({
                   : ''}
         </span>
       )}
-      <Button
-        aria-label={label}
-        title={label}
-        disabled={disabled || unavailable}
-        onClick={refresh}
-        data-success={success}
-      >
-        <span
-          aria-hidden="true"
-          className={
-            'icon ' +
-            (success ? 'i-lucide-check' : 'i-lucide-refresh-cw') +
-            (pending ? ' rotating' : '')
-          }
-        />
-      </Button>
+      <div className="refresh-action">
+        {watchFailed && (
+          <Popover.Root>
+            <Popover.Trigger
+              className="watch-badge"
+              title={t('watchStopped')}
+              aria-label={t('watchStopped')}
+            >
+              <span aria-hidden="true">!</span>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner align="end" sideOffset={12}>
+                <Popover.Popup className="refresh-problem">
+                  <Popover.Title>{t('watchStopped')}</Popover.Title>
+                  <Popover.Description>{t('watchExplanation')}</Popover.Description>
+                  <Popover.Close onClick={retryWatch} disabled={disabled}>
+                    {t('watchRetry')}
+                  </Popover.Close>
+                  <Popover.Close onClick={refresh} disabled={disabled}>
+                    {t('refreshNow')}
+                  </Popover.Close>
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+        <Button
+          aria-label={label}
+          title={label}
+          disabled={disabled || unavailable}
+          onClick={refresh}
+          data-success={success}
+        >
+          <span
+            aria-hidden="true"
+            className={
+              'icon ' +
+              (success ? 'i-lucide-check' : 'i-lucide-refresh-cw') +
+              (pending ? ' rotating' : '')
+            }
+          />
+        </Button>
+      </div>
       {pending && (
         <Button
           title={canceling ? t('canceling') : t('cancel')}

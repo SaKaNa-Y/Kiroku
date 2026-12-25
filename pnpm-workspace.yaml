@@ -11,6 +11,7 @@ allowBuilds:
 
 catalogs:
   desktop:
+    chokidar: 6.0.1
     electron: 45.8.2
     electron-vite: 6.0.0
     node-addon-api: 8.9.2
