@@ -244,7 +244,9 @@ export function Projects({
       viewId={view.viewId}
       projectId={selected.projectId}
       projectPath={selected.path}
-      initialDuplicate={duplicate?.projectId === selected.projectId ? duplicate.record : undefined}
+      initialDuplicate={
+        duplicate?.projectId === selected.projectId ? duplicate.record : view.initialRecord
+      }
       switchProject={(item) => {
         setDuplicate(item)
         setSelected(projects.find((p) => p.projectId === item.projectId))
