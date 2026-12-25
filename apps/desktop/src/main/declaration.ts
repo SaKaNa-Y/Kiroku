@@ -12,6 +12,9 @@ export class ImportFailure extends Error {
   }
 }
 
+// A refresh must never retry a different source as if it were a partial save.
+export class SourceMismatch extends ImportFailure {}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -85,10 +88,12 @@ function parseJson(text: string, report: ImportReport): unknown {
   }
 }
 
-export function declaration(text: string, report: ImportReport) {
+export function declaration(text: string, report: ImportReport, expectedSourceId?: string) {
   const file = 'records.json'
   const data = parseJson(text, report)
   if (!isObject(data)) throw new ImportFailure(report, { code: 'INVALID_DECLARATION', file })
+  if (expectedSourceId !== undefined && isId(data.id) && data.id !== expectedSourceId)
+    throw new SourceMismatch(report, { code: 'SOURCE_CHANGED', file, field: 'id' })
   if (data.type !== 'records')
     throw new ImportFailure(report, { code: 'WRONG_TYPE', file, field: 'type' })
   report.type = 'records'

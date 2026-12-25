@@ -11,13 +11,14 @@ import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { isReferenceReason } from '../shared/bridge'
 import { resolveInventory } from '../shared/records/inventory'
-import { declaration, ImportFailure } from './declaration'
+import { declaration, ImportFailure, SourceMismatch } from './declaration'
 import { directoryChain, listDirectory, readSourceFile } from './source'
 
 export type ParseBatch = (batch: RecordInput[]) => Promise<RecordFacts[]>
 
 export interface ActiveCollection {
   root: SourceRoot
+  manifestDigest: string
   view: CollectionView
   inventory: ReturnType<typeof resolveInventory>
   files: Map<string, { path: string; digest: string; size: number; citations?: EvidenceCitation[] }>
@@ -140,6 +141,7 @@ async function scan(
   parse: ParseBatch,
   signal: AbortSignal,
   send: (progress: Progress) => void,
+  expectedSourceId?: string,
 ): Promise<ActiveCollection> {
   const report: ImportReport = { root: basename(root.path), diagnostics: [], ignored: [] }
   const read = async (file: string, observation: Observation = 'known') => {
@@ -155,7 +157,7 @@ async function scan(
     }
   }
   const manifest = await read('records.json', 'initial')
-  const { sourceId, projects } = declaration(manifest.text, report)
+  const { sourceId, projects } = declaration(manifest.text, report, expectedSourceId)
   // Missing or skipped items can change even when the primary records do not.
   // Publish the observations from the final scan and keep first-pass failures.
   const initial = { ...report, diagnostics: [...report.diagnostics], ignored: [] }
@@ -233,10 +235,27 @@ async function scan(
   }
 
   // Recheck the primary paths and bytes after parsing. Equal totals cannot detect a rename.
-  const rechecked = await read('records.json')
-  if (rechecked.digest !== manifest.digest || rechecked.identity !== manifest.identity)
-    throw new ImportFailure(report, { code: 'SOURCE_CHANGED', file: 'records.json' })
-  const current = await discover(root, projects, report, signal, rechecked.identity, 'known')
+  async function recheckManifest() {
+    const rechecked = await read('records.json')
+    if (rechecked.digest !== manifest.digest || rechecked.identity !== manifest.identity) {
+      // This may be the final pass. Revoke a different source immediately,
+      // while a partial save of the same declaration remains retryable.
+      if (expectedSourceId !== undefined) {
+        try {
+          declaration(
+            rechecked.text,
+            { root: report.root, diagnostics: [], ignored: [] },
+            expectedSourceId,
+          )
+        } catch (error) {
+          if (!(error instanceof ImportFailure) || error instanceof SourceMismatch) throw error
+        }
+      }
+      throw new ImportFailure(report, { code: 'SOURCE_CHANGED', file: 'records.json' })
+    }
+  }
+  await recheckManifest()
+  const current = await discover(root, projects, report, signal, manifest.identity, 'known')
   if (current.length !== total || current.some(({ path }, i) => path !== discovered[i].path))
     throw new ImportFailure(report, { code: 'SOURCE_CHANGED', file: '.' })
   const indexed = Array.from(files.values())
@@ -248,6 +267,8 @@ async function scan(
       }),
     )
   }
+  // Directory and primary-file checks can span a branch switch.
+  if (expectedSourceId !== undefined) await recheckManifest()
   signal.throwIfAborted()
   report.counts = counts
   const view = {
@@ -259,7 +280,7 @@ async function scan(
     })),
     report,
   }
-  return { root, view, inventory, files }
+  return { root, manifestDigest: manifest.digest, view, inventory, files }
 }
 
 export async function importCollection(
@@ -267,13 +288,19 @@ export async function importCollection(
   parse: ParseBatch,
   signal: AbortSignal,
   send: (progress: Progress) => void,
+  expectedSourceId?: string,
 ) {
   try {
-    return await scan(root, parse, signal, send)
+    return await scan(root, parse, signal, send, expectedSourceId)
   } catch (error) {
     signal.throwIfAborted()
-    if (!(error instanceof ImportFailure) || error.message !== 'SOURCE_CHANGED') throw error
+    if (
+      error instanceof SourceMismatch ||
+      !(error instanceof ImportFailure) ||
+      error.message !== 'SOURCE_CHANGED'
+    )
+      throw error
     send({ stage: 'scanning' })
-    return scan(root, parse, signal, send)
+    return scan(root, parse, signal, send, expectedSourceId)
   }
 }

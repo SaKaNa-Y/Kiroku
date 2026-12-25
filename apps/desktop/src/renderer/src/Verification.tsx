@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Attempt, Reading, VerificationCase } from '../../shared/bridge'
+import { restoreItem, sameAttempt } from './restore'
 import { useRef, useState } from 'react'
 import { Button } from '@base-ui/react/button'
 import { Tabs } from '@base-ui/react/tabs'
@@ -82,6 +83,18 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
   const [details, setDetails] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const { attempts } = row
+  const [previous, setPrevious] = useState(attempts)
+  if (previous !== attempts) {
+    setPrevious(attempts)
+    if (selected >= 0 && previous[selected]) {
+      const match = restoreItem(previous, attempts, previous[selected], sameAttempt)
+      if (match) setSelected(attempts.indexOf(match))
+      else {
+        setSelected(-1)
+        setDetails(false)
+      }
+    }
+  }
   const names = new Set<string>()
   const repeated = new Set<string>()
   for (const { name } of attempts) {
@@ -167,6 +180,11 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
             }
           }}
         >
+          {selected === -1 && (
+            <p className="attempt-lost" role="status">
+              {t('lostAttempt')}
+            </p>
+          )}
           {details ? (
             <Tabs.Root value={selected} onValueChange={(value) => setSelected(Number(value))}>
               <div className="attempt-heading">
@@ -242,7 +260,14 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
 export default function Verification(props: Props) {
   const { t } = useTranslation()
   const { cases, builds, currentBuild } = props.reading
-  const [target, setTarget] = useState(currentBuild)
+  const [historical, setHistorical] = useState<string>()
+  const [selection, setSelection] = useState(0)
+  function changeBuild(id?: string) {
+    setHistorical(id)
+    setSelection((n) => n + 1)
+  }
+  const target = builds.some((b) => b.id === historical) ? historical : currentBuild
+  if (historical && (target !== historical || target === currentBuild)) setHistorical(undefined)
   const active = builds.find((b) => b.id === target)
   function progress(id: string) {
     const summary = t('confirmedCases', {
@@ -267,7 +292,7 @@ export default function Verification(props: Props) {
         </div>
       )}
       {target !== currentBuild && (
-        <Button className="build-link" onClick={() => setTarget(currentBuild)}>
+        <Button className="build-link" onClick={() => changeBuild()}>
           {t('returnTarget')}
         </Button>
       )}
@@ -278,15 +303,20 @@ export default function Verification(props: Props) {
             cases.flatMap((c) => c.attempts.filter((a) => a.build === build.id).map((a) => a.day)),
           )
           return (
-            <Button className="build-link" key={build.id} onClick={() => setTarget(build.id)}>
+            <Button className="build-link" key={build.id} onClick={() => changeBuild(build.id)}>
               {t('inspectBuild', { build: build.label })} · {[...days].join(', ')} ·{' '}
               {progress(build.id)}
             </Button>
           )
         })}
-      <div key={target}>
+      <div key={selection}>
         {cases.map((row) => (
-          <CaseRow key={row.line} row={row} target={target} {...props} />
+          <CaseRow
+            key={JSON.stringify([row.decisionId, row.id])}
+            row={row}
+            target={target}
+            {...props}
+          />
         ))}
       </div>
     </div>

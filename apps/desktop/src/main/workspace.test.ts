@@ -110,6 +110,7 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
   ).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
   for (const [channel, request] of [
     [channels.openCollection, input],
+    [channels.refreshCollection, { ...input, viewId }],
     [channels.openEvidence, evidence],
     [channels.cancelImport, input],
     [channels.listRecords, { viewId, projectId: 'calendar' }],

@@ -45,17 +45,21 @@ function Status({ record }: { record: RecordSummary }) {
 
 function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
   const { t } = useTranslation()
-  const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['getRecord']>>>()
+  const [snapshot, setResult] = useState<{
+    viewId: string
+    record: RecordSummary
+    reply: Awaited<ReturnType<ReaderApi['getRecord']>>
+  }>()
   const { recordRef } = record
   useEffect(() => {
     let current = true
     void window.kiroku.getRecord({ viewId, recordRef }).then((reply) => {
-      if (current) setResult(reply)
+      if (current) setResult({ viewId, record, reply })
     })
     return () => {
       current = false
     }
-  }, [viewId, recordRef])
+  }, [viewId, recordRef, record])
   const loading = (
     <article>
       <p role="status">{t('loadingRecords')}</p>
@@ -63,19 +67,19 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
   )
   return (
     <>
-      {!result ? (
+      {!snapshot ? (
         loading
-      ) : result.status === 'error' ? (
+      ) : snapshot.reply.status === 'error' ? (
         <p role="alert">
-          {result.error.code === 'STALE_VIEW' ? t('changedRecord') : t('cannotRead')}
+          {snapshot.reply.error.code === 'STALE_VIEW' ? t('changedRecord') : t('cannotRead')}
         </p>
       ) : (
         <Suspense fallback={loading}>
           <RecordView
-            viewId={viewId}
-            detail={result.data}
-            record={record}
-            status={<Status record={record} />}
+            viewId={snapshot.viewId}
+            detail={snapshot.reply.data}
+            record={snapshot.record}
+            status={<Status record={snapshot.record} />}
           />
         </Suspense>
       )}
@@ -84,6 +88,7 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
 }
 
 interface ReaderProps {
+  refresh: () => void
   viewId: string
   projectId: string
   project: ReactNode
@@ -95,6 +100,7 @@ interface ReaderProps {
 }
 
 export function Reader({
+  refresh,
   viewId,
   projectId,
   project,
@@ -107,7 +113,8 @@ export function Reader({
   const { t } = useTranslation()
   const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['listRecords']>>>()
   const [folder, setFolder] = useState<Folder>('records')
-  const [selected, setSelected] = useState<RecordSummary>()
+  const [choice, setSelected] = useState<RecordSummary>()
+  const [listedView, setListedView] = useState(viewId)
   const focusOnOpen = useRef(false)
   const [peek, setPeek] = useState(false)
   const timer = useRef<number>(undefined)
@@ -116,7 +123,10 @@ export function Reader({
   useEffect(() => {
     let current = true
     void window.kiroku.listRecords({ viewId, projectId }).then((reply) => {
-      if (current) setResult(reply)
+      if (current) {
+        setResult(reply)
+        setListedView(viewId)
+      }
     })
     return () => {
       current = false
@@ -148,6 +158,18 @@ export function Reader({
     return () => window.removeEventListener('keydown', escape)
   }, [peek, menu])
   const items = result?.status === 'ok' ? result.data : []
+  const selected =
+    choice &&
+    items.find(
+      (item) => item.recordRef === choice.recordRef || (choice.uuid && item.uuid === choice.uuid),
+    )
+  const ambiguous =
+    choice && (!choice.uuid || items.some((item) => item.duplicateUuid === choice.uuid))
+  if (selected && choice !== selected) {
+    setSelected(selected)
+    if (!belongs(selected, folder))
+      setFolder(selected.lifecycle === 'archived' ? 'archive' : 'records')
+  }
   const rows = items.filter((record) => belongs(record, folder))
   const labels = {
     records: t('records'),
@@ -162,7 +184,7 @@ export function Reader({
       className="reader"
       data-collapsed={collapsed}
       data-peek={visible}
-      data-reading={!!selected}
+      data-reading={!!choice}
     >
       <div
         className="edge"
@@ -226,7 +248,7 @@ export function Reader({
             <span className="icon i-lucide-panel-left" aria-hidden="true" />
           </Button>
           <h2>{labels[folder]}</h2>
-          {selected && (
+          {choice && (
             <Button className="return-list" onClick={() => setSelected(undefined)}>
               <span className="icon i-lucide-arrow-left" aria-hidden="true" />
               {labels[folder]}
@@ -285,7 +307,20 @@ export function Reader({
       </div>
       <div className="reading">
         {selected ? (
-          <Detail key={selected.recordRef} viewId={viewId} record={selected} />
+          <Detail key={selected.uuid ?? selected.recordRef} viewId={listedView} record={selected} />
+        ) : choice && result?.status === 'ok' ? (
+          <div className="missing-record" role="status">
+            <span className="i-lucide-file-question-mark" aria-hidden="true" />
+            <p>
+              {choice.number} · {choice.title || t('untitled')}
+            </p>
+            <b>{ambiguous ? t('ambiguousRecord') : t('lostRecord')}</b>
+            <p>{ambiguous ? t('ambiguousReason') : t('lostReason')}</p>
+            <Button onClick={refresh}>{t('refreshAgain')}</Button>
+            <Button className="return-list" onClick={() => setSelected(undefined)}>
+              {t('backRecords')}
+            </Button>
+          </div>
         ) : (
           <div className="placeholder">
             <span className="i-lucide-book-open" aria-hidden="true" />

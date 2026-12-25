@@ -138,5 +138,21 @@
   "largeEvidence": "This file exceeds the preview size limit.",
   "invalidEvidence": "This file is not valid UTF-8 text.",
   "evidenceSource": "Showing Markdown source. The section could not be verified.",
-  "previewRetry": "Kiroku could not load the preview. Try again."
+  "previewRetry": "Kiroku could not load the preview. Try again.",
+  "refreshCollection": "Refresh collection",
+  "refreshFailed": "Refresh failed",
+  "collectionUnavailable": "Collection unavailable",
+  "viewDiagnostics": "View details",
+  "reopenCollection": "Open collection again",
+  "lostRecord": "Record no longer available",
+  "ambiguousRecord": "Unable to identify this record",
+  "refreshAgain": "Refresh again",
+  "lostAttempt": "The previously selected attempt is no longer available.",
+  "lostCitation": "The previously selected citation is no longer available.",
+  "ambiguousReason": "The record ID is missing or shared by multiple records.",
+  "lostReason": "This record is no longer in the current project.",
+  "backRecords": "Back to records",
+  "sourceReplaced": "This folder now identifies a different collection. Reading has stopped.",
+  "refreshInterrupted": "Kiroku could not finish reading the collection.",
+  "projectLost": "The project “{{name}}” is no longer in this collection."
 }

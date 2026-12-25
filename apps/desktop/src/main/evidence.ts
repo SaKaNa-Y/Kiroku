@@ -32,6 +32,9 @@ function destination(owner: string, url: string) {
     if (!validProjectPath(path) || !/\.(md|markdown)$/i.test(path)) return
     return {
       path,
+      localPath: path.startsWith(posix.dirname(owner) + '/')
+        ? posix.relative(posix.dirname(owner), path)
+        : undefined,
       name: posix.basename(path),
       fragment: hash === -1 ? undefined : decodeURIComponent(url.slice(hash + 1)),
     }

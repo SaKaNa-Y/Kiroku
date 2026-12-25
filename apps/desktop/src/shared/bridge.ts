@@ -93,11 +93,13 @@ type ImportError =
   | { code: 'IMPORT_CANCELED' | 'IMPORT_BUSY' }
 
 export type OpenResult = Result<CollectionView, CommonError | ImportError> | { status: 'canceled' }
+export type RefreshResult = Result<CollectionView, ViewError | ImportError>
 export type ImportRequest = { importId: string }
 type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
   openCollection: 'kiroku:open-collection',
+  refreshCollection: 'kiroku:refresh-collection',
   cancelImport: 'kiroku:cancel-import',
   progress: 'kiroku:import-progress',
   listRecords: 'kiroku:list-records',
@@ -107,18 +109,21 @@ export const channels = {
 
 export interface ImportApi {
   openCollection(): Promise<OpenResult>
+  refreshCollection(input: { viewId: string }): Promise<RefreshResult>
   cancelImport(input: ImportRequest): Promise<CancelResult>
   onImportProgress(listener: (update: ImportProgress) => void): () => void
 }
 
 export interface Requests extends ReaderApi {
   openCollection(input: ImportRequest): Promise<OpenResult>
+  refreshCollection(input: ImportRequest & { viewId: string }): Promise<RefreshResult>
   cancelImport: ImportApi['cancelImport']
 }
 
 export interface RecordSummary {
   recordRef: string
   uuid?: string
+  duplicateUuid?: string
   number: string
   title?: string
   type: RecordKind | 'unknown'
@@ -140,6 +145,7 @@ export interface Build {
 }
 
 export interface Attempt extends ReadingText {
+  checkTarget?: string
   citationIds?: string[]
   name?: string
   day: string
@@ -158,6 +164,7 @@ export interface Attempt extends ReadingText {
 }
 
 export interface VerificationCase extends ReadingText {
+  decisionId?: string
   id: string
   attempts: Attempt[]
   reviewHold: boolean
@@ -173,6 +180,7 @@ export interface Reading {
 }
 
 export interface EvidenceCitation {
+  localPath?: string
   citationId: string
   fileId: string
   label: string

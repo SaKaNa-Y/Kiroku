@@ -58,8 +58,12 @@ export async function authorizeRoot(path: string): Promise<SourceRoot> {
   const selected = await lstat(path, { bigint: true })
   if (!selected.isDirectory()) deny()
   const root = { path: await realpath(path), identity: `${selected.dev}:${selected.ino}` }
-  await access(root, '', 'directory')
+  await verifyRoot(root)
   return root
+}
+
+export function verifyRoot(root: SourceRoot) {
+  return access(root, '', 'directory')
 }
 
 const excluded = new Set(['', '.', '..', '.git', '.venv', '__pycache__'])
