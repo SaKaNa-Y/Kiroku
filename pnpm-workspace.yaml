@@ -16,6 +16,7 @@ catalogs:
     electron-vite: 6.0.0
     node-addon-api: 8.9.2
     vite: 8.4.5
+    write-file-atomic: 8.0.0
     zod: 4.6.7
   frontend:
     '@fontsource-variable/geist': 5.3.1
@@ -49,4 +50,5 @@ catalogs:
     '@types/node': 24.19.5
     '@types/react': 19.3.4
     '@types/react-dom': 19.3.0
+    '@types/write-file-atomic': 4.0.3
     typescript: 6.0.3

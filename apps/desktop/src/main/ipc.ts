@@ -15,6 +15,11 @@ export function registerImports(
   entry: string,
   workspace: Workspace,
   choose: () => Promise<string | undefined>,
+  confirm: (
+    previous: string,
+    next: string,
+    language: 'en' | 'zh-Hans',
+  ) => Promise<boolean> = async () => false,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -39,6 +44,31 @@ export function registerImports(
       }
     })
   }
+  handle('listConnections', z.strictObject({}), async () => {
+    if (!workspace.connections) return fail('INTERNAL')
+    return { status: 'ok' as const, data: await workspace.connections.list() }
+  })
+  handle('disconnectCollection', z.strictObject({ connectionId: z.uuidv4() }), ({ connectionId }) =>
+    workspace.disconnect(connectionId),
+  )
+  handle(
+    'resumeCollection',
+    z.strictObject({
+      connectionId: z.uuidv4(),
+      importId: z.uuidv4(),
+      locate: z.boolean(),
+      language: z.enum(['en', 'zh-Hans']),
+    }),
+    ({ importId, ...request }, frame) =>
+      workspace.open(
+        importId,
+        choose,
+        (update) => {
+          if (!frame.detached) frame.send(channels.progress, update)
+        },
+        { ...request, confirm: (previous, next) => confirm(previous, next, request.language) },
+      ),
+  )
   handle('openCollection', importRequest, ({ importId }, frame) =>
     workspace.open(importId, choose, (update) => {
       if (!frame.detached) frame.send(channels.progress, update)

@@ -28,6 +28,7 @@
     "remark-gfm": "catalog:frontend",
     "remark-parse": "catalog:records",
     "unified": "catalog:records",
+    "write-file-atomic": "catalog:desktop",
     "zod": "catalog:desktop"
   },
   "devDependencies": {
@@ -37,6 +38,7 @@
     "@types/node": "catalog:types",
     "@types/react": "catalog:types",
     "@types/react-dom": "catalog:types",
+    "@types/write-file-atomic": "catalog:types",
     "@vitejs/plugin-react": "catalog:frontend",
     "electron": "catalog:desktop",
     "electron-vite": "catalog:desktop",
