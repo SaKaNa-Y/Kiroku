@@ -3,8 +3,7 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import electron from 'electron'
-import { _electron } from 'playwright-core'
+import { launchNative as launchApp } from './launch.mjs'
 
 test(
   'Calendar starts only on request and reconnects without overwriting edits',
@@ -15,9 +14,7 @@ test(
     const profile = join(home, 'profile')
     t.after(() => rm(home, { recursive: true, force: true }))
     async function launch() {
-      const app = await _electron.launch({
-        executablePath: electron,
-        args: ['.'],
+      const app = await launchApp({
         env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
       })
       try {

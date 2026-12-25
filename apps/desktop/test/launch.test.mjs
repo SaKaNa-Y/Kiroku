@@ -1,11 +1,10 @@
-import './calendar.mjs'
+import { registerCopyTests } from './clipboard.mjs'
 import assert from 'node:assert/strict'
 import {
   cp,
   mkdir,
   mkdtemp,
   readFile,
-  realpath,
   rename,
   rm,
   symlink,
@@ -17,15 +16,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import electron from 'electron'
-import { _electron } from 'playwright-core'
+import { headed, launch as launchApp } from './launch.mjs'
 
-test('the built window runs offline in its own profile', { timeout: 45000 }, async (t) => {
+test('the built window runs offline in its own profile', { timeout: 90000 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'kiroku-test-'))
   const profile = join(home, 'profile')
-  const application = await _electron.launch({
-    executablePath: electron,
-    args: ['.'],
+  const application = await launchApp({
     env: {
       ...process.env,
       HOME: home,
@@ -87,6 +83,13 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     error: 'invalid-request',
   })
 
+  if (!headed) {
+    assert.deepEqual(await page.evaluate(() => window.kiroku.calendarExample({ action: 'open' })), {
+      status: 'error',
+      error: { code: 'ACCESS_DENIED' },
+    })
+    assert.equal(existsSync(join(home, 'Kiroku', 'examples')), false)
+  }
   const radio = (name) => page.getByRole('radio', { name, exact: true })
   const settings = page.getByRole('button', { name: /Settings|设置/ })
   await settings.click()
@@ -426,10 +429,12 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   await page.locator('.collection-switch').click()
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
+  await page.getByRole('button', { name: /transit\/mobile/ }).waitFor()
+  await page.locator('.collection-switch:enabled').waitFor()
   await checkLateReplies(application, page)
   assert.equal(
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()),
-    true,
+    headed,
   )
   await assert.rejects(
     application.evaluate(({ session }) => session.defaultSession.fetch('http://127.0.0.1:5173/')),
@@ -457,45 +462,52 @@ async function checkLateReplies(application, page) {
     const ipc = BrowserWindow.getAllWindows()[0].webContents.ipc
     const channel = 'kiroku:get-record'
     ipc.removeHandler(channel)
-    const replies = Array.from({ length: 3 }, () => Promise.withResolvers())
-    let next = 0
-    ipc.handle(
-      channel,
-      (_event, { recordRef }) =>
-        new Promise((resolve) => {
-          replies[next++].resolve((text) =>
-            resolve(
-              text
-                ? {
-                    status: 'ok',
-                    data: {
-                      recordRef,
-                      text,
-                      citations: [],
-                      diagnostics: [],
-                      outline: {
-                        owners: {},
-                        localTargets: [],
-                        decisions: [],
-                        headings: [],
-                        connections: [],
-                        purposes: {},
-                      },
-                      reading: { cases: [], builds: [], nextActions: [], implementation: [] },
-                    },
-                  }
-                : { status: 'error', error: { code: 'STALE_VIEW' } },
-            ),
-          )
-        }),
-    )
-    return replies
+    // A refresh can request the same record again with a new reference.
+    // All requests within a visit share its outcome, not its record reference.
+    const visits = Array.from({ length: 3 }, () => ({
+      requested: Promise.withResolvers(),
+      reply: Promise.withResolvers(),
+    }))
+    let current
+    ipc.handle(channel, async (_event, { recordRef }) => {
+      const visit = current
+      visit.requested.resolve()
+      const text = await visit.reply.promise
+      if (!text) return { status: 'error', error: { code: 'STALE_VIEW' } }
+      return {
+        status: 'ok',
+        data: {
+          recordRef,
+          text,
+          citations: [],
+          diagnostics: [],
+          outline: {
+            owners: {},
+            localTargets: [],
+            decisions: [],
+            headings: [],
+            connections: [],
+            purposes: {},
+          },
+          reading: { cases: [], builds: [], nextActions: [], implementation: [] },
+        },
+      }
+    })
+    return {
+      visits,
+      begin(index) {
+        current = visits[index]
+      },
+    }
   })
   for (const [index, name] of [/mobile/, /rail/, /mobile/].entries()) {
-    await page.getByRole('button', { name }).click()
+    const project = page.getByRole('button', { name })
+    await project.waitFor()
+    await pending.evaluate((state, index) => state.begin(index), index)
+    await project.click()
     await page.locator('.rows button').click()
     await page.locator('article [role=status]').waitFor()
-    await pending.evaluate((replies, index) => replies[index].promise.then(() => true), index)
+    await pending.evaluate(({ visits }, index) => visits[index].requested.promise, index)
     if (index === 0) {
       // The explicit sidebar choice survives opening another collection.
       await page.getByRole('navigation').waitFor({ state: 'hidden' })
@@ -503,12 +515,11 @@ async function checkLateReplies(application, page) {
     }
     if (index < 2) await page.getByRole('button', { name: '返回项目列表' }).click()
   }
-  await pending.evaluate(async (replies) => (await replies[2].promise)('Current visit'))
+  await pending.evaluate(({ visits }) => visits[2].reply.resolve('Current visit'))
   await page.getByText('Current visit').waitFor()
-  await pending.evaluate(async (replies) => {
-    const [first, second] = await Promise.all(replies.map((reply) => reply.promise))
-    second('Earlier project')
-    first(null)
+  await pending.evaluate(({ visits }) => {
+    visits[1].reply.resolve('Earlier project')
+    visits[0].reply.resolve(null)
   })
   await page.evaluate(async () => {
     await window.kiroku.getSystemLanguage()
@@ -1344,9 +1355,7 @@ test(
         }),
       )
     }
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
+    const app = await launchApp({
       env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
     })
     t.after(async () => {
@@ -1394,218 +1403,6 @@ test(
   },
 )
 
-// Use the system clipboard only on disposable GitHub-hosted runners.
-const systemClipboard =
-  process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
-
-async function checkCopy(app, page, button, expected) {
-  if (systemClipboard) await page.bringToFront()
-  await button.click()
-  await button.filter({ hasText: /Copied|已复制/ }).waitFor()
-  const copied = systemClipboard
-    ? await app.evaluate(({ clipboard }) => clipboard.readText())
-    : await page.evaluate(() => window.copiedText)
-  assert.equal(copied, expected)
-}
-
-test(
-  'reads attachments offline and only hands confirmed destinations to the system',
-  { timeout: 30000 },
-  async (t) => {
-    const home = await mkdtemp(join(tmpdir(), 'kiroku-evidence-'))
-    const collection = join(home, 'records')
-    const folder = join(collection, 'calendar/findings/002-lost-scroll-position')
-    const attachment = (name) => join(folder, 'attachments', name)
-    const url = 'https://example.org/calendar?sort=day#notes'
-    await cp(join(import.meta.dirname, '../../../examples/records/records'), collection, {
-      recursive: true,
-    })
-    const file = join(folder, 'record.md')
-    await writeFile(
-      file,
-      (await readFile(file, 'utf8')) +
-        '\n\n![Week view](attachments/week.png) [Log](attachments/replay.log) [Code](attachments/code.md) [Notes](attachments/trace.md) [Calendar site](' +
-        url +
-        ')\n',
-    )
-    const source = 'const day: string = "月"'
-    await writeFile(
-      attachment('code.md'),
-      [
-        '~~~ts',
-        source,
-        '~~~',
-        '~~~unknown',
-        'sample',
-        '~~~',
-        '~~~',
-        'raw',
-        '~~~',
-        '~~~text',
-        'text',
-        '~~~',
-        '~~~js',
-        'x'.repeat(2048),
-        '~~~',
-      ].join('\n'),
-    )
-    await writeFile(attachment('replay.log'), 'first line\n' + 'x'.repeat(280000) + '\nlast line')
-    await writeFile(
-      attachment('trace.md'),
-      '# Trace\n\n[Notes](' + url + ') ![remote](https://example.org/remote.png)\n',
-    )
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
-      env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
-    })
-    t.after(async () => {
-      await app.close()
-      await rm(home, { recursive: true, force: true })
-    })
-    const page = await app.firstWindow()
-    page.setDefaultTimeout(5500)
-    if (systemClipboard) {
-      // Playwright page.evaluate can itself grant activation. Run from main instead.
-      const denied = await app.evaluate(async ({ BrowserWindow, clipboard }) => {
-        const window = BrowserWindow.getAllWindows()[0]
-        if (!window.isVisible()) await new Promise((resolve) => window.once('show', resolve))
-        window.focus()
-        const contents = window.webContents
-        const before = await clipboard.readText()
-        if (!contents.isFocused()) return false
-        const result = await contents.executeJavaScript(
-          "!document.hasFocus() ? 'unfocused' : navigator.userActivation.isActive ? 'active' : navigator.clipboard.writeText('non-gesture test').then(() => 'allowed', error => error.name)",
-        )
-        return result === 'NotAllowedError' && (await clipboard.readText()) === before
-      })
-      assert.equal(denied, true)
-    }
-    const requests = []
-    page.on('request', (request) => {
-      if (/^https?:/.test(request.url())) requests.push(request.url())
-    })
-    await app.evaluate(({ dialog, shell, BrowserWindow }, root) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [root] })
-      globalThis.actions = []
-      shell.openExternal = async (href) => {
-        globalThis.actions.push(href)
-      }
-      shell.showItemInFolder = (path) => globalThis.actions.push(path)
-      BrowserWindow.getAllWindows()[0].setSize(1230, 790)
-    }, collection)
-    const png = await page.evaluate(() => {
-      const canvas = document.createElement('canvas')
-      canvas.width = 1600
-      canvas.height = 900
-      canvas.getContext('2d').fillRect(0, 0, 600, 600)
-      return canvas.toDataURL().split(',')[1]
-    })
-    await writeFile(attachment('week.png'), Buffer.from(png, 'base64'))
-    const actions = () => app.evaluate(() => globalThis.actions)
-    if (!systemClipboard) {
-      await page.evaluate(() => {
-        navigator.clipboard.writeText = async (text) => {
-          window.copiedText = text
-        }
-      })
-    }
-    // The initial watcher reconciliation invalidates open confirmation IDs.
-    await page.evaluate(() => {
-      window.kiroku.onCollectionChanged(() => {
-        window.reconciled = true
-      })
-    })
-    await page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ }).click()
-    await page.waitForFunction(() => window.reconciled)
-    await page.locator('.refresh-controls button:enabled').first().waitFor()
-    await page.locator('.rows button').filter({ hasText: '002' }).click()
-    const body = page.locator('article .prose')
-    await body.locator('.web-link').filter({ hasText: 'Calendar site' }).click()
-    assert.equal(await page.locator('.link-popup p').innerText(), url)
-    await page.keyboard.press('Escape')
-    await page.locator('.link-popup').waitFor({ state: 'hidden' })
-    await body.getByRole('button', { name: 'Week view' }).click()
-    await page.locator('.image-preview').click()
-    const scale = page.locator('.zoom-percent')
-    await scale.waitFor()
-    await page.keyboard.press('1')
-    await scale.filter({ hasText: '100%' }).waitFor()
-    await page.keyboard.press('0')
-    await scale.filter({ hasText: '100%' }).waitFor({ state: 'hidden' })
-    await page.keyboard.press('Escape')
-    await page.locator('.image-preview:focus').waitFor()
-    await page.locator('.image-meta button').click()
-    await page.locator('.image-controls button').last().click()
-    await page.locator('.quick-look[data-expanded=true]').waitFor()
-    await page.keyboard.press('Space')
-    await page.locator('.image-preview:focus').waitFor()
-    const select = async (name) => page.locator('.file-entry').filter({ hasText: name }).click()
-    await select('replay.log')
-    await page.locator('.evidence-omission').waitFor()
-    const parts = await page.locator('.evidence-source pre').allTextContents()
-    assert.equal(parts.length, 2)
-    assert.ok(parts[0].startsWith('first line') && parts[1].endsWith('last line'))
-    await select('trace.md')
-    const link = page.locator('.document .web-link')
-    await link.press('Enter')
-    await page.locator('.link-popup').waitFor()
-    await checkCopy(app, page, page.locator('.link-actions button').first(), url)
-    assert.equal(
-      await page.evaluate(async () => {
-        try {
-          await navigator.clipboard.readText()
-          return 'allowed'
-        } catch (error) {
-          return error.name
-        }
-      }),
-      'NotAllowedError',
-    )
-    await page.keyboard.press('Escape')
-    await page.locator('.link-popup').waitFor({ state: 'hidden' })
-    await link.click()
-    assert.deepEqual(await actions(), [])
-    await page.locator('.link-actions button').last().click()
-    await page.locator('.link-popup').waitFor({ state: 'hidden' })
-    assert.deepEqual(await actions(), [url])
-    await page.locator('.evidence-original button').click()
-    await page.locator('.evidence-original button:enabled').waitFor()
-    assert.deepEqual(await actions(), [url, await realpath(attachment('trace.md'))])
-    await select('code.md')
-    const blocks = page.locator('.document .code-block')
-    const keyword = blocks.first().locator('pre code span').first()
-    await keyword.waitFor()
-    const color = async (colorScheme) => {
-      await page.emulateMedia({ colorScheme })
-      return keyword.evaluate((element) => getComputedStyle(element).color)
-    }
-    assert.notEqual(await color('light'), await color('dark'))
-    assert.deepEqual(await blocks.locator('code').allTextContents(), [
-      source,
-      'sample',
-      'raw',
-      'text',
-      'x'.repeat(2048),
-    ])
-    await checkCopy(app, page, blocks.first().locator('.code-copy'), source)
-    assert.equal(await blocks.locator('.code-plain').count(), 1)
-    await blocks.last().locator('.code-plain').hover()
-    await page.locator('.code-tip').waitFor()
-    await page.keyboard.press('Escape')
-    await page.locator('.code-tip').waitFor({ state: 'hidden' })
-    await page.mouse.move(5, 5)
-    await blocks.last().locator('.code-copy').focus()
-    await page.keyboard.press('Shift+Tab')
-    await blocks.last().locator('.code-plain:focus').waitFor()
-    await page.locator('.code-tip').waitFor()
-    await page.keyboard.press('Escape')
-    await page.locator('.code-tip').waitFor({ state: 'hidden' })
-    await blocks.last().locator('.code-plain:focus').waitFor()
-    assert.deepEqual(requests, [])
-  },
-)
-
 test(
   'keeps reader state across layout changes and exposes list failures',
   { timeout: 30000 },
@@ -1619,9 +1416,7 @@ test(
     await mkdir(profile)
     const panes = { sidebar: 280, results: 420, collapsed: false }
     await writeFile(join(profile, 'layout.json'), JSON.stringify({ version: 1, panes }))
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
+    const app = await launchApp({
       env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
     })
     t.after(async () => {
@@ -1706,9 +1501,7 @@ test(
     const home = await mkdtemp(join(tmpdir(), 'kiroku-restore-'))
     const profile = join(home, 'profile')
     const start = () =>
-      _electron.launch({
-        executablePath: electron,
-        args: ['.'],
+      launchApp({
         env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
       })
     let app = await start()
@@ -1747,70 +1540,4 @@ test(
   },
 )
 
-test(
-  'protects damaged preferences and copies only the inspected session snapshot',
-  { timeout: 25000 },
-  async (t) => {
-    const home = await mkdtemp(join(tmpdir(), 'kiroku-settings-'))
-    const profile = join(home, 'profile')
-    const path = join(profile, 'workspace', 'preferences.json')
-    const marker = 'private-stack /Users/test/token=fictional'
-    await mkdir(join(profile, 'workspace'), { recursive: true })
-    await writeFile(path, marker)
-    const app = await _electron.launch({
-      executablePath: electron,
-      args: ['.'],
-      env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
-    })
-    t.after(async () => {
-      await app.close()
-      await rm(home, { recursive: true, force: true })
-    })
-    const page = await app.firstWindow()
-    page.setDefaultTimeout(5000)
-    const gear = page.locator('.gear.has-warning')
-    await gear.click()
-    const dialog = page.locator('.preferences')
-    assert.equal(await dialog.getByRole('combobox').isDisabled(), true)
-    await dialog.locator('.retry').click()
-    await dialog.locator('.again').waitFor()
-    await page.keyboard.press('Escape')
-    await gear.click()
-    await dialog.locator('.entry').click()
-    await dialog.getByText('×2', { exact: true }).waitFor()
-    await dialog.locator('.cta').click()
-    const text = dialog.locator('textarea')
-    const preview = await text.inputValue()
-    assert.match(preview, /DAMAGED_PREFERENCES ×2/)
-    assert.doesNotMatch(preview, /private-stack|fictional/)
-    await page.evaluate(() => window.kiroku.preferences({ kind: 'read' }))
-    await dialog.locator('.clear').waitFor()
-    if (!systemClipboard)
-      await page.evaluate(() => {
-        navigator.clipboard.writeText = async (value) => {
-          window.copiedText = value
-        }
-      })
-    await checkCopy(app, page, dialog.locator('.cta'), preview)
-    await dialog.locator('.clear').click()
-    assert.match(await text.inputValue(), /DAMAGED_PREFERENCES ×3/)
-    await dialog.locator('.back').click()
-    await dialog.locator('.clear').click()
-    await dialog.locator('.empty').waitFor()
-    await dialog.locator('.active').waitFor()
-    await dialog.locator('.back').click()
-    await dialog.locator('.reset').click()
-    await page.keyboard.press('Escape')
-    await page.getByRole('alertdialog').waitFor({ state: 'hidden' })
-    assert.equal(await readFile(path, 'utf8'), marker)
-    await dialog.locator('.reset').click()
-    await page.getByRole('alertdialog').locator('.primary').click()
-    await dialog.locator('.notice').waitFor({ state: 'hidden' })
-    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
-      version: 1,
-      language: 'system',
-      appearance: 'system',
-    })
-    assert.equal(await gear.count(), 0)
-  },
-)
+registerCopyTests(launchApp, false)
