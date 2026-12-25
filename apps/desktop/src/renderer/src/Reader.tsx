@@ -232,14 +232,13 @@ export function Reader({
   }
   const focusing = focus && !!selected
   const compact = source && width >= 680 && !titles
-  const [heldResults, holdResults] = useState<{ width: number; results: number }>()
-  if (heldResults && (heldResults.width !== width || compact || saved.collapsed))
-    holdResults(undefined)
+  const [heldPane, holdPane] = useState<{ width: number; results?: number; sidebar?: number }>()
+  if (heldPane && (heldPane.width !== width || compact || saved.collapsed)) holdPane(undefined)
   const { wide, narrow, sidebar, results, maxSidebar, maxResults } = fitPanes(
     width,
     saved,
     compact,
-    heldResults?.width === width ? heldResults.results : undefined,
+    heldPane?.width === width ? heldPane : undefined,
   )
   const collapsed = !sidebar || focusing
   const visible = collapsed && (peek || menu)
@@ -409,7 +408,7 @@ export function Reader({
         <Divider
           pane="sidebar"
           onAdjust={() => {
-            if (!compact) holdResults({ width, results })
+            if (!compact) holdPane({ width, results })
           }}
           value={sidebar}
           limit={maxSidebar}
@@ -514,7 +513,9 @@ export function Reader({
       {!focusing && !narrow && !compact && (
         <Divider
           pane="results"
-          onAdjust={() => holdResults(undefined)}
+          onAdjust={() => {
+            if (sidebar) holdPane({ width, sidebar })
+          }}
           value={results}
           limit={maxResults}
         />

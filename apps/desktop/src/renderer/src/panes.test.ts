@@ -37,7 +37,10 @@ it('holds the visible list during sidebar adjustments without replacing the pref
   const saved = { collapsed: false, sidebar: 280, results: 420 }
   const held = fitPanes(900, saved, false).results
   const moved = { ...saved, sidebar: 272 }
-  expect(fitPanes(900, moved, false, held)).toMatchObject({ sidebar: 272, results: 220 })
+  expect(fitPanes(900, moved, false, { results: held })).toMatchObject({
+    sidebar: 272,
+    results: 220,
+  })
   expect(fitPanes(1200, moved, false).results).toBe(420)
 })
 
@@ -46,6 +49,28 @@ it('shows constrained defaults until a reset pane fits again', () => {
   expect(fitPanes(900, layout, false).results).toBe(220)
   expect(fitPanes(1200, layout, false).results).toBe(250)
   const reset = { ...layout, sidebar: panes.sidebar.initial, results: 420 }
-  expect(fitPanes(900, reset, false, 350)).toMatchObject({ sidebar: 150, results: 350 })
+  expect(fitPanes(900, reset, false, { results: 350 })).toMatchObject({
+    sidebar: 150,
+    results: 350,
+  })
   expect(fitPanes(1200, reset, false).sidebar).toBe(160)
+})
+
+it('holds the opposite visible pane when alternating resets and arrow presses', () => {
+  const layout = { sidebar: 160, results: 420, collapsed: false }
+  const first = fitPanes(900, layout, false, { results: 350 })
+  const held = { sidebar: first.sidebar }
+  expect(fitPanes(900, { ...layout, results: 342 }, false, held)).toMatchObject({
+    sidebar: 150,
+    results: 342,
+  })
+  expect(fitPanes(900, { ...layout, results: 250 }, false, held)).toMatchObject({
+    sidebar: 150,
+    results: 250,
+  })
+  const reverse = fitPanes(900, { ...layout, sidebar: 280, results: 250 }, false, { sidebar: 280 })
+  expect(fitPanes(900, layout, false, { results: reverse.results })).toMatchObject({
+    sidebar: 160,
+    results: 220,
+  })
 })

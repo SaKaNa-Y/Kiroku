@@ -8,17 +8,20 @@ export function fitPanes(
   width: number,
   layout: { collapsed: boolean; sidebar: number; results: number },
   index: boolean,
-  heldResults?: number,
+  held?: { sidebar?: number; results?: number },
 ) {
   const wide = width >= 900
   const narrow = width < 680
   // A reset saves the actual default even if the other pane leaves less room today.
   const sidebar =
     wide && !layout.collapsed
-      ? Math.min(layout.sidebar, width - (heldResults ?? panes.results.min) - 400)
+      ? Math.min(
+          held?.sidebar ?? layout.sidebar,
+          width - (held?.results ?? panes.results.min) - 400,
+        )
       : 0
   const maxResults = Math.min(panes.results.max, width - sidebar - 400)
-  const results = index ? 64 : Math.min(maxResults, heldResults ?? layout.results)
+  const results = index ? 64 : Math.min(maxResults, held?.results ?? layout.results)
   return {
     wide,
     narrow,
