@@ -1,3 +1,4 @@
+import type { ParseCache } from './parse-cache'
 import type { Connections } from './connections'
 import type { ImportApi, ResumeRequest } from '../shared/bridge'
 import { projectOutline } from '../shared/records/outline'
@@ -75,6 +76,7 @@ export class Workspace {
     private readonly locate: Locate = async (text, fragment) =>
       (await import('../shared/records/heading')).findHeading(text, fragment),
     readonly connections?: Connections,
+    private readonly cache?: ParseCache,
   ) {}
 
   async disconnect(id: string): ReturnType<ImportApi['disconnectCollection']> {
@@ -84,6 +86,7 @@ export class Workspace {
     if (this.current?.view.connectionId === id) this.reset()
     try {
       const removed = await this.connections.disconnect(id)
+      if (removed) await this.cache?.cleanup()
       return removed ? { status: 'ok', data: true } : invalid
     } catch {
       return { status: 'error', error: { code: 'SAVE_FAILED' } }
@@ -171,7 +174,7 @@ export class Workspace {
       }
       const expected =
         typeof source === 'function' ? saved?.sourceId : source.view.collection.sourceId
-      const scan = () => importCollection(root, this.parse, signal, send, expected)
+      const scan = () => importCollection(root, this.parse, signal, send, expected, this.cache)
       let candidate: ActiveCollection
       for (let attempt = 0; ; attempt++) {
         try {
@@ -219,6 +222,9 @@ export class Workspace {
         candidate.view.connectionId = source.view.connectionId
       }
       this.current = candidate
+      void candidate.publishCache?.(() => this.current === candidate).catch(() => {})
+      delete candidate.publishCache
+      if (resume?.locate) void this.cache?.cleanup()
       this.watch?.publish(candidate, !refreshing)
       return { status: 'ok', data: candidate.view }
     } catch (error) {

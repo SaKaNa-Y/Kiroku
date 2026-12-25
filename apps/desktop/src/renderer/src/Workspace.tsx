@@ -303,6 +303,10 @@ export function Workspace({ children }: { children: ReactNode }) {
         {t('retryEvidence')}
       </button>
     </div>
+  ) : connections.cleanupPending ? (
+    <div className="connection-problem" role="status">
+      {t('cleanupPending')}
+    </div>
   ) : null
   const action = importing ? (
     <div className="progress">

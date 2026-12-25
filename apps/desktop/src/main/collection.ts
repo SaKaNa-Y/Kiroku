@@ -1,3 +1,4 @@
+import type { ParseCache } from './parse-cache'
 import type {
   CollectionView,
   EvidenceCitation,
@@ -17,6 +18,7 @@ import { directoryChain, listDirectory, readSourceFile } from './source'
 export type ParseBatch = (batch: RecordInput[]) => Promise<RecordFacts[]>
 
 export interface ActiveCollection {
+  publishCache?: (live: () => boolean) => Promise<void>
   root: SourceRoot
   manifestDigest: string
   view: CollectionView
@@ -27,6 +29,7 @@ export interface ActiveCollection {
 const categories = ['findings', 'improvements', 'explorations', 'archive'] as const
 type Discovered = {
   path: string
+  recordPath: string
   projectId: string
   directory: RecordInput['directory']
   number: string
@@ -127,6 +130,7 @@ async function discover(
         files.push({
           projectId,
           path: file,
+          recordPath: `${directory}/${item.name}/record.md`,
           directory,
           number: /^\d+/.exec(item.name)?.[0] ?? item.name,
         })
@@ -142,6 +146,7 @@ async function scan(
   signal: AbortSignal,
   send: (progress: Progress) => void,
   expectedSourceId?: string,
+  cache?: ParseCache,
 ): Promise<ActiveCollection> {
   const report: ImportReport = { root: basename(root.path), diagnostics: [], ignored: [] }
   const read = async (file: string, observation: Observation = 'known') => {
@@ -162,6 +167,7 @@ async function scan(
   // Publish the observations from the final scan and keep first-pass failures.
   const initial = { ...report, diagnostics: [...report.diagnostics], ignored: [] }
   const discovered = await discover(root, projects, initial, signal, manifest.identity, 'initial')
+  const reuse = await cache?.begin(root, sourceId)
   const total = discovered.length
   const files: ActiveCollection['files'] = new Map()
   const byProject = new Map(projects.map((project) => [project.projectId, [] as RecordFacts[]]))
@@ -187,7 +193,17 @@ async function scan(
       }),
     )
     signal.throwIfAborted()
-    const facts = await parse(inputs).catch(() => {
+    const parsed = reuse
+      ? reuse.parse(
+          inputs,
+          batch.map(({ projectId, recordPath }, i) => ({
+            projectId,
+            path: recordPath,
+            digest: files.get(inputs[i].recordRef)!.digest,
+          })),
+        )
+      : parse(inputs)
+    const facts = await parsed.catch(() => {
       throw new ImportFailure(report, { code: 'WORKER_FAILED', file: batch[0].path })
     })
     signal.throwIfAborted()
@@ -280,7 +296,14 @@ async function scan(
     })),
     report,
   }
-  return { root, manifestDigest: manifest.digest, view, inventory, files }
+  return {
+    root,
+    manifestDigest: manifest.digest,
+    view,
+    inventory,
+    files,
+    publishCache: reuse?.publish,
+  }
 }
 
 export async function importCollection(
@@ -289,9 +312,10 @@ export async function importCollection(
   signal: AbortSignal,
   send: (progress: Progress) => void,
   expectedSourceId?: string,
+  cache?: ParseCache,
 ) {
   try {
-    return await scan(root, parse, signal, send, expectedSourceId)
+    return await scan(root, parse, signal, send, expectedSourceId, cache)
   } catch (error) {
     signal.throwIfAborted()
     if (
@@ -301,6 +325,6 @@ export async function importCollection(
     )
       throw error
     send({ stage: 'scanning' })
-    return scan(root, parse, signal, send, expectedSourceId)
+    return scan(root, parse, signal, send, expectedSourceId, cache)
   }
 }

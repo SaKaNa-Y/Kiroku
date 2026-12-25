@@ -10,6 +10,8 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -244,13 +246,17 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 590),
       width,
     )
+  const [cache] = await cacheDirectories(profile)
+  await waitForCache(cache, 8)
   await checkVerification(page, resize, rows, sidebar, examples)
   await checkRefresh(page, examples, agenda, sidebar, resize, application)
   await checkFieldWarnings(page, examples, rows)
   await checkComparison(page, examples, rows)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
+  await page.mouse.move(600, 200)
   await resize(800)
+  await page.waitForFunction(() => window.innerWidth === 800)
   await sidebar.waitFor({ state: 'hidden' })
   const toggle = page.getByRole('button', { name: 'Toggle sidebar' })
   await toggle.press('Enter')
@@ -1239,6 +1245,36 @@ async function checkDuplicateWarnings(page, examples) {
   await page.keyboard.press('Escape')
 }
 
+async function waitForCache(directory, expectedRows) {
+  const path = join(directory, 'parse.sqlite')
+  const deadline = Date.now() + 4500
+  // The worker publishes the cache after the reader becomes visible.
+  for (;;) {
+    try {
+      const db = new DatabaseSync(path, { readOnly: true })
+      try {
+        assert.equal(
+          db.prepare('SELECT count(*) AS count FROM record_parse_cache').get().count,
+          expectedRows,
+        )
+        return
+      } finally {
+        db.close()
+      }
+    } catch (error) {
+      if (Date.now() >= deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+}
+
+async function cacheDirectories(profile) {
+  const { bindings } = JSON.parse(
+    await readFile(join(profile, 'workspace', 'connections.json'), 'utf8'),
+  )
+  return bindings.map(({ cacheKey }) => join(profile, 'records-cache', cacheKey))
+}
+
 test(
   'the collection menu keeps matching copies separate and waits for a choice after disconnect',
   { timeout: 30000 },
@@ -1279,6 +1315,9 @@ test(
       await page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ }).click()
       await page.getByRole('heading', { name, exact: true }).waitFor()
     }
+    const caches = await cacheDirectories(join(home, 'profile'))
+    assert.equal(new Set(caches).size, 3)
+    await Promise.all(caches.map((path) => waitForCache(path, 0)))
     const select = async (name) =>
       page.locator('.connection > button').filter({ hasText: name }).click()
     await menu.click()
@@ -1294,6 +1333,8 @@ test(
         .getByRole('button', { name: /Open Existing Collection|打开已有集合/ })
         .and(page.locator(':enabled'))
         .waitFor()
+      assert.equal(existsSync(caches.shift()), false)
+      assert.ok(caches.every((path) => existsSync(join(path, 'parse.sqlite'))))
       const next = name === 'First' ? 'Second' : name === 'Second' ? 'Third' : undefined
       assert.equal(await page.locator('.connection').count(), name === 'First' ? 2 : next ? 1 : 0)
       if (next) {

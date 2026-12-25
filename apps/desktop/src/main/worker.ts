@@ -1,14 +1,23 @@
-import type { RecordInput } from '../shared/records/facts'
+import type { Request } from './parser-worker'
 import { parentPort } from 'node:worker_threads'
-import { parseRecord } from '../shared/records/parser'
 import { findHeading } from '../shared/records/heading'
+import { parseBatch, removeCache, saveCache } from './sqlite-cache'
 
-type Request = { id: number } & ({ batch: RecordInput[] } | { text: string; fragment: string })
-
-parentPort!.on('message', (request: Request) => {
+// Each request runs to completion and closes its SQLite handle before the
+// next request can retire that cache directory.
+parentPort!.on('message', (request: Request & { id: number }) => {
   const { id } = request
   if ('batch' in request) {
-    parentPort!.postMessage({ id, facts: request.batch.map((input) => parseRecord(input)) })
+    parentPort!.postMessage({ id, ...parseBatch(request.batch, request.location, request.files) })
+  } else if ('save' in request) {
+    parentPort!.postMessage({ id, result: saveCache(request.save) })
+  } else if ('remove' in request) {
+    try {
+      removeCache(request.remove)
+      parentPort!.postMessage({ id, result: 'removed' })
+    } catch {
+      parentPort!.postMessage({ id, result: 'skip' })
+    }
   } else {
     parentPort!.postMessage({ id, heading: findHeading(request.text, request.fragment) })
   }
