@@ -204,7 +204,14 @@ export type EvidencePreview = { fileId: string; name: string; size: number } & (
 )
 export type EvidenceError = RecordError | { code: 'EVIDENCE_MISSING' | 'PASSAGE_NOT_FOUND' }
 
+export interface DuplicateRecord {
+  projectId: string
+  record: RecordSummary
+  path: string
+}
+
 export interface RecordDetail {
+  duplicates?: DuplicateRecord[]
   citations: EvidenceCitation[]
   reading: Reading
   recordRef: string

@@ -212,6 +212,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     )
   await checkVerification(page, resize, rows, sidebar, examples)
   await checkRefresh(page, examples, agenda, sidebar, resize, application)
+  await checkFieldWarnings(page, examples, rows)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
@@ -735,4 +736,39 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   await page.locator('.missing-record button').first().click()
   await page.locator('article header').waitFor()
   await sidebar.getByRole('button', { name: /Findings/ }).click()
+}
+
+async function checkFieldWarnings(page, examples, rows) {
+  const file = join(examples, 'records/calendar/findings/001-duplicate-reminder/record.md')
+  const original = await readFile(file, 'utf8')
+  const refresh = page.getByRole('button', { name: 'Refresh collection' })
+  const reminder = rows.filter({ hasText: '001' })
+  await writeFile(
+    file,
+    original
+      .replace('covers=single', 'covers=recurring')
+      .replace('- **Assessment**', '\n**Assessment**'),
+  )
+  await refresh.click()
+  await page.locator('.refresh-controls [data-success=true]').waitFor()
+  await reminder.click()
+  const group = page.locator('.warning-group.verification')
+  await group.locator('summary').waitFor()
+  assert.equal(await group.evaluate((el) => el.open), false)
+  await page.locator('.warning-count').filter({ hasText: '2' }).click()
+  await page.locator('.warning-popup button').filter({ hasText: 'recurring' }).click()
+  assert.equal(await group.evaluate((el) => el.open), true)
+  const warning = page.locator('.field-warning').filter({ hasText: 'recurring' })
+  await warning.getByRole('button').click()
+  const source = page.locator('.warning-source')
+  assert.match(await source.locator('mark').innerText(), /covers=recurring/)
+  await source.getByRole('button', { name: 'Previous warning' }).click()
+  assert.match(await source.locator('mark').innerText(), /Assessment/)
+  await source.getByRole('button', { name: 'Back to record' }).click()
+  await writeFile(file, original)
+  await refresh.click()
+  await page.locator('.warning-count').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Source', exact: true }).click()
+  assert.equal(await source.locator('.inline-issue').count(), 0)
+  await page.keyboard.press('Escape')
 }

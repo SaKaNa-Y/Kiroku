@@ -154,5 +154,26 @@
   "backRecords": "Back to records",
   "sourceReplaced": "This folder now identifies a different collection. Reading has stopped.",
   "refreshInterrupted": "Kiroku could not finish reading the collection.",
-  "projectLost": "The project “{{name}}” is no longer in this collection."
+  "projectLost": "The project “{{name}}” is no longer in this collection.",
+  "decisions": "Decisions",
+  "currentSummary": "Current summary",
+  "sourceFile": "Source",
+  "duplicateId": "Duplicate ID",
+  "thisRecord": "(This record)",
+  "fieldCount": "Warnings · {{total}}",
+  "missingId": "Add the record ID under Current summary.",
+  "backRecord": "Back to record",
+  "nextIssue": "Next warning",
+  "previousIssue": "Previous warning",
+  "fieldIssue": {
+    "missing-field": "Add the required {{field}} field.",
+    "duplicate-id": "These records share an ID. Give each record a unique ID to keep their histories separate.",
+    "missing-list-marker": "Start the {{field}} item with a dash and a space.",
+    "missing-target": "Link the {{field}} to its target. A heading alone cannot identify it.",
+    "missing-result": "Add an inline result to this check. A report alone cannot confirm a pass.",
+    "scope-without-advice": "Set recommend=no-change before using recommend-scope.",
+    "duplicate-field": "Keep one {{field}} entry in this section.",
+    "invalid-value": "Check the value of {{field}}. Kiroku cannot use it.",
+    "other": "Check the format and references for {{field}}. This entry needs review."
+  }
 }
