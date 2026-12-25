@@ -8,6 +8,7 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import type { RecordInput } from '../shared/records/facts'
 import type { CacheLocation, FileKey, CacheWrite } from './sqlite-cache'
 import { type ActiveCollection, importCollection } from './collection'
+import { decodeFacts } from './cached-facts'
 import { ParseCache } from './parse-cache'
 import { authorizeRoot } from './source'
 import { parseBatch, removeCache, saveCache } from './sqlite-cache'
@@ -132,6 +133,31 @@ it('reuses file facts with fresh references and resolves shared owners against t
   await rename(folder, folder + '.moved')
   await expect(scan()).rejects.toThrow()
   expect(hits).toEqual([])
+})
+
+it('validates cached facts independently of the row checksum', async () => {
+  const { accepted, sql, folder } = await setup('invalid/duplicate-id')
+  const collection = await accepted()
+  const [recordRef, file] = [...collection.files].find(([, file]) =>
+    file.path.includes('/findings/'),
+  )!
+  const input: RecordInput = {
+    recordRef,
+    directory: 'findings',
+    number: '001',
+    text: await readFile(join(folder, file.path), 'utf8'),
+  }
+  const [{ facts_json }] = sql(
+    "SELECT facts_json FROM record_parse_cache WHERE record_path LIKE 'findings/%'",
+  )
+  const json = String(facts_json)
+  const facts = JSON.parse(json)
+  expect(decodeFacts(json, input)?.uuid).toBe('9f9e9042-5798-40d8-bf52-f301d94afb26')
+  expect(decodeFacts('{', input)).toBeUndefined()
+  expect(decodeFacts(JSON.stringify({ ...facts, links: null }), input)).toBeUndefined()
+  expect(decodeFacts(JSON.stringify({ ...facts, ids: [] }), input)).toBeUndefined()
+  facts.ids[0].at.end = input.text.length + 1
+  expect(decodeFacts(JSON.stringify(facts), input)).toBeUndefined()
 })
 
 it('repairs one malformed row or stale revision and retains duplicate record IDs as separate rows', async () => {
