@@ -10,8 +10,15 @@ and their test expectations in the target language.
 The root `docs/` directory stays local. In a clean checkout, use the agreed
 task, the tracked README and the examples. Skip missing local guides.
 
-If `docs/design/roadmap.md` is available, read it and the linked notes
-before starting or resuming a Kiroku planning or design discussion.
+Before starting or resuming design, planning, prototyping or implementation,
+read `docs/design/roadmap.md` and the relevant linked design notes when
+available. Check earlier phases for decisions that still apply.
+
+Before each design question, separate settled behavior from the remaining
+choice. Ask only about the open part. If a prototype or implementation
+differs from the design, trace the discrepancy first. Preserve the agreed
+behavior unless the user changes it. If new evidence warrants revisiting a
+decision, explain what changed before asking.
 
 Before asking the next question or ending the discussion, update the local
 roadmap and affected design notes if available. Record decisions, changes of

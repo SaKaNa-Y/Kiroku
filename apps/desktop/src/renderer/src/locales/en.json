@@ -67,5 +67,32 @@
   "recordCount": "{{count}} records",
   "noRecords": "No records yet",
   "backToProjects": "Back to projects",
-  "warnings": "Import warnings"
+  "warnings": "Import warnings",
+  "records": "Records",
+  "toggleNavigation": "Toggle sidebar",
+  "loadingRecords": "Reading…",
+  "cannotRead": "Cannot read records. Open the collection again.",
+  "changedRecord": "This record changed. Open the collection again to read the latest version.",
+  "selectRecord": "Select a record to read",
+  "untitled": "Untitled",
+  "decisionPending": "Decision pending",
+  "kind": {
+    "finding": "Finding",
+    "improvement": "Improvement",
+    "exploration": "Exploration",
+    "unknown": "Unknown type"
+  },
+  "assessment": {
+    "confirmed": "Confirmed",
+    "suspected": "Suspected",
+    "proposed": "Proposed",
+    "disproved": "Disproved",
+    "unknown": "Unknown"
+  },
+  "outcome": {
+    "resolved": "Resolved",
+    "unresolved": "Unresolved",
+    "partial": "Partly resolved",
+    "unknown": "Unknown outcome"
+  }
 }

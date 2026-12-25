@@ -1,9 +1,11 @@
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import type { CollectionView } from '../../shared/bridge'
 import { Button } from '@base-ui/react/button'
 import { Input } from '@base-ui/react/input'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Popover } from '@base-ui/react/popover'
+import { Reader } from './Reader'
 import './projects.css'
 
 type Project = CollectionView['projects'][number]
@@ -56,23 +58,19 @@ function Mark({ label }: { label: string }) {
   )
 }
 
-export function Projects({ view }: { view: CollectionView }) {
+export function Projects({ view, settings }: { view: CollectionView; settings: ReactNode }) {
   const { t } = useTranslation()
   const { projects } = view
   const [selected, setSelected] = useState<Project | undefined>(
     projects.length === 1 ? projects[0] : undefined,
   )
+  const [collapsed, setCollapsed] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const [menuQuery, setMenuQuery] = useState('')
   const [query, setQuery] = useState('')
   const search = useRef<HTMLInputElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const details = useMemo(() => projectDetails(projects), [projects])
-  const nameTerm = nameKey(query)
-  const pathTerm = query.trim().normalize().toLowerCase()
-  const matches = projects.filter(
-    ({ label, path }) =>
-      (label !== path && nameKey(label).includes(nameTerm)) ||
-      path.normalize().toLowerCase().includes(pathTerm),
-  )
   const countLabel = (count: number) =>
     count === 1 ? t('oneRecord') : count ? t('recordCount', { count }) : t('noRecords')
 
@@ -80,27 +78,6 @@ export function Projects({ view }: { view: CollectionView }) {
     const target = search.current ?? heading.current
     target?.focus()
   }, [selected])
-
-  function navigate(event: KeyboardEvent<HTMLElement>) {
-    if (event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey) return
-    const { key, target, currentTarget } = event
-    if (target !== search.current && key === '/') {
-      event.preventDefault()
-      search.current?.focus()
-      return
-    }
-    if (!matches.length) return
-    if (target === search.current && key === 'Enter') {
-      event.preventDefault()
-      setSelected(matches[0])
-    } else if (key === 'ArrowUp' || key === 'ArrowDown') {
-      event.preventDefault()
-      const rows = Array.from(currentTarget.querySelectorAll<HTMLButtonElement>('.project-row'))
-      const current = rows.findIndex((row) => row === target)
-      const next = key === 'ArrowDown' ? current + 1 : current <= 0 ? rows.length - 1 : current - 1
-      rows[next % rows.length].focus()
-    }
-  }
 
   if (!projects.length)
     return (
@@ -112,65 +89,157 @@ export function Projects({ view }: { view: CollectionView }) {
       </section>
     )
 
-  if (selected)
+  function choices(onPick: (project: Project) => void, inMenu = false) {
+    const nameTerm = nameKey(inMenu ? menuQuery : query)
+    const pathTerm = (inMenu ? menuQuery : query).trim().normalize().toLowerCase()
+    const matches = projects.filter(
+      ({ label, path }) =>
+        (label !== path && nameKey(label).includes(nameTerm)) ||
+        path.normalize().toLowerCase().includes(pathTerm),
+    )
+    function navigate(event: KeyboardEvent<HTMLElement>) {
+      if (event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey) return
+      const { key, target, currentTarget } = event
+      if (target !== search.current && key === '/') {
+        event.preventDefault()
+        search.current?.focus()
+        return
+      }
+      if (!matches.length) return
+      if (target === search.current && key === 'Enter') {
+        event.preventDefault()
+        onPick(matches[0])
+      } else if (key === 'ArrowUp' || key === 'ArrowDown') {
+        event.preventDefault()
+        const rows = Array.from(currentTarget.querySelectorAll<HTMLButtonElement>('.project-row'))
+        const current = rows.findIndex((row) => row === target)
+        const next =
+          key === 'ArrowDown' ? current + 1 : current <= 0 ? rows.length - 1 : current - 1
+        rows[next % rows.length].focus()
+      }
+    }
+
+    return (
+      <div onKeyDown={navigate}>
+        <label className="project-search">
+          <span className="icon i-lucide-search" aria-hidden="true" />
+          <Input
+            ref={search}
+            type="search"
+            aria-label={t('searchProjects')}
+            placeholder={t('searchProjects')}
+            value={inMenu ? menuQuery : query}
+            onValueChange={inMenu ? setMenuQuery : setQuery}
+          />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        {!matches.length && <p role="status">{t('noMatches')}</p>}
+        {matches.map((project) => {
+          const active = inMenu && selected?.projectId === project.projectId
+          const detail = details.get(project.projectId)
+          return (
+            <Button
+              key={project.projectId}
+              aria-current={active || undefined}
+              className="project-row"
+              onClick={() => onPick(project)}
+            >
+              <Mark label={project.label} />
+              <span className="project-name">
+                {project.label}
+                {detail && <small>{detail}</small>}
+              </span>
+              <span className="project-count">{countLabel(project.recordCount)}</span>
+              <span
+                aria-hidden="true"
+                className={active ? 'icon i-lucide-check' : 'icon i-lucide-chevron-right'}
+              />
+            </Button>
+          )
+        })}
+      </div>
+    )
+  }
+
+  if (!selected)
     return (
       <section className="project-pane">
-        {projects.length > 1 && (
+        <h1>{t('chooseProject')}</h1>
+        <p>
+          {t('projectCount', { count: projects.length })} ·{' '}
+          {countLabel(projects.reduce((sum, project) => sum + project.recordCount, 0))}
+        </p>
+        {choices(setSelected)}
+      </section>
+    )
+
+  const label = (
+    <>
+      <Mark label={selected.label} />
+      <span>{selected.label}</span>
+    </>
+  )
+  const project = (
+    <>
+      <h1 ref={heading} tabIndex={-1} className="project-title">
+        {projects.length === 1 ? (
+          label
+        ) : (
+          <Popover.Root
+            open={menu}
+            onOpenChange={(open) => {
+              setMenu(open)
+              setMenuQuery('')
+            }}
+          >
+            <Popover.Trigger>
+              {label}
+              <span aria-hidden="true" className="icon i-lucide-chevrons-up-down" />
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Positioner align="start" sideOffset={6}>
+                <Popover.Popup
+                  className="project-picker"
+                  initialFocus={search}
+                  aria-label={t('chooseProject')}
+                >
+                  {choices((next) => {
+                    setMenu(false)
+                    setSelected(next)
+                  }, true)}
+                </Popover.Popup>
+              </Popover.Positioner>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+      </h1>
+      <div className="project-info">
+        <p className="project-path">
+          {selected.path} · {countLabel(selected.recordCount)}
+        </p>
+        <p>{selected.projectId}</p>
+        {selected.repositoryUrl && <p>{selected.repositoryUrl}</p>}
+      </div>
+    </>
+  )
+  return (
+    <Reader
+      key={selected.projectId}
+      viewId={view.viewId}
+      projectId={selected.projectId}
+      project={project}
+      menu={menu}
+      collapsed={collapsed}
+      setCollapsed={setCollapsed}
+      settings={settings}
+      back={
+        projects.length > 1 && (
           <Button className="project-back" onClick={() => setSelected(undefined)}>
             <span aria-hidden="true" className="icon i-lucide-arrow-left" />
             {t('backToProjects')}
           </Button>
-        )}
-        <h1 ref={heading} tabIndex={-1} className="project-title">
-          <Mark label={selected.label} />
-          {selected.label}
-        </h1>
-        <p>
-          <span className="project-path">{selected.path}</span> · {countLabel(selected.recordCount)}
-        </p>
-        <p>{selected.projectId}</p>
-        {selected.repositoryUrl && <p>{selected.repositoryUrl}</p>}
-      </section>
-    )
-
-  return (
-    <section className="project-pane" onKeyDown={navigate}>
-      <h1>{t('chooseProject')}</h1>
-      <p>
-        {t('projectCount', { count: projects.length })} ·{' '}
-        {countLabel(projects.reduce((sum, project) => sum + project.recordCount, 0))}
-      </p>
-      <label className="project-search">
-        <span className="icon i-lucide-search" aria-hidden="true" />
-        <Input
-          ref={search}
-          type="search"
-          aria-label={t('searchProjects')}
-          placeholder={t('searchProjects')}
-          value={query}
-          onValueChange={setQuery}
-        />
-        <kbd aria-hidden="true">/</kbd>
-      </label>
-      {!matches.length && <p role="status">{t('noMatches')}</p>}
-      {matches.map((project) => {
-        const detail = details.get(project.projectId)
-        return (
-          <Button
-            key={project.projectId}
-            className="project-row"
-            onClick={() => setSelected(project)}
-          >
-            <Mark label={project.label} />
-            <span className="project-name">
-              {project.label}
-              {detail && <small>{detail}</small>}
-            </span>
-            <span className="project-count">{countLabel(project.recordCount)}</span>
-            <span aria-hidden="true" className="icon i-lucide-chevron-right" />
-          </Button>
         )
-      })}
-    </section>
+      }
+    />
   )
 }

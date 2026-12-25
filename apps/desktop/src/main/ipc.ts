@@ -4,7 +4,7 @@ import type { Workspace } from './workspace'
 import * as z from 'zod/mini'
 import { channels } from '../shared/bridge'
 
-const request: z.ZodMiniType<ImportRequest> = z.strictObject({ importId: z.uuidv4() })
+const importRequest: z.ZodMiniType<ImportRequest> = z.strictObject({ importId: z.uuidv4() })
 
 function fail(code: CommonError['code']): Result<never, CommonError> {
   return { status: 'error', error: { code } }
@@ -18,6 +18,7 @@ export function registerImports(
 ) {
   function handle<K extends keyof Requests>(
     name: K,
+    request: z.ZodMiniType<Parameters<Requests[K]>[0]>,
     run: (input: Parameters<Requests[K]>[0], frame: WebFrameMain) => ReturnType<Requests[K]>,
   ) {
     contents.ipc.handle(channels[name], async (event, ...args) => {
@@ -38,15 +39,21 @@ export function registerImports(
       }
     })
   }
-  handle('openCollection', ({ importId }, frame) =>
+  handle('openCollection', importRequest, ({ importId }, frame) =>
     workspace.open(importId, choose, (update) => {
       if (!frame.detached) frame.send(channels.progress, update)
     }),
   )
-  handle('cancelImport', async ({ importId }) => ({
+  handle('cancelImport', importRequest, async ({ importId }) => ({
     status: 'ok' as const,
     data: { accepted: workspace.cancel(importId) },
   }))
+  handle('listRecords', z.strictObject({ viewId: z.uuidv4(), projectId: z.string() }), (input) =>
+    workspace.listRecords(input),
+  )
+  handle('getRecord', z.strictObject({ viewId: z.uuidv4(), recordRef: z.uuidv4() }), (input) =>
+    workspace.getRecord(input),
+  )
   contents.on('did-start-navigation', (event) => {
     if (event.isMainFrame && !event.isSameDocument) workspace.reset()
   })

@@ -46,14 +46,18 @@ function attributes(
   return Object.fromEntries(attrs)
 }
 
+type FieldValue = [list: Diagnostic[], field: Field, name: string, value: string | undefined]
+
+function valid(...args: FieldValue): string | undefined
+function valid<const T extends string>(...args: [...FieldValue, T[]]): T | undefined
 function valid(
   list: Diagnostic[],
   field: Field,
   name: string,
   value: string | undefined,
-  rule: string[] | RegExp = localId,
+  choices?: string[],
 ) {
-  if (value && (Array.isArray(rule) ? rule.includes(value) : rule.test(value))) return value
+  if (value && (choices ? choices.includes(value) : localId.test(value))) return value
   problem(list, field, name, 'invalid-value', value)
 }
 

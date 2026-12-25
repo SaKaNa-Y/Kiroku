@@ -1,11 +1,43 @@
-import type { ImportProgress, OpenResult, Progress } from '../shared/bridge'
+import type {
+  ImportProgress,
+  OpenResult,
+  Progress,
+  ReaderApi,
+  RecordSummary,
+} from '../shared/bridge'
+import type { RecordFacts } from '../shared/records/facts'
 import type { ActiveCollection, ParseBatch } from './collection'
 import { basename } from 'node:path'
 import { importCollection } from './collection'
 import { ImportFailure } from './declaration'
-import { authorizeRoot } from './source'
+import { authorizeRoot, readSourceFile } from './source'
 
 const stopped = { status: 'error', error: { code: 'IMPORT_CANCELED' } } as const
+
+const stale = { status: 'error', error: { code: 'STALE_VIEW' } } as const
+const invalid = { status: 'error', error: { code: 'INVALID_REQUEST' } } as const
+const kinds = {
+  findings: 'finding',
+  improvements: 'improvement',
+  explorations: 'exploration',
+} as const
+const byNumber = new Intl.Collator('en', { numeric: true })
+
+function summary(record: RecordFacts): RecordSummary {
+  const { recordRef, number, title, uuid, directory, archive } = record
+  const archived = directory === 'archive'
+  return {
+    recordRef,
+    number,
+    title,
+    ...(uuid && { uuid }),
+    type: archived ? (archive?.kind ?? 'unknown') : kinds[directory],
+    lifecycle: archived ? 'archived' : 'active',
+    ...(archived && { archiveOutcome: archive?.outcome ?? 'unknown' }),
+    assessment: record.assessment?.status ?? 'unknown',
+    decisionPending: record.decisionPending ?? false,
+  }
+}
 
 // A workspace belongs to one window. Navigation revokes the document's grant.
 export class Workspace {
@@ -51,6 +83,37 @@ export class Workspace {
       return { status: 'error', error: { code: 'INTERNAL' } }
     } finally {
       if (this.task === task) this.task = undefined
+    }
+  }
+
+  listRecords: ReaderApi['listRecords'] = async ({ viewId, projectId }) => {
+    const active = this.current
+    if (!active || active.view.viewId !== viewId) return stale
+    const project = active.inventory.projects.find((project) => project.projectId === projectId)
+    if (!project) return invalid
+    const rows = project.records.map(summary)
+    return { status: 'ok', data: rows.sort((a, b) => byNumber.compare(b.number, a.number)) }
+  }
+
+  getRecord: ReaderApi['getRecord'] = async ({ viewId, recordRef }) => {
+    const active = this.current
+    if (!active || active.view.viewId !== viewId) return stale
+    const file = active.files.get(recordRef)
+    if (!file) return invalid
+    try {
+      const { text, digest } = await readSourceFile(active.root, file.path)
+      // Navigation or a new import can revoke this view while the read is pending.
+      if (active !== this.current || file.digest !== digest) return stale
+      const diagnostics = active.view.report.diagnostics.filter((item) => item.file === file.path)
+      return { status: 'ok', data: { recordRef, text, diagnostics } }
+    } catch (error) {
+      if (active !== this.current) return stale
+      const { code } = error as NodeJS.ErrnoException
+      if (code === 'ENOENT' || code === 'ENOTDIR')
+        return { status: 'error', error: { code: 'RECORD_MISSING' } }
+      if (code === 'EACCES') return { status: 'error', error: { code: 'ACCESS_DENIED' } }
+      if (code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return stale
+      return { status: 'error', error: { code: 'INTERNAL' } }
     }
   }
 

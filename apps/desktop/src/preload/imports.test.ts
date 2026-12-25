@@ -34,5 +34,13 @@ it('returns a lost reply without replaying the request or exposing the error', a
   const invoke = vi.fn().mockRejectedValue(new Error('private path'))
   const api = importBridge(Object.assign(new EventEmitter(), { invoke }) as unknown as IpcRenderer)
   expect(await api.openCollection()).toEqual({ status: 'error', error: { code: 'IPC_FAILURE' } })
-  expect(invoke).toHaveBeenCalledTimes(1)
+  const list = { viewId: 'view', projectId: 'project' }
+  const record = { viewId: 'view', recordRef: 'record' }
+  expect(await api.listRecords(list)).toEqual({ status: 'error', error: { code: 'IPC_FAILURE' } })
+  expect(await api.getRecord(record)).toEqual({ status: 'error', error: { code: 'IPC_FAILURE' } })
+  expect(invoke).toHaveBeenCalledTimes(3)
+  expect(invoke.mock.calls.slice(1)).toEqual([
+    [channels.listRecords, list],
+    [channels.getRecord, record],
+  ])
 })

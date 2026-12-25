@@ -99,6 +99,7 @@ function resolveReplacements(record: RecordFacts, decisions: Map<string, Decisio
     if (latest.choice !== 'rejected') current.push(latest)
   }
   for (const choices of indexBy(current, (decision) => decision.scope ?? '').values()) {
+    if (choices.length === 1 && choices[0].choice === 'pending') record.decisionPending = true
     if (choices.length > 1) {
       for (const choice of choices)
         problem(issues, choice, 'Decision', 'competing-decisions', choice.scope ?? undefined)

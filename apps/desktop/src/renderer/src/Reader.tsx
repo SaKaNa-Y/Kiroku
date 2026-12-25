@@ -1,0 +1,286 @@
+import type { ReactNode } from 'react'
+import type { ReaderApi, RecordSummary } from '../../shared/bridge'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Button } from '@base-ui/react/button'
+import './reader.css'
+
+const Body = lazy(() => import('./Body'))
+const assessments = {
+  confirmed: 'i-lucide-circle-check',
+  proposed: 'i-lucide-lightbulb',
+  suspected: 'i-lucide-circle-help',
+  disproved: 'i-lucide-circle-x',
+  unknown: 'i-lucide-circle-dashed',
+}
+const folders = ['records', 'findings', 'improvements', 'explorations', 'archive'] as const
+type Folder = (typeof folders)[number]
+const icons = {
+  records: 'i-lucide-files',
+  findings: 'i-lucide-circle-dot',
+  improvements: 'i-lucide-trending-up',
+  explorations: 'i-lucide-compass',
+  archive: 'i-lucide-archive',
+}
+
+function belongs(record: RecordSummary, folder: Folder) {
+  if (record.lifecycle === 'archived') return folder === 'archive'
+  return folder === 'records' || folder === record.type + 's'
+}
+
+function Status({ record }: { record: RecordSummary }) {
+  const { t } = useTranslation()
+  return (
+    <span className="status">
+      <span>
+        {record.number} · {t(`kind.${record.type}`)}
+      </span>
+      <span className={record.assessment}>
+        <span aria-hidden="true" className={'icon ' + assessments[record.assessment]} />
+        {t(`assessment.${record.assessment}`)}
+      </span>
+    </span>
+  )
+}
+
+function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
+  const { t } = useTranslation()
+  const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['getRecord']>>>()
+  const { recordRef } = record
+  useEffect(() => {
+    let current = true
+    void window.kiroku.getRecord({ viewId, recordRef }).then((reply) => {
+      if (current) setResult(reply)
+    })
+    return () => {
+      current = false
+    }
+  }, [viewId, recordRef])
+  const loading = <p role="status">{t('loadingRecords')}</p>
+  return (
+    <article tabIndex={0}>
+      <header>
+        <Status record={record} />
+      </header>
+      {!result ? (
+        loading
+      ) : result.status === 'error' ? (
+        <p role="alert">
+          {result.error.code === 'STALE_VIEW' ? t('changedRecord') : t('cannotRead')}
+        </p>
+      ) : (
+        <Suspense fallback={loading}>
+          <Body text={result.data.text} />
+        </Suspense>
+      )}
+    </article>
+  )
+}
+
+interface ReaderProps {
+  viewId: string
+  projectId: string
+  project: ReactNode
+  back: ReactNode
+  menu: boolean
+  collapsed: boolean
+  setCollapsed: (value: boolean) => void
+  settings: ReactNode
+}
+
+export function Reader({
+  viewId,
+  projectId,
+  project,
+  back,
+  menu,
+  collapsed,
+  setCollapsed,
+  settings,
+}: ReaderProps) {
+  const { t } = useTranslation()
+  const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['listRecords']>>>()
+  const [folder, setFolder] = useState<Folder>('records')
+  const [selected, setSelected] = useState<RecordSummary>()
+  const focusOnOpen = useRef(false)
+  const [peek, setPeek] = useState(false)
+  const timer = useRef<number>(undefined)
+  const panel = useRef<HTMLElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    let current = true
+    void window.kiroku.listRecords({ viewId, projectId }).then((reply) => {
+      if (current) setResult(reply)
+    })
+    return () => {
+      current = false
+      window.clearTimeout(timer.current)
+    }
+  }, [viewId, projectId])
+  function reveal(open: boolean, delay = 0) {
+    window.clearTimeout(timer.current)
+    if (delay) timer.current = window.setTimeout(() => setPeek(open), delay)
+    else setPeek(open)
+  }
+  useEffect(() => {
+    if (!peek || menu) return
+    if (focusOnOpen.current) {
+      panel.current?.querySelector('button')?.focus()
+      focusOnOpen.current = false
+    }
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        document.querySelector('[role="dialog"]')
+      )
+        return
+      if (panel.current?.contains(document.activeElement)) toggle.current?.focus()
+      reveal(false)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [peek, menu])
+  const items = result?.status === 'ok' ? result.data : []
+  const rows = items.filter((record) => belongs(record, folder))
+  const labels = {
+    records: t('records'),
+    findings: t('findings'),
+    improvements: t('improvements'),
+    explorations: t('explorations'),
+    archive: t('archive'),
+  }
+  const visible = peek || menu
+  return (
+    <section
+      className="reader"
+      data-collapsed={collapsed}
+      data-peek={visible}
+      data-reading={!!selected}
+    >
+      <div
+        className="edge"
+        onMouseEnter={() => reveal(true, 250)}
+        onMouseLeave={() => reveal(false, 300)}
+      />
+      <nav
+        ref={panel}
+        aria-label={t('records')}
+        onMouseEnter={() => window.clearTimeout(timer.current)}
+        onMouseLeave={() => {
+          if (!panel.current?.querySelector(':focus-visible')) reveal(false, 300)
+        }}
+        onBlur={(event) => {
+          if (
+            !event.currentTarget.contains(event.relatedTarget) &&
+            !event.currentTarget.matches(':hover')
+          )
+            reveal(false, 300)
+        }}
+      >
+        {project}
+        {result?.status === 'ok' &&
+          folders.map((key) => (
+            <Button
+              key={key}
+              aria-current={folder === key}
+              onClick={() => {
+                if (peek) toggle.current?.focus()
+                setFolder(key)
+                setSelected(undefined)
+                reveal(false)
+              }}
+            >
+              <span aria-hidden="true" className={'icon ' + icons[key]} />
+              {labels[key]}
+              <span>{items.filter((record) => belongs(record, key)).length}</span>
+            </Button>
+          ))}
+        <footer>
+          {back}
+          {settings}
+        </footer>
+      </nav>
+      <div className="results">
+        <header>
+          <Button
+            ref={toggle}
+            aria-label={t('toggleNavigation')}
+            title={t('toggleNavigation')}
+            onClick={() => {
+              if (window.matchMedia('(min-width: 900px)').matches) {
+                setCollapsed(!collapsed)
+                reveal(false)
+              } else {
+                focusOnOpen.current = !peek
+                reveal(!peek)
+              }
+            }}
+          >
+            <span className="icon i-lucide-panel-left" aria-hidden="true" />
+          </Button>
+          <h2>{labels[folder]}</h2>
+          {selected && (
+            <Button className="return-list" onClick={() => setSelected(undefined)}>
+              <span className="icon i-lucide-arrow-left" aria-hidden="true" />
+              {labels[folder]}
+            </Button>
+          )}
+          {result?.status === 'ok' && <span>{rows.length}</span>}
+        </header>
+        {!result ? (
+          <p role="status">{t('loadingRecords')}</p>
+        ) : result.status === 'error' ? (
+          <p role="alert">{t('cannotRead')}</p>
+        ) : !rows.length ? (
+          <p role="status">{t('noRecords')}</p>
+        ) : (
+          <div className="rows" key={folder}>
+            {rows.map((record) => (
+              <Button
+                key={record.recordRef}
+                aria-current={selected === record}
+                onClick={() => {
+                  setSelected(record)
+                  reveal(false)
+                }}
+              >
+                <Status record={record} />
+                <span
+                  className="row-title"
+                  onMouseEnter={({ currentTarget: el }) => {
+                    el.title = el.scrollHeight > el.clientHeight ? el.textContent : ''
+                  }}
+                >
+                  {record.title || t('untitled')}
+                </span>
+                {record.archiveOutcome && (
+                  <small>
+                    <span aria-hidden="true" className="icon i-lucide-archive" />
+                    {t(`outcome.${record.archiveOutcome}`)}
+                  </small>
+                )}
+                {record.decisionPending && (
+                  <small>
+                    <span aria-hidden="true" className="icon i-lucide-clock" />
+                    {t('decisionPending')}
+                  </small>
+                )}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="reading">
+        {selected ? (
+          <Detail key={selected.recordRef} viewId={viewId} record={selected} />
+        ) : (
+          <div className="placeholder">
+            <span className="i-lucide-book-open" aria-hidden="true" />
+            {rows.length ? t('selectRecord') : labels[folder]}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

@@ -8,7 +8,11 @@
 
 Choose **Open Existing Collection** and select the folder that contains `records.json`. Try the [Calendar example](examples/records/records/). Kiroku opens a single project directly. For larger collections, search by project name or folder and press Enter to open a match. Choose **Import report** to see counts, warnings and skipped items.
 
-Kiroku leaves the files unchanged. If you cancel an import or the folder fails validation, the previous collection stays open. This build supports Records v1. Reading an individual record and checking GitHub status come later.
+In Calendar, choose **Findings** and open **002** to read the record. Choose **Archived** to browse the two archived records. In a collection with several projects, select the project name in the sidebar to switch projects.
+
+Kiroku reads Records v1 files offline and leaves them unchanged. If a record changes after import, reopen the collection to read the latest version. Links and images in Markdown appear as text.
+
+Kiroku does not check GitHub status yet. If you cancel an import or the folder fails validation, the previous collection stays open.
 
 Open **Settings** to change the language or appearance. Both follow your system by default. You can choose English or Simplified Chinese and preview light or dark mode. Both choices reset when you close the window.
 
@@ -38,7 +42,7 @@ git status --porcelain
 
 The first command restores the three translation skills from the installed `@x18n/cli` package using [`skills-lock.json`](skills-lock.json). It writes project links under `.agents/skills/`. Running the app does not require an agent. After changing a skill provider, use `pnpm skills:sync` and review the sources, versions and hashes before committing both lockfiles.
 
-`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The last test opens the built window in a temporary profile, checks the preload API, keyboard controls and navigation restrictions, and imports disposable copies of the examples. It replaces the native folder picker with fixed selections. Run it after a build. The final Git command should print nothing in a clean checkout.
+`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The last test opens the built window in a temporary profile, checks the preload API, keyboard controls and navigation restrictions, and imports disposable copies of the examples. It replaces the native folder picker with fixed selections. After reading both real 001 records, the test controls the order of replies to check that older responses cannot replace the current record. Run it after a build. The final Git command should print nothing in a clean checkout.
 
 | Command           | Purpose                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |

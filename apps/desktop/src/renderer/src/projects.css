@@ -136,3 +136,19 @@
 .project-list li div {
   white-space: break-spaces;
 }
+.project-picker {
+  width: min(380px, 85vw);
+  max-height: min(440px, var(--available-height));
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--base);
+  box-shadow: 0 10px 38px #0002;
+}
+.project-picker .project-search {
+  margin: 0 0 6px;
+}
+.project-picker .project-name {
+  overflow-wrap: anywhere;
+}
