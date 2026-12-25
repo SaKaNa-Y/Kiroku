@@ -601,13 +601,24 @@ it('lists only summary fields and reads the exact original Markdown on demand', 
     uuid: 'e8f47452-595f-476b-a3ee-cb134b16fcc0',
     title: 'The agenda jumps to the morning after a visit to the month view',
     decisionPending: false,
+    reviewHold: true,
   })
   const path = join(root, 'calendar/findings/002-lost-scroll-position/record.md')
   const text = await readFile(path, 'utf8')
   const input = { viewId, recordRef }
   expect(await workspace.getRecord(input)).toEqual({
     status: 'ok',
-    data: { recordRef, text, diagnostics: [] },
+    data: {
+      recordRef,
+      text,
+      diagnostics: [],
+      reading: expect.objectContaining({
+        cases: [
+          expect.objectContaining({ reviewHold: false }),
+          expect.objectContaining({ reviewHold: true }),
+        ],
+      }),
+    },
   })
   await writeFile(path, text.replace('agenda', 'screen'))
   expect(await workspace.getRecord(input)).toEqual({

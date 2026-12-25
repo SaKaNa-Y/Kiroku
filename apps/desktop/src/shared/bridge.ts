@@ -125,9 +125,52 @@ export interface RecordSummary {
   archiveOutcome?: ArchiveOutcome
   assessment: Assessment
   decisionPending: boolean
+  reviewHold: boolean
 }
 
-interface RecordDetail {
+export interface ReadingText {
+  text: string
+  line: number
+}
+
+export interface Build {
+  id: string
+  label: string
+}
+
+export interface Attempt extends ReadingText {
+  name?: string
+  day: string
+  phase: string
+  status: string
+  build?: string
+  dispositions: (ReadingText & {
+    stage: string
+    action: string
+    reason: string
+    by?: string
+    on?: string
+  })[]
+  reviewHold: boolean
+}
+
+export interface VerificationCase extends ReadingText {
+  id: string
+  attempts: Attempt[]
+  reviewHold: boolean
+}
+
+export interface Reading {
+  assessment?: ReadingText
+  nextActions: (ReadingText & { when?: string })[]
+  implementation: (ReadingText & { role?: string; ownership?: string })[]
+  cases: VerificationCase[]
+  builds: Build[]
+  currentBuild?: string
+}
+
+export interface RecordDetail {
+  reading: Reading
   recordRef: string
   text: string
   diagnostics: ImportDiagnostic[]

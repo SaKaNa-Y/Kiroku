@@ -6,6 +6,7 @@ import type {
   RecordSummary,
 } from '../shared/bridge'
 import type { RecordFacts } from '../shared/records/facts'
+import { projectReading, hasReviewHold } from '../shared/records/reading'
 import type { ActiveCollection, ParseBatch } from './collection'
 import { basename } from 'node:path'
 import { importCollection } from './collection'
@@ -35,6 +36,7 @@ function summary(record: RecordFacts): RecordSummary {
     lifecycle: archived ? 'archived' : 'active',
     ...(archived && { archiveOutcome: archive?.outcome ?? 'unknown' }),
     assessment: record.assessment?.status ?? 'unknown',
+    reviewHold: hasReviewHold(record),
     decisionPending: record.decisionPending ?? false,
   }
 }
@@ -105,7 +107,14 @@ export class Workspace {
       // Navigation or a new import can revoke this view while the read is pending.
       if (active !== this.current || file.digest !== digest) return stale
       const diagnostics = active.view.report.diagnostics.filter((item) => item.file === file.path)
-      return { status: 'ok', data: { recordRef, text, diagnostics } }
+      for (const project of active.inventory.projects) {
+        const record = project.records.find((candidate) => candidate.recordRef === recordRef)
+        if (record) {
+          const reading = projectReading(record)
+          return { status: 'ok', data: { recordRef, text, diagnostics, reading } }
+        }
+      }
+      return invalid
     } catch (error) {
       if (active !== this.current) return stale
       const { code } = error as NodeJS.ErrnoException

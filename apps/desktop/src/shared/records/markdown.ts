@@ -25,14 +25,15 @@ function labelOf(node: Paragraph) {
   if (label.type === 'text') return label.value
 }
 
-function codes(node: Paragraph | Heading, skip: number) {
+function content(node: Paragraph | Heading, skip: number) {
   const values: string[] = []
-  for (const part of node.children.slice(skip)) {
+  for (; skip < node.children.length; skip++) {
+    const part = node.children[skip]
     if (part.type === 'text' && !part.value.trim()) continue
     if (part.type !== 'inlineCode') break
     values.push(part.value)
   }
-  return values
+  return { values, description: toString(node.children.slice(skip), { includeHtml: false }).trim() }
 }
 
 export function readMarkdown(text: string) {
@@ -73,7 +74,7 @@ export function readMarkdown(text: string) {
     if (label !== 'Options') range.end = at(paragraph).end
     const field = {
       at: range,
-      values: codes(paragraph, label ? 1 : 0),
+      ...content(paragraph, label ? 1 : 0),
       links: byParagraph.get(paragraph) ?? [],
     }
     const children: Item[] = []
@@ -95,7 +96,7 @@ export function readMarkdown(text: string) {
     if (node.type === 'heading' && node.depth <= 2) section = toString(node)
     collect(node)
     if (node.type === 'heading') {
-      const field = { at: at(node), values: codes(node, 0), links: byParagraph.get(node) ?? [] }
+      const field = { at: at(node), ...content(node, 0), links: byParagraph.get(node) ?? [] }
       blocks.push({ type: 'heading', depth: node.depth, text: toString(node), field })
     } else if (node.type === 'list') {
       for (const entry of node.children) {

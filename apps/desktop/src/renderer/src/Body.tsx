@@ -9,6 +9,7 @@ export default memo(function Body({ text }: { text: string }) {
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
+          li: ({ node, ...props }) => <li {...props} data-line={node?.position?.start.line} />,
           a: ({ children }) => <span className="citation">{children}</span>,
           img: ({ alt }) => <span>{alt}</span>,
         }}
