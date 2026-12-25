@@ -170,6 +170,18 @@ else
       void canCopy(contents).then(callback, () => callback(false))
     })
     const assets = new URL('.', entry).href
+    // A module worker has its own script policy. Only its entry needs WASM.
+    browser.webRequest.onHeadersReceived(({ url, responseHeaders }, callback) => {
+      const path = url.slice(assets.length).split('?')[0]
+      if (url.startsWith(assets) && /^(.+\/)?highlight\.worker(-[\w-]+)?\.(js|ts)$/.test(path)) {
+        callback({
+          responseHeaders: {
+            ...responseHeaders,
+            'Content-Security-Policy': ["default-src 'none'; script-src 'self' 'wasm-unsafe-eval'"],
+          },
+        })
+      } else callback({})
+    })
     browser.webRequest.onBeforeRequest(({ url }, callback) => {
       const allowed =
         url.startsWith(assets) ||

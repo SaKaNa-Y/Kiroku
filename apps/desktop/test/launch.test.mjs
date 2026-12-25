@@ -1381,9 +1381,30 @@ test(
     await writeFile(
       file,
       (await readFile(file, 'utf8')) +
-        '\n\n![Week view](attachments/week.png) [Log](attachments/replay.log) [Notes](attachments/trace.md) [Calendar site](' +
+        '\n\n![Week view](attachments/week.png) [Log](attachments/replay.log) [Code](attachments/code.md) [Notes](attachments/trace.md) [Calendar site](' +
         url +
         ')\n',
+    )
+    const source = 'const day: string = "月"'
+    await writeFile(
+      attachment('code.md'),
+      [
+        '~~~ts',
+        source,
+        '~~~',
+        '~~~unknown',
+        'sample',
+        '~~~',
+        '~~~',
+        'raw',
+        '~~~',
+        '~~~text',
+        'text',
+        '~~~',
+        '~~~js',
+        'x'.repeat(2048),
+        '~~~',
+      ].join('\n'),
     )
     await writeFile(attachment('replay.log'), 'first line\n' + 'x'.repeat(280000) + '\nlast line')
     await writeFile(
@@ -1508,6 +1529,34 @@ test(
     await page.locator('.evidence-original button').click()
     await page.locator('.evidence-original button:enabled').waitFor()
     assert.deepEqual(await actions(), [url, await realpath(attachment('trace.md'))])
+    await select('code.md')
+    const blocks = page.locator('.document .code-block')
+    const keyword = blocks.first().locator('pre code span').first()
+    await keyword.waitFor()
+    const color = async (colorScheme) => {
+      await page.emulateMedia({ colorScheme })
+      return keyword.evaluate((element) => getComputedStyle(element).color)
+    }
+    assert.notEqual(await color('light'), await color('dark'))
+    assert.deepEqual(await blocks.locator('code').allTextContents(), [
+      source,
+      'sample',
+      'raw',
+      'text',
+      'x'.repeat(2048),
+    ])
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => {
+        window.copiedSource = text
+      }
+    })
+    await blocks.first().locator('.code-copy').click()
+    assert.equal(await page.evaluate(() => window.copiedSource), source)
+    assert.equal(await blocks.locator('.code-plain').count(), 1)
+    await blocks.last().locator('.code-plain').hover()
+    await page.locator('.code-tip').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.code-tip').waitFor({ state: 'hidden' })
     assert.deepEqual(requests, [])
   },
 )

@@ -1,3 +1,4 @@
+import { codeLanguages } from './code-languages'
 import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
@@ -14,6 +15,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    define: codeLanguages,
+    worker: { format: 'es' },
     server: { host: '127.0.0.1' },
     plugins: [
       react(),

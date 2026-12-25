@@ -1,4 +1,11 @@
 {
+  "codeCopy": "复制",
+  "codeCopied": "已复制",
+  "codeManual": "按 ⌘C",
+  "codePlain": "纯文本",
+  "codeSize": "代码块过大，未启用语法高亮。",
+  "codeTimeout": "语法高亮超时。",
+  "codeFailure": "语法高亮暂不可用。",
   "copyLink": "复制链接",
   "linkCopied": "已复制",
   "openInBrowser": "在浏览器中打开",

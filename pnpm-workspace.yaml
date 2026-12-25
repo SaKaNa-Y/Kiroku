@@ -30,6 +30,7 @@ catalogs:
     react-i18next: 18.0.4
     react-markdown: 10.1.0
     remark-gfm: 4.0.1
+    shiki: 4.8.2
     unocss: 66.14.0
   records:
     jsonc-parser: 3.3.1

@@ -1,4 +1,11 @@
 {
+  "codeCopy": "Copy",
+  "codeCopied": "Copied",
+  "codeManual": "Press ⌘C",
+  "codePlain": "Plain text",
+  "codeSize": "This block is too large for syntax highlighting.",
+  "codeTimeout": "Syntax highlighting took too long.",
+  "codeFailure": "Syntax highlighting is unavailable.",
   "copyLink": "Copy link",
   "linkCopied": "Copied",
   "openInBrowser": "Open in browser",

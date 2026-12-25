@@ -1,3 +1,4 @@
+import { codeLanguages } from './apps/desktop/code-languages'
 import { builtinModules } from 'node:module'
 import { defineConfig } from 'vite-plus'
 
@@ -23,6 +24,7 @@ function restrict(files: string[], patterns: string[]) {
 }
 
 export default defineConfig({
+  define: codeLanguages,
   fmt: {
     ignorePatterns: ignored,
     singleQuote: true,

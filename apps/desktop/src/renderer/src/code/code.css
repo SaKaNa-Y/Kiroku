@@ -1,0 +1,116 @@
+.code-block {
+  background: light-dark(#f6f6f5, #1c1c1c);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 1px 0 16px;
+  container-type: inline-size;
+}
+.code-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px 5px 15px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  min-height: 39px;
+  user-select: none;
+}
+.code-header strong {
+  font-weight: 540;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-header .icon {
+  width: 14px;
+  height: 14px;
+}
+.reader .code-header button {
+  gap: 6px;
+  color: var(--sub);
+  font: inherit;
+  border-radius: 5px;
+  padding: 3px 6px;
+  line-height: 21px;
+  flex: none;
+}
+.reader .code-header button:focus-visible {
+  outline-offset: 1px;
+}
+.reader .code-header button:is(:hover, [data-popup-open]) {
+  color: var(--fg);
+  background: var(--plate);
+}
+.code-copy {
+  margin-left: auto;
+}
+.reader .code-block pre {
+  font:
+    13.5px/1.7 Menlo,
+    monospace;
+  overflow: auto;
+  white-space: pre;
+  padding: 12px 15px;
+  margin: 0;
+  tab-size: 2;
+  background: transparent;
+}
+.code-block pre:focus-visible {
+  outline: 1px solid var(--sub);
+  outline-offset: -3px;
+}
+.reader .code-block code {
+  font: inherit;
+  user-select: text;
+  color: var(--fg);
+  background: transparent;
+  padding: 0;
+}
+.code-block code span {
+  color: light-dark(var(--shiki-light), var(--shiki-dark));
+  font-weight: var(--shiki-light-font-weight, normal);
+  font-style: var(--shiki-light-font-style, normal);
+  text-decoration: var(--shiki-light-text-decoration, none);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .code-block code span {
+    font-weight: var(--shiki-dark-font-weight, normal);
+    font-style: var(--shiki-dark-font-style, normal);
+    text-decoration: var(--shiki-dark-text-decoration, none);
+  }
+}
+:root[data-theme='dark'] .code-block code span {
+  font-weight: var(--shiki-dark-font-weight, normal);
+  font-style: var(--shiki-dark-font-style, normal);
+  text-decoration: var(--shiki-dark-text-decoration, none);
+}
+.code-block ::selection {
+  background: Highlight;
+  color: HighlightText;
+}
+.code-tip {
+  font:
+    13px/1.5 'Geist Variable',
+    'PingFang SC',
+    sans-serif;
+  max-width: min(310px, 100vw - 24px);
+  background: var(--base);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  border-radius: 8px;
+  box-shadow:
+    0 4px 17px #0002,
+    0 1px 3px #0001;
+  padding: 6px 10px;
+}
+@container (width < 480px) {
+  .code-header {
+    gap: 1px;
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .reader .code-header button {
+    padding-inline: 4px;
+  }
+}

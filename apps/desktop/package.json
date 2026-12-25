@@ -27,6 +27,7 @@
     "react-markdown": "catalog:frontend",
     "remark-gfm": "catalog:frontend",
     "remark-parse": "catalog:records",
+    "shiki": "catalog:frontend",
     "unified": "catalog:records",
     "write-file-atomic": "catalog:desktop",
     "zod": "catalog:desktop"

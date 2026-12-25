@@ -1,4 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
+import { I18nextProvider } from 'react-i18next'
+import { createTranslations } from './i18n'
 import { expect, it } from 'vitest'
 import Body from './Body'
 
@@ -49,4 +51,24 @@ it('resolves a reference outside the excerpt and checks both offsets before enab
   expect(render(start + '[report][r]'.length)).toContain('data-citation="report"')
   expect(render(start + 1)).not.toContain('data-citation')
   expect(render(start + 1)).not.toContain('Sources')
+})
+
+it('shows escaped code immediately and marks only oversized supported blocks', async () => {
+  const i18n = await createTranslations('en')
+  const large = 'x'.repeat(2048)
+  const text = [
+    '`inline`',
+    '~~~ts\r\n\tconst x = <img>\r\n\treturn x\r\n~~~',
+    ...['ts', 'text', 'unknown', ''].map((label) => '~~~' + label + '\n' + large + '\n~~~'),
+  ].join('\n\n')
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <Body text={text} />
+    </I18nextProvider>,
+  )
+  expect(html).toContain('<code>inline</code>')
+  expect(html).toContain('<code>\tconst x = &lt;img&gt;\r\n\treturn x</code>')
+  expect(html.match(/Plain text/g)).toHaveLength(1)
+  expect(html.match(/>Copy</g)).toHaveLength(5)
+  expect(html.split(large)).toHaveLength(5)
 })
