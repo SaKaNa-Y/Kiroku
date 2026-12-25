@@ -1,0 +1,115 @@
+import type {
+  PreferenceRequest,
+  PreferenceState,
+  Preferences as Values,
+} from '../shared/preferences'
+import { lstat, mkdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import writeFileAtomic from 'write-file-atomic'
+import * as z from 'zod/mini'
+import { defaults } from '../shared/preferences'
+
+const language = z.enum(['system', 'en', 'zh-Hans'])
+const appearance = z.enum(['system', 'light', 'dark'])
+const file = z.strictObject({ version: z.literal(1), language, appearance })
+export const preferenceRequest: z.ZodMiniType<PreferenceRequest> = z.union([
+  z.strictObject({ kind: z.literal('read') }),
+  z.strictObject({ kind: z.literal('set'), language }),
+  z.strictObject({ kind: z.literal('set'), appearance }),
+])
+
+type Loaded =
+  | { values: Values; problem?: never }
+  | { values?: never; problem: 'damaged' | 'newer' | 'denied' }
+
+function parse(bytes: Buffer): Loaded {
+  try {
+    const raw: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      'version' in raw &&
+      typeof raw.version === 'number' &&
+      raw.version > 1
+    )
+      return { problem: 'newer' }
+    const { language, appearance } = file.parse(raw)
+    return { values: { language, appearance } }
+  } catch {
+    return { problem: 'damaged' }
+  }
+}
+
+export class Preferences {
+  private readonly directory: string
+  private readonly path: string
+  private tail = Promise.resolve()
+  private state: PreferenceState = { revision: 0, values: defaults }
+  private listeners = new Set<(state: PreferenceState) => void>()
+
+  constructor(profile: string) {
+    this.directory = join(profile, 'workspace')
+    this.path = join(this.directory, 'preferences.json')
+  }
+
+  private async load(): Promise<Loaded> {
+    try {
+      await mkdir(this.directory, { recursive: true, mode: 0o700 })
+      if (!(await lstat(this.directory)).isDirectory()) return { problem: 'denied' }
+      const stat = await lstat(this.path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      if (!stat) return { values: defaults }
+      if (!stat.isFile()) return { problem: 'denied' }
+      return parse(await readFile(this.path))
+    } catch {
+      return { problem: 'denied' }
+    }
+  }
+
+  private async apply(request: PreferenceRequest): Promise<Omit<PreferenceState, 'revision'>> {
+    const current = await this.load()
+    if (current.problem) return { values: defaults, problem: current.problem }
+    const values = current.values
+    if (request.kind === 'read') return { values }
+    const next =
+      'language' in request
+        ? { ...values, language: request.language }
+        : { ...values, appearance: request.appearance }
+    if (values.language === next.language && values.appearance === next.appearance)
+      return { values }
+    try {
+      const text = JSON.stringify(file.parse({ version: 1, ...next }))
+      await writeFileAtomic(this.path, text, { mode: 0o600, fsync: true })
+      return { values: next }
+    } catch {
+      return { values, problem: 'write' }
+    }
+  }
+
+  // The queue includes the read and merge, not only the atomic replacement.
+  run(request: PreferenceRequest) {
+    const result = this.tail.then(async () => {
+      const next = await this.apply(request)
+      this.state = { ...next, revision: this.state.revision + 1 }
+      for (const notify of this.listeners) notify(this.state)
+      return this.state
+    })
+    this.tail = result.then(
+      () => {},
+      () => {},
+    )
+    return result
+  }
+
+  subscribe(listener: (state: PreferenceState) => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  drain() {
+    return this.tail
+  }
+}

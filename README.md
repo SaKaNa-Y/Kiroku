@@ -20,7 +20,7 @@ Kiroku reads Records v1 files offline and leaves them unchanged. If a record cha
 
 Kiroku does not check GitHub status yet. If you cancel an import or the folder fails validation, the previous collection stays open.
 
-Open **Settings** to change the language or appearance. Both follow your system by default. You can choose English or Simplified Chinese and preview light or dark mode. Both choices reset when you close the window.
+Open **Settings** to change the language or appearance. Both follow your system by default. You can select English or Simplified Chinese and use light or dark mode. Kiroku remembers your language and appearance choices across launches.
 
 ## Run on macOS
 

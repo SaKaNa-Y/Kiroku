@@ -74,7 +74,6 @@ export function Projects({
   )
   const [duplicate, setDuplicate] = useState<DuplicateRecord>()
   const selected = projects.find((p) => p.projectId === choice?.projectId)
-  const [collapsed, setCollapsed] = useState(false)
   const [menu, setMenu] = useState(false)
   const [menuQuery, setMenuQuery] = useState('')
   const [query, setQuery] = useState('')
@@ -244,6 +243,7 @@ export function Projects({
       key={selected.projectId}
       viewId={view.viewId}
       projectId={selected.projectId}
+      projectPath={selected.path}
       initialDuplicate={duplicate?.projectId === selected.projectId ? duplicate.record : undefined}
       switchProject={(item) => {
         setDuplicate(item)
@@ -251,8 +251,6 @@ export function Projects({
       }}
       project={project}
       menu={menu}
-      collapsed={collapsed}
-      setCollapsed={setCollapsed}
       settings={settings}
       back={
         projects.length > 1 && (

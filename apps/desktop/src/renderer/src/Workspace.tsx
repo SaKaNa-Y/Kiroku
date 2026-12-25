@@ -1,3 +1,4 @@
+import { LayoutContext, useReaderLayout } from './ReaderLayout'
 import type { ReactNode } from 'react'
 import type {
   CollectionView,
@@ -116,6 +117,7 @@ function Report({ view }: { view: CollectionView }) {
 
 export function Workspace({ children }: { children: ReactNode }) {
   const { t, i18n } = useTranslation()
+  const layout = useReaderLayout()
   const [connections, setConnections] = useState<ConnectionList>({
     items: [],
     cleanupPending: false,
@@ -391,6 +393,7 @@ export function Workspace({ children }: { children: ReactNode }) {
   return (
     <>
       <header className="toolbar">
+        <div className="reader-tools" ref={layout.setBeforeMenu} />
         {menu}
         {action}
         <Dialog.Root key={session}>
@@ -417,6 +420,7 @@ export function Workspace({ children }: { children: ReactNode }) {
             </Dialog.Popup>
           </Dialog.Portal>
         </Dialog.Root>
+        <div className="reader-tools" ref={layout.setBeforeRefresh} />
         <Refresh
           failure={revoked && warning?.code !== 'IMPORT_FAILED' ? { code: 'STALE_VIEW' } : warning}
           unavailable={unavailable}
@@ -439,7 +443,9 @@ export function Workspace({ children }: { children: ReactNode }) {
       </header>
       {connectionProblem}
       {failure}
-      <Projects key={session} refresh={refresh} view={view} settings={children} />
+      <LayoutContext.Provider value={layout}>
+        <Projects key={session} refresh={refresh} view={view} settings={children} />
+      </LayoutContext.Provider>
     </>
   )
 }
