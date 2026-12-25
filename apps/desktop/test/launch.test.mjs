@@ -100,6 +100,13 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
 
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
+  const duplicates = join(examples, 'invalid/duplicate-id')
+  await mkdir(join(duplicates, 'print'))
+  await rename(join(duplicates, 'calendar/improvements'), join(duplicates, 'print/improvements'))
+  const manifest = join(duplicates, 'records.json')
+  const collection = JSON.parse(await readFile(manifest, 'utf8'))
+  collection.projects.push({ id: 'example-print', path: 'print' })
+  await writeFile(manifest, JSON.stringify(collection))
   const aliases = join(home, 'aliases')
   const projects = [
     {
@@ -136,6 +143,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       null,
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'records'),
+      duplicates,
       join(examples, 'records'),
       join(examples, 'invalid/unsupported-version'),
       join(examples, 'projects/empty'),
@@ -183,6 +191,19 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   assert.equal(await page.getByRole('alert').count(), 0)
   assert.equal(await page.locator('.totals').count(), 0)
   await open.click()
+  await page.locator('.project-row').filter({ hasText: 'calendar' }).click()
+  const badge = page.locator('.rows .hold')
+  assert.equal(await badge.evaluate((el) => getComputedStyle(el).color), 'rgb(237, 182, 117)')
+  await badge.click()
+  await page.locator('.field-warning button').filter({ hasText: '002' }).click()
+  await page.locator('article header h1').filter({ hasText: 'Add a city' }).waitFor()
+  await page.locator('.project-back').click()
+  const searchProject = page.locator('.project-search input')
+  await searchProject.fill('print')
+  await searchProject.press('Enter')
+  await badge.waitFor()
+  assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'false')
+  await open.click()
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
   await calendar.waitFor()
   await page.getByText('calendar · 8 records').waitFor()
@@ -212,6 +233,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     )
   await checkVerification(page, resize, rows, sidebar, examples)
   await checkRefresh(page, examples, agenda, sidebar, resize)
+  await checkFieldWarnings(page, examples, rows)
   await agenda.click()
   await body.getByText('Preview B, compact retry').waitFor()
   await resize(800)
@@ -708,4 +730,65 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   await page.locator('.missing-record button').first().click()
   await page.locator('article header').waitFor()
   await sidebar.getByRole('button', { name: /Findings/ }).click()
+}
+
+async function checkFieldWarnings(page, examples, rows) {
+  const file = join(examples, 'records/calendar/findings/001-duplicate-reminder/record.md')
+  const original = await readFile(file, 'utf8')
+  const refresh = page.getByRole('button', { name: 'Refresh collection' })
+  const reminder = rows.filter({ hasText: '001' })
+  await writeFile(
+    file,
+    original
+      .replace('covers=single', 'covers=recurring')
+      .replace('- **Assessment**', '\n**Assessment**'),
+  )
+  await refresh.click()
+  await page.locator('.refresh-controls [data-success=true]').waitFor()
+  await reminder.click()
+  const group = page.locator('.warning-group.verification')
+  await group.locator('summary').waitFor()
+  assert.equal(await group.evaluate((el) => el.open), false)
+  await page.locator('.warning-count').filter({ hasText: '2' }).click()
+  await page.locator('.warning-popup button').filter({ hasText: 'recurring' }).click()
+  assert.equal(await group.evaluate((el) => el.open), true)
+  const warning = page.locator('.field-warning').filter({ hasText: 'recurring' })
+  await warning.getByRole('button').click()
+  const source = page.locator('.warning-source')
+  assert.match(await source.locator('mark').innerText(), /covers=recurring/)
+  const copied = await source.locator('pre').evaluate((el) => {
+    const selection = window.getSelection()
+    selection.selectAllChildren(el)
+    const clipboardData = new DataTransfer()
+    el.dispatchEvent(new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }))
+    selection.removeAllRanges()
+    return clipboardData.getData('text/plain')
+  })
+  assert.equal(copied, await readFile(file, 'utf8'))
+  await source.getByRole('button', { name: 'Previous warning' }).click()
+  assert.match(await source.locator('mark').innerText(), /Assessment/)
+  await source.getByRole('button', { name: 'Back to record' }).click()
+  await writeFile(
+    file,
+    original.replace(
+      'covers=single',
+      'covers=single,single`\n  - `passed` `covers=single` `errors=bad',
+    ),
+  )
+  await refresh.click()
+  await group.locator('summary').filter({ hasText: '2' }).waitFor()
+  await group
+    .locator('p')
+    .filter({ hasText: 'does not count toward any case' })
+    .waitFor({ state: 'attached' })
+  await group
+    .locator('p')
+    .filter({ hasText: 'ignored the invalid error count' })
+    .waitFor({ state: 'attached' })
+  await writeFile(file, original)
+  await refresh.click()
+  await page.locator('.warning-count').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: 'Source', exact: true }).click()
+  assert.equal(await source.locator('.inline-issue').count(), 0)
+  await page.keyboard.press('Escape')
 }

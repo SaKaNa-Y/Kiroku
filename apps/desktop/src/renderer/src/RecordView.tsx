@@ -1,5 +1,10 @@
 import type { ReactNode } from 'react'
-import type { EvidenceCitation, RecordDetail, RecordSummary } from '../../shared/bridge'
+import type {
+  DuplicateRecord,
+  EvidenceCitation,
+  RecordDetail,
+  RecordSummary,
+} from '../../shared/bridge'
 import { restoreItem, sameCitation } from './restore'
 import Evidence from './Evidence'
 import { useCallback, useRef, useState } from 'react'
@@ -7,16 +12,18 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import Body from './Body'
 import Verification from './Verification'
+import { FieldWarnings, WarningSection, WarningMenu } from './FieldWarnings'
 import './verification.css'
 
 interface Props {
+  onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail
   record: RecordSummary
   status: ReactNode
 }
 
-export default function RecordView({ viewId, detail, record, status }: Props) {
+export default function RecordView({ viewId, detail, record, status, onDuplicate }: Props) {
   const { t } = useTranslation()
   const [selected, setSelected] = useState<EvidenceCitation>()
   const [showEvidence, setShowEvidence] = useState(false)
@@ -120,44 +127,51 @@ export default function RecordView({ viewId, detail, record, status }: Props) {
       )}
       <article hidden={showEvidence} tabIndex={0}>
         {header}
-        <div className="record-sections">
-          {assessment?.text && <p>{assessment.text}</p>}
-          {nextActions.map((action) => (
-            <div key={action.line} className="next-action">
-              <b>{action.when === 'after-merge' ? t('waitingFor') : t('nextAction')}</b>
-              <p>{action.text}</p>
+        <FieldWarnings detail={detail} onDuplicate={onDuplicate}>
+          <div className="record-sections">
+            <WarningSection section="summary" />
+            {assessment?.text && <p>{assessment.text}</p>}
+            {nextActions.map((action) => (
+              <div key={action.line} className="next-action">
+                <b>{action.when === 'after-merge' ? t('waitingFor') : t('nextAction')}</b>
+                <p>{action.text}</p>
+              </div>
+            ))}
+            <div className="shortcuts">
+              <Button onClick={() => jump(verification.current)}>
+                <span aria-hidden="true" className="icon i-lucide-list-checks" />
+                {t('verification')}
+              </Button>
+              <Button onClick={() => source(assessment?.line)}>
+                <span className="icon i-lucide-file-text" aria-hidden="true" />
+                {t('originalRecord')}
+              </Button>
+              <WarningMenu />
             </div>
-          ))}
-          <div className="shortcuts">
-            <Button onClick={() => jump(verification.current)}>
-              <span aria-hidden="true" className="icon i-lucide-list-checks" />
+            <WarningSection section="decisions" />
+            <WarningSection section="delivery" />
+            {implementation.length > 0 && (
+              <div className="implementation">
+                <h2>{t('implementation')}</h2>
+                {implementation.map((item) => (
+                  <p key={item.line}>
+                    {item.role && (
+                      <small>
+                        {item.role} · {item.ownership}
+                      </small>
+                    )}
+                    {item.text}
+                  </p>
+                ))}
+              </div>
+            )}
+            <h2 ref={verification} tabIndex={-1}>
               {t('verification')}
-            </Button>
-            <Button onClick={() => source(assessment?.line)}>
-              <span className="icon i-lucide-file-text" aria-hidden="true" />
-              {t('originalRecord')}
-            </Button>
+            </h2>
+            <WarningSection section="verification" />
+            <Verification links={links} reading={detail.reading} onSource={source} />
           </div>
-          {implementation.length > 0 && (
-            <div className="implementation">
-              <h2>{t('implementation')}</h2>
-              {implementation.map((item) => (
-                <p key={item.line}>
-                  {item.role && (
-                    <small>
-                      {item.role} · {item.ownership}
-                    </small>
-                  )}
-                  {item.text}
-                </p>
-              ))}
-            </div>
-          )}
-          <h2 ref={verification} tabIndex={-1}>
-            {t('verification')}
-          </h2>
-          <Verification links={links} reading={detail.reading} onSource={source} />
-        </div>
+        </FieldWarnings>
         <div ref={original} tabIndex={-1}>
           <Body text={detail.text} citations={detail.citations} choose={choose} />
         </div>

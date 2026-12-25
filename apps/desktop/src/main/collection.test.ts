@@ -672,7 +672,17 @@ it('keeps duplicate UUIDs out of summaries but shows each record’s own diagnos
     expect(row).not.toHaveProperty('uuid')
     const { recordRef } = row
     expect(await workspace.getRecord({ viewId, recordRef })).toMatchObject({
-      data: { recordRef, diagnostics: [{ reason: 'duplicate-id' }] },
+      data: {
+        recordRef,
+        diagnostics: [{ reason: 'duplicate-id' }],
+        duplicates: [
+          { record: { recordRef }, path: expect.stringMatching(/^calendar\//) },
+          {
+            record: { recordRef: rows.find((other) => other !== row)!.recordRef },
+            path: expect.stringMatching(/^calendar\//),
+          },
+        ],
+      },
     })
   }
 })
@@ -899,3 +909,22 @@ it.each(['final read', 'cancel', 'worker failure', 'preview'] as const)(
     expect(await workspace.getRecord(request)).toMatchObject({ error: { code: 'STALE_VIEW' } })
   },
 )
+
+it.each([
+  ['missing-archive', 'missing-field'],
+  ['missing-delivery-link', 'missing-target'],
+  ['missing-list-marker', 'missing-list-marker'],
+  ['missing-result', 'missing-result'],
+  ['missing-shared-result', 'missing-owner'],
+  ['scope-without-advice', 'scope-without-advice'],
+  ['unknown-case', 'unknown-case'],
+  ['unknown-predecessor', 'unknown-predecessor'],
+])('keeps %s readable and locates its diagnostic in the record', async (folder, reason) => {
+  const { workspace, viewId, list } = await reader(join(examples, 'invalid', folder))
+  const [row] = await list()
+  const result = await workspace.getRecord({ viewId, recordRef: row.recordRef })
+  if (result.status !== 'ok') throw new Error(result.error.code)
+  const issue = result.data.diagnostics.find((d) => d.reason === reason)
+  expect(issue?.line).toBeGreaterThan(0)
+  expect(result.data.text.split('\n')[issue!.line! - 1]).toBeTruthy()
+})

@@ -198,7 +198,32 @@ export class Workspace {
         if (record) {
           const citations = (file.citations ??= evidenceDirectory(file.path, record.links))
           const reading = projectReading(record, citations)
-          return { status: 'ok', data: { recordRef, text, diagnostics, reading, citations } }
+          const duplicate = summary(record).duplicateUuid
+          const duplicates = duplicate
+            ? active.inventory.projects
+                .flatMap(({ projectId, records }) =>
+                  records
+                    .filter((item) =>
+                      item.diagnostics.some(
+                        (d) => d.code === 'duplicate-id' && d.value === duplicate,
+                      ),
+                    )
+                    .map((item) => ({
+                      projectId,
+                      record: summary(item),
+                      path: active.files.get(item.recordRef)!.path,
+                    })),
+                )
+                .sort(
+                  (a, b) =>
+                    Number(b.record.recordRef === recordRef) -
+                    Number(a.record.recordRef === recordRef),
+                )
+            : undefined
+          return {
+            status: 'ok',
+            data: { recordRef, text, diagnostics, reading, citations, duplicates },
+          }
         }
       }
       return invalid

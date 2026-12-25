@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from 'react'
-import type { CollectionView } from '../../shared/bridge'
+import type { CollectionView, DuplicateRecord } from '../../shared/bridge'
 import { Button } from '@base-ui/react/button'
 import { Input } from '@base-ui/react/input'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -72,6 +72,7 @@ export function Projects({
   const [choice, setSelected] = useState<Project | undefined>(
     projects.length === 1 ? projects[0] : undefined,
   )
+  const [duplicate, setDuplicate] = useState<DuplicateRecord>()
   const selected = projects.find((p) => p.projectId === choice?.projectId)
   const [collapsed, setCollapsed] = useState(false)
   const [menu, setMenu] = useState(false)
@@ -107,6 +108,10 @@ export function Projects({
         (label !== path && nameKey(label).includes(nameTerm)) ||
         path.normalize().toLowerCase().includes(pathTerm),
     )
+    function pick(project: Project) {
+      setDuplicate(undefined)
+      onPick(project)
+    }
     function navigate(event: KeyboardEvent<HTMLElement>) {
       if (event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey) return
       const { key, target, currentTarget } = event
@@ -118,7 +123,7 @@ export function Projects({
       if (!matches.length) return
       if (target === search.current && key === 'Enter') {
         event.preventDefault()
-        onPick(matches[0])
+        pick(matches[0])
       } else if (key === 'ArrowUp' || key === 'ArrowDown') {
         event.preventDefault()
         const rows = Array.from(currentTarget.querySelectorAll<HTMLButtonElement>('.project-row'))
@@ -152,7 +157,7 @@ export function Projects({
               key={project.projectId}
               aria-current={active || undefined}
               className="project-row"
-              onClick={() => onPick(project)}
+              onClick={() => pick(project)}
             >
               <Mark label={project.label} />
               <span className="project-name">
@@ -239,6 +244,11 @@ export function Projects({
       key={selected.projectId}
       viewId={view.viewId}
       projectId={selected.projectId}
+      initialDuplicate={duplicate?.projectId === selected.projectId ? duplicate.record : undefined}
+      switchProject={(item) => {
+        setDuplicate(item)
+        setSelected(projects.find((p) => p.projectId === item.projectId))
+      }}
       project={project}
       menu={menu}
       collapsed={collapsed}

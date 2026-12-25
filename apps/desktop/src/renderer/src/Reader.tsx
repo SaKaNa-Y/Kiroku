@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { ReaderApi, RecordSummary } from '../../shared/bridge'
+import type { ReaderApi, RecordSummary, DuplicateRecord } from '../../shared/bridge'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
@@ -43,7 +43,15 @@ function Status({ record }: { record: RecordSummary }) {
   )
 }
 
-function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
+function Detail({
+  viewId,
+  record,
+  onDuplicate,
+}: {
+  viewId: string
+  record: RecordSummary
+  onDuplicate: (item: DuplicateRecord) => void
+}) {
   const { t } = useTranslation()
   const [snapshot, setResult] = useState<{
     viewId: string
@@ -79,6 +87,7 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
             viewId={snapshot.viewId}
             detail={snapshot.reply.data}
             record={snapshot.record}
+            onDuplicate={onDuplicate}
             status={<Status record={snapshot.record} />}
           />
         </Suspense>
@@ -88,6 +97,8 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
 }
 
 interface ReaderProps {
+  initialDuplicate?: RecordSummary
+  switchProject: (item: DuplicateRecord) => void
   refresh: () => void
   viewId: string
   projectId: string
@@ -100,6 +111,8 @@ interface ReaderProps {
 }
 
 export function Reader({
+  initialDuplicate,
+  switchProject,
   refresh,
   viewId,
   projectId,
@@ -113,7 +126,7 @@ export function Reader({
   const { t } = useTranslation()
   const [result, setResult] = useState<Awaited<ReturnType<ReaderApi['listRecords']>>>()
   const [folder, setFolder] = useState<Folder>('records')
-  const [choice, setSelected] = useState<RecordSummary>()
+  const [choice, setSelected] = useState<RecordSummary | undefined>(initialDuplicate)
   const [listedView, setListedView] = useState(viewId)
   const focusOnOpen = useRef(false)
   const [peek, setPeek] = useState(false)
@@ -282,6 +295,12 @@ export function Reader({
                 >
                   {record.title || t('untitled')}
                 </span>
+                {record.duplicateUuid && (
+                  <small className="hold">
+                    <span className="icon i-lucide-triangle-alert" aria-hidden="true" />
+                    {t('duplicateId')}
+                  </small>
+                )}
                 {record.archiveOutcome && (
                   <small>
                     <span aria-hidden="true" className="icon i-lucide-archive" />
@@ -307,7 +326,18 @@ export function Reader({
       </div>
       <div className="reading">
         {selected ? (
-          <Detail key={selected.uuid ?? selected.recordRef} viewId={listedView} record={selected} />
+          <Detail
+            onDuplicate={(item) => {
+              if (item.projectId !== projectId) switchProject(item)
+              else {
+                setFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
+                setSelected(item.record)
+              }
+            }}
+            key={selected.uuid ?? selected.recordRef}
+            viewId={listedView}
+            record={selected}
+          />
         ) : choice && result?.status === 'ok' ? (
           <div className="missing-record" role="status">
             <span className="i-lucide-file-question-mark" aria-hidden="true" />
