@@ -51,7 +51,10 @@ function createWindow() {
 
   const contents = window.webContents
   const parser = new ParserWorker(workerEntry)
-  const workspace = new Workspace((batch) => parser.parse(batch))
+  const workspace = new Workspace(
+    (batch) => parser.parse(batch),
+    (text, fragment) => parser.locate(text, fragment),
+  )
   registerImports(contents, entry.href, workspace, async () => {
     const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
     return result.canceled ? undefined : result.filePaths[0]

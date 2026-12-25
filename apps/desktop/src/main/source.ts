@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { close, readFile } from 'node:fs'
+import { close, fstat, read, readFile } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { isAbsolute, resolve } from 'node:path'
@@ -95,9 +95,49 @@ export async function readSourceFile(root: SourceRoot, path: string, signal?: Ab
     })
     return {
       identity,
+      size: bytes.length,
       text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
       digest: createHash('sha256').update(bytes).digest('hex'),
     }
+  } finally {
+    await release(fd)
+  }
+}
+
+const statFile = promisify(fstat)
+const readChunk = promisify(read)
+
+// The native opener pins the root and excludes symlinks. Check exact spelling
+// too, since a case-insensitive volume can accept aliases the record never named.
+export async function readBoundedFile(root: SourceRoot, path: string, limit: number) {
+  const { fd, identity } = await access(root, path, 'file')
+  try {
+    const before = await statFile(fd, { bigint: true })
+    const size = Number(before.size)
+    const bytes = size <= limit ? Buffer.alloc(size) : undefined
+    if (bytes) {
+      let offset = 0
+      while (offset < size) {
+        const { bytesRead } = await readChunk(fd, bytes, offset, size - offset, offset)
+        if (!bytesRead) return
+        offset += bytesRead
+      }
+    }
+    let parent = ''
+    for (const part of path.split('/')) {
+      const entry = (await access(root, parent, 'list')).find((item) => item.name === part)
+      if (!entry) deny()
+      parent = parent ? parent + '/' + part : part
+      if (parent === path && entry.identity !== identity) return
+    }
+    const after = await statFile(fd, { bigint: true })
+    if (
+      before.size !== after.size ||
+      before.mtimeNs !== after.mtimeNs ||
+      before.ctimeNs !== after.ctimeNs
+    )
+      return
+    return { size, bytes }
   } finally {
     await release(fd)
   }

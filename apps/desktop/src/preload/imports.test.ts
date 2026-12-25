@@ -38,9 +38,15 @@ it('returns a lost reply without replaying the request or exposing the error', a
   const record = { viewId: 'view', recordRef: 'record' }
   expect(await api.listRecords(list)).toEqual({ status: 'error', error: { code: 'IPC_FAILURE' } })
   expect(await api.getRecord(record)).toEqual({ status: 'error', error: { code: 'IPC_FAILURE' } })
-  expect(invoke).toHaveBeenCalledTimes(3)
+  const evidence = { ...record, target: { kind: 'citation', citationId: 'item' } } as const
+  expect(await api.openEvidence(evidence)).toEqual({
+    status: 'error',
+    error: { code: 'IPC_FAILURE' },
+  })
+  expect(invoke).toHaveBeenCalledTimes(4)
   expect(invoke.mock.calls.slice(1)).toEqual([
     [channels.listRecords, list],
     [channels.getRecord, record],
+    [channels.openEvidence, evidence],
   ])
 })

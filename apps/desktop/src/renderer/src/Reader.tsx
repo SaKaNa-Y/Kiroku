@@ -32,7 +32,7 @@ function Status({ record }: { record: RecordSummary }) {
   const { t } = useTranslation()
   return (
     <span className="status">
-      <span>
+      <span data-number={record.number}>
         {record.number} · {t(`kind.${record.type}`)}
       </span>
       <span className={record.assessment}>
@@ -56,9 +56,13 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
       current = false
     }
   }, [viewId, recordRef])
-  const loading = <p role="status">{t('loadingRecords')}</p>
+  const loading = (
+    <article>
+      <p role="status">{t('loadingRecords')}</p>
+    </article>
+  )
   return (
-    <article tabIndex={0}>
+    <>
       {!result ? (
         loading
       ) : result.status === 'error' ? (
@@ -67,10 +71,15 @@ function Detail({ viewId, record }: { viewId: string; record: RecordSummary }) {
         </p>
       ) : (
         <Suspense fallback={loading}>
-          <RecordView detail={result.data} record={record} status={<Status record={record} />} />
+          <RecordView
+            viewId={viewId}
+            detail={result.data}
+            record={record}
+            status={<Status record={record} />}
+          />
         </Suspense>
       )}
-    </article>
+    </>
   )
 }
 

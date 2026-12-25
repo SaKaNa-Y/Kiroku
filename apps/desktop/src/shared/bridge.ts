@@ -102,6 +102,7 @@ export const channels = {
   progress: 'kiroku:import-progress',
   listRecords: 'kiroku:list-records',
   getRecord: 'kiroku:get-record',
+  openEvidence: 'kiroku:open-evidence',
 } as const
 
 export interface ImportApi {
@@ -139,12 +140,14 @@ export interface Build {
 }
 
 export interface Attempt extends ReadingText {
+  citationIds?: string[]
   name?: string
   day: string
   phase: string
   status: string
   build?: string
   dispositions: (ReadingText & {
+    citationIds?: string[]
     stage: string
     action: string
     reason: string
@@ -169,7 +172,32 @@ export interface Reading {
   currentBuild?: string
 }
 
+export interface EvidenceCitation {
+  citationId: string
+  fileId: string
+  label: string
+  name: string
+  path: string
+  fragment?: string
+  line: number
+  start: number
+  end: number
+}
+
+export type EvidenceTarget =
+  | { kind: 'citation'; citationId: string }
+  | { kind: 'file'; fileId: string; atCitationId?: string }
+
+export type HeadingLocation = { title: string; start: number; end: number; line: number }
+export type EvidencePreview = { fileId: string; name: string; size: number } & (
+  | { kind: 'markdown'; text: string; heading?: HeadingLocation }
+  | { kind: 'source'; text: string }
+  | { kind: 'details'; reason: 'too-large' | 'invalid-encoding' }
+)
+export type EvidenceError = RecordError | { code: 'EVIDENCE_MISSING' | 'PASSAGE_NOT_FOUND' }
+
 export interface RecordDetail {
+  citations: EvidenceCitation[]
   reading: Reading
   recordRef: string
   text: string
@@ -180,6 +208,11 @@ type ViewError = CommonError | { code: 'STALE_VIEW' }
 type RecordError = ViewError | { code: 'RECORD_MISSING' }
 
 export interface ReaderApi {
+  openEvidence(input: {
+    viewId: string
+    recordRef: string
+    target: EvidenceTarget
+  }): Promise<Result<EvidencePreview, EvidenceError>>
   listRecords(input: {
     viewId: string
     projectId: string

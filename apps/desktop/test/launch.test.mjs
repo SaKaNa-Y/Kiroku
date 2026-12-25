@@ -45,6 +45,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'openCollection',
     'cancelImport',
     'listRecords',
+    'openEvidence',
     'getRecord',
     'onImportProgress',
   ])
@@ -380,6 +381,7 @@ async function checkLateReplies(application, page) {
                     data: {
                       recordRef,
                       text,
+                      citations: [],
                       diagnostics: [],
                       reading: { cases: [], builds: [], nextActions: [], implementation: [] },
                     },
@@ -456,6 +458,27 @@ async function checkVerification(page, resize, rows, sidebar) {
       /compact retry/,
     )
   }
+  const review = verification.locator('.held-elsewhere button').filter({ hasText: 'Review note' })
+  await review.scrollIntoViewIfNeeded()
+  const position = await reading.evaluate((el) => el.scrollTop)
+  await review.click()
+  const preview = page.locator('.evidence-pane')
+  await preview.locator('h2[data-cited]').waitFor()
+  assert.equal(await preview.locator('h2[data-cited]').innerText(), 'Review note')
+  assert.match(await preview.locator('p[data-cited]').innerText(), /hold review/)
+  for (const label of ['first run', 'compact retry']) {
+    const files = preview.getByRole('button', { name: 'Files', exact: true })
+    if (await files.isVisible()) await files.click()
+    await preview.locator('.evidence-files button').filter({ hasText: label }).click()
+    await preview.locator('h2[data-cited]').filter({ hasText: label }).waitFor()
+    assert.match(
+      await preview.locator('.evidence-tools').innerText(),
+      new RegExp('/ ' + label, 'i'),
+    )
+  }
+  await page.locator('.view-tabs button').first().click()
+  await tab.filter({ hasText: 'Preview B, compact retry' }).waitFor()
+  assert.equal(await reading.evaluate((el) => el.scrollTop), position)
   await tab.press('Escape')
   await attempts.last().locator('[aria-pressed=true]').waitFor()
   await attempts.first().getByText('Original check').click()
