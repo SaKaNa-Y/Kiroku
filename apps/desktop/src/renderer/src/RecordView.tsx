@@ -1,5 +1,9 @@
+import { progressFor } from '../../shared/records/progress'
 import { ComparisonRead, useComparisons } from './Comparison'
+import { FieldWarnings, WarningSection, WarningMenu, WarningBadge } from './FieldWarnings'
+import { RecordSections } from './RecordSections'
 import { findHeading } from '../../shared/records/heading'
+import './record-sections.css'
 import type { ReactNode } from 'react'
 import type {
   DuplicateRecord,
@@ -9,12 +13,11 @@ import type {
 } from '../../shared/bridge'
 import { restoreItem, sameCitation } from './restore'
 import Evidence from './Evidence'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import Body from './Body'
 import Verification from './Verification'
-import { FieldWarnings, WarningSection, WarningMenu } from './FieldWarnings'
 import './verification.css'
 
 interface Props {
@@ -23,11 +26,29 @@ interface Props {
   detail: RecordDetail
   record: RecordSummary
   status: ReactNode
+  follow: (id: string, fragment?: string) => void
+  fragment?: string
 }
 
-export default function RecordView({ viewId, detail, record, status, onDuplicate }: Props) {
+export default function RecordView({
+  viewId,
+  detail,
+  record,
+  status,
+  follow,
+  fragment,
+  onDuplicate,
+}: Props) {
   const { t } = useTranslation()
   const { observe, reading } = useComparisons(detail)
+  const [missing, setMissing] = useState<string>()
+  const progress = reading.currentBuild
+    ? progressFor(reading.cases, reading.currentBuild)
+    : undefined
+  const [whole, setWhole] = useState(false)
+  const [target, setTarget] = useState<EvidenceCitation>()
+  const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
+  const article = useRef<HTMLElement>(null)
   const [selected, setSelected] = useState<EvidenceCitation>()
   const [showEvidence, setShowEvidence] = useState(false)
   const [previous, setPrevious] = useState(detail)
@@ -41,17 +62,35 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
     }
   }
   const recordTab = useRef<HTMLButtonElement>(null)
-  const choose = useCallback((item: EvidenceCitation) => {
-    setLost(false)
-    setSelected(item)
-    setShowEvidence(true)
-  }, [])
+  const choose = useCallback(
+    (item: EvidenceCitation, file = false) => {
+      const comparison = detail.reading.cases.some((row) =>
+        row.reuses.some((r) => r.citationIds.includes(item.citationId)),
+      )
+      if (item.recordRef && !file && !comparison) {
+        setShowEvidence(false)
+        follow(item.recordRef, item.fragment)
+        return
+      }
+      setPendingReveal(undefined)
+      setWhole(file)
+      setLost(false)
+      setSelected(item)
+      setShowEvidence(true)
+    },
+    [follow, detail],
+  )
   function links(ids?: string[]) {
     return ids?.map((id) => {
       const item = detail.citations.find((c) => c.citationId === id)
       return (
         item && (
-          <Button className="open-citation" key={id} onClick={() => choose(item)}>
+          <Button
+            data-citation={id}
+            className="open-citation"
+            key={id}
+            onClick={() => choose(item)}
+          >
             <span className="icon i-lucide-file-text" aria-hidden="true" />
             {item.label || item.name}
           </Button>
@@ -59,10 +98,69 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
       )
     })
   }
-  const verification = useRef<HTMLHeadingElement>(null)
+  const verification = useRef<HTMLDetailsElement>(null)
+  function checks() {
+    if (verification.current) verification.current.open = true
+    jump(verification.current)
+  }
   const original = useRef<HTMLDivElement>(null)
   const marked = useRef<HTMLElement | null>(null)
-  const { assessment, implementation, nextActions } = detail.reading
+  const { assessment, nextActions } = detail.reading
+  const { priority, risk } = detail.outline
+  const archived = record.lifecycle === 'archived'
+  const now = nextActions.find((item) => item.when === 'now')
+  const waiting = nextActions.find((item) => item.when === 'after-merge')
+  const summary = archived
+    ? [detail.outline.archiveReason]
+    : [
+        ...detail.outline.decisions
+          .filter((item) => item.effective && item.choice === 'pending')
+          .map((item) => item.text),
+        now && t('nextAction') + ' · ' + now.text,
+        waiting && t('waitingFor') + ' · ' + waiting.text,
+      ]
+
+  function reveal(item: EvidenceCitation) {
+    setPendingReveal(item)
+    setTarget(item)
+    setShowEvidence(false)
+  }
+  useLayoutEffect(() => {
+    const item = pendingReveal
+    if (!item || showEvidence) return
+    const selector = `[data-citation="${item.citationId}"]`
+    const link =
+      article.current?.querySelector<HTMLElement>('.checks .verification ' + selector) ??
+      article.current?.querySelector<HTMLElement>(selector)
+    if (!link) return
+    const section = link.closest('details')
+    for (let parent = section; parent; parent = parent.parentElement?.closest('details') ?? null)
+      parent.open = true
+    marked.current?.removeAttribute('data-marked')
+    marked.current = link
+    link.dataset.marked = 'true'
+    link.focus({ preventScroll: true })
+    link.scrollIntoView({ block: 'center' })
+  }, [showEvidence, pendingReveal])
+  const headingTarget = useCallback(
+    (fragment: string) => {
+      const heading = findHeading(detail.text, fragment)
+      const element =
+        heading && original.current?.querySelector<HTMLElement>(`[data-heading="${heading.start}"]`)
+      setMissing(element ? undefined : fragment)
+      if (!element) return
+      marked.current?.removeAttribute('data-marked')
+      marked.current = element
+      element.dataset.marked = 'true'
+      element.tabIndex = -1
+      element.focus({ preventScroll: true })
+      element.scrollIntoView({ block: 'center' })
+    },
+    [detail.text],
+  )
+  useLayoutEffect(() => {
+    if (fragment) headingTarget(fragment)
+  }, [fragment, headingTarget])
 
   function jump(target: HTMLElement | null) {
     target?.focus({ preventScroll: true })
@@ -85,6 +183,17 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
       <h1>{record.title || t('untitled')}</h1>
       <div className="signals">
         {status}
+        {priority && (
+          <span>
+            {t('priorityLabel')} · {priority}
+          </span>
+        )}
+        {risk && (
+          <span>
+            {t('riskLabel')} · {risk}
+          </span>
+        )}
+        {record.conflict && <span className="hold">{t('conflict')}</span>}
         {current && (
           <span>
             {t('currentBuild')} · {current.label}
@@ -99,11 +208,13 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
           </span>
         )}
       </div>
-      {nextActions.length > 0 && (
-        <div className="compact-next">
-          {nextActions[0].when === 'after-merge' ? t('waitingFor') : t('nextAction')} ·{' '}
-          {nextActions[0].text}
-        </div>
+      {summary.map(
+        (text, index) =>
+          text && (
+            <div className="compact-next" key={index}>
+              {text}
+            </div>
+          ),
       )}
     </header>
   )
@@ -114,7 +225,13 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
           <span aria-hidden="true" className="icon i-lucide-book-open" />
           {t('recordTab')}
         </Button>
-        <Button aria-pressed={showEvidence} onClick={() => setShowEvidence(true)}>
+        <Button
+          aria-pressed={showEvidence}
+          onClick={() => {
+            setPendingReveal(undefined)
+            setShowEvidence(true)
+          }}
+        >
           <span aria-hidden="true" className="icon i-lucide-file-text" />
           {t('evidenceTab')}
         </Button>
@@ -132,24 +249,29 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
           {header}
           {lost && <p role="status">{t('lostCitation')}</p>}
           <ComparisonRead.Provider value={observe}>
-            <Evidence viewId={viewId} detail={detail} selected={selected} choose={choose} />
+            <Evidence
+              viewId={viewId}
+              detail={detail}
+              selected={selected}
+              choose={choose}
+              whole={whole}
+              reveal={reveal}
+            />
           </ComparisonRead.Provider>
         </div>
       )}
-      <article hidden={showEvidence} tabIndex={0}>
+      <article ref={article} hidden={showEvidence} tabIndex={0}>
         {header}
         <FieldWarnings detail={detail} onDuplicate={onDuplicate}>
           <div className="record-sections">
+            {missing && (
+              <p role="status" className="section-warning">
+                {t('sectionMissing', { section: missing })}
+              </p>
+            )}
             <WarningSection section="summary" />
-            {assessment?.text && <p>{assessment.text}</p>}
-            {nextActions.map((action) => (
-              <div key={action.line} className="next-action">
-                <b>{action.when === 'after-merge' ? t('waitingFor') : t('nextAction')}</b>
-                <p>{action.text}</p>
-              </div>
-            ))}
             <div className="shortcuts">
-              <Button onClick={() => jump(verification.current)}>
+              <Button onClick={checks}>
                 <span aria-hidden="true" className="icon i-lucide-list-checks" />
                 {t('verification')}
               </Button>
@@ -159,43 +281,54 @@ export default function RecordView({ viewId, detail, record, status, onDuplicate
               </Button>
               <WarningMenu />
             </div>
-            <WarningSection section="decisions" />
-            <WarningSection section="delivery" />
-            {implementation.length > 0 && (
-              <div className="implementation">
-                <h2>{t('implementation')}</h2>
-                {implementation.map((item) => (
-                  <p key={item.line}>
-                    {item.role && (
-                      <small>
-                        {item.role} · {item.ownership}
-                      </small>
-                    )}
-                    {item.text}
-                  </p>
-                ))}
-              </div>
-            )}
-            <h2 ref={verification} tabIndex={-1}>
-              {t('verification')}
-            </h2>
-            <WarningSection section="verification" />
-            <Verification
-              onHeading={(fragment) => {
-                const heading = findHeading(detail.text, fragment)
-                if (!heading) return
-                const target = original.current?.querySelector<HTMLElement>(
-                  `[data-heading="${heading.start}"]`,
-                )
-                if (target) {
-                  target.tabIndex = -1
-                  jump(target)
-                }
-              }}
+            <RecordSections
+              choose={choose}
+              detail={detail}
+              archived={archived}
               links={links}
-              reading={reading}
-              onSource={source}
-            />
+              source={source}
+              goToChecks={checks}
+              onHeading={headingTarget}
+              target={
+                target && detail.citations.includes(target)
+                  ? detail.outline.owners[target.start]
+                  : undefined
+              }
+            >
+              <details className="record-chapter checks" ref={verification} tabIndex={-1}>
+                <summary>
+                  <b>{t('verification')}</b> <WarningBadge section="verification" />
+                  <span>
+                    {reading.cases.length
+                      ? [
+                          reading.builds.find((b) => b.id === reading.currentBuild)?.label ??
+                            t('targetUnknown'),
+                          progress
+                            ? t('confirmedCases', {
+                                passed: progress.passed + progress.reused,
+                                total: reading.cases.length,
+                              })
+                            : t('caseTotal', { total: reading.cases.length }),
+                          record.conflict && t('conflict'),
+                          record.reviewHold && t('reviewHold'),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : t('noCases')}
+                  </span>
+                </summary>
+                <WarningSection section="verification" />
+                <Verification
+                  revealId={pendingReveal?.citationId}
+                  onHeading={headingTarget}
+                  archived={archived}
+                  links={links}
+                  reading={reading}
+                  onSource={source}
+                />
+                <Button onClick={() => source()}>{t('originalRecord')}</Button>
+              </details>
+            </RecordSections>
           </div>
         </FieldWarnings>
         <div ref={original} tabIndex={-1}>

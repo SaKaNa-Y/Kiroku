@@ -1,3 +1,4 @@
+import { projectOutline } from '../shared/records/outline'
 import type {
   ImportProgress,
   OpenResult,
@@ -197,7 +198,20 @@ export class Workspace {
       for (const project of active.inventory.projects) {
         const record = project.records.find((candidate) => candidate.recordRef === recordRef)
         if (record) {
-          const citations = (file.citations ??= evidenceDirectory(file.path, record.links))
+          if (!file.citations) {
+            const primary = new Map(
+              project.records.map((item) => [
+                active.files.get(item.recordRef)?.path,
+                item.recordRef,
+              ]),
+            )
+            file.citations = evidenceDirectory(file.path, record.links).map((item) => ({
+              ...item,
+              recordRef: primary.get(item.path),
+            }))
+          }
+          const citations = file.citations
+          const outline = projectOutline(record)
           const reading = projectReading(record, citations)
           const duplicate = summary(record).duplicateUuid
           const duplicates = duplicate
@@ -223,7 +237,7 @@ export class Workspace {
             : undefined
           return {
             status: 'ok',
-            data: { recordRef, text, diagnostics, reading, citations, duplicates },
+            data: { recordRef, text, diagnostics, reading, citations, outline, duplicates },
           }
         }
       }

@@ -1,3 +1,4 @@
+import type { Outline } from './records/outline'
 import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
 import type { Language } from './language'
 
@@ -191,6 +192,7 @@ export interface Reading {
 }
 
 export interface EvidenceCitation {
+  recordRef?: string
   localPath?: string
   citationId: string
   fileId: string
@@ -222,6 +224,7 @@ export interface DuplicateRecord {
 }
 
 export interface RecordDetail {
+  outline: Outline
   duplicates?: DuplicateRecord[]
   citations: EvidenceCitation[]
   reading: Reading
