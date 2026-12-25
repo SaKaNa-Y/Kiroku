@@ -587,7 +587,13 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   await attempts.last().locator('.inspect').click()
   await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
   await marked.waitFor()
-  // Click Cancel as soon as the toolbar exposes it, even on a fast scan.
+  // A tiny collection can publish before Cancel reaches the main process.
+  // Give this scan real parsing work and a visible change it must not publish.
+  const pendingTitle = 'Pending refresh title'
+  await writeFile(
+    record,
+    body.replace(/^# .*/, '# ' + pendingTitle) + '\n\nA *long* entry.\n'.repeat(4000),
+  )
   await resize(650)
   await page.waitForFunction(() => window.innerWidth < 820)
   const cancelVisible = await refresh.evaluate(
@@ -624,6 +630,8 @@ async function checkRefresh(page, examples, agenda, sidebar, resize) {
   await resize(920)
   await refresh.and(page.locator(':enabled')).waitFor()
   assert.equal(await refresh.getAttribute('data-success'), 'false')
+  assert.equal(await page.getByText(pendingTitle, { exact: true }).count(), 0)
+  await writeFile(record, body)
   assert.equal(await page.locator('.refresh-warning').count(), 0)
   await marked.waitFor()
   const moved = join(examples, 'records/calendar/findings/002-renamed')
