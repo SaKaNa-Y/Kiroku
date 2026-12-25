@@ -49,3 +49,27 @@ it('retains only the newest 100 groups until cleared', () => {
   history.snapshot('clear')
   expect(history.snapshot('read').groups).toEqual([])
 })
+
+it('keeps connection errors separate from folder and watcher failures', () => {
+  const history = new Diagnostics('test')
+  history.observe('openCollection', { status: 'error', error: { code: 'SAVE_FAILED' } })
+  history.observe('resumeCollection', { status: 'error', error: { code: 'SAVE_FAILED' } })
+  history.observe('openCollection', {
+    status: 'error',
+    error: { code: 'IMPORT_FAILED', report: { root: 'test', diagnostics: [], ignored: [] } },
+  })
+  history.observeWatch(true)
+  history.observeWatch(false)
+  history.observeWatch()
+  history.observeWatch('revoked')
+  expect(formatHistory(history.snapshot('read')).split('\n').slice(2)).toEqual([
+    'connections / SOURCE_REVOKED ×1',
+    '  action: locate',
+    'watch / WATCH_FAILED ×1',
+    '  action: retry',
+    'import / IMPORT_FAILED ×1',
+    '  action: choose-folder',
+    'connections / CONNECTION_FAILED ×2',
+    '  action: retry',
+  ])
+})

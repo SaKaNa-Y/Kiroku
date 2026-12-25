@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron'
+import type { PreferenceRequest, PreferenceState } from '../shared/preferences'
 import type { Requests } from '../shared/bridge'
 import type { SessionHistory, SessionCode } from '../shared/diagnostics'
 import process from 'node:process'
@@ -35,7 +36,13 @@ export class Diagnostics {
 
   private replace(groups: SessionHistory['groups']) {
     this.history = { ...this.history, revision: this.history.revision + 1, groups }
-    for (const notify of this.listeners) notify(this.history)
+    for (const notify of this.listeners) {
+      try {
+        notify(this.history)
+      } catch {
+        // A window can close during delivery. Keep the original operation's result.
+      }
+    }
   }
 
   record(code: SessionCode) {
@@ -46,12 +53,35 @@ export class Diagnostics {
     else this.replace([{ code, repeats: 1 }, ...this.history.groups.slice(0, 99)])
   }
 
+  observePreference(problem: PreferenceState['problem'], kind: PreferenceRequest['kind']) {
+    if (!problem) return
+    if (problem === 'write' || problem === 'repair') {
+      if (kind !== 'read') this.record('SAVE_FAILED')
+      return
+    }
+    this.record(
+      (
+        {
+          damaged: 'DAMAGED_PREFERENCES',
+          denied: 'PREFERENCES_DENIED',
+          newer: 'NEWER_PREFERENCES',
+        } as const
+      )[problem],
+    )
+  }
+
+  observeWatch(failed?: boolean | 'revoked') {
+    if (failed === true) this.record('WATCH_FAILED')
+    if (failed === 'revoked') this.record('SOURCE_REVOKED')
+  }
+
   observe(operation: keyof Requests, result: Awaited<ReturnType<Requests[keyof Requests]>>) {
     if (operation === 'cancelImport' || result.status === 'canceled') return
     if (result.status === 'error') {
       const code = result.error.code
       if (code === 'IMPORT_CANCELED') return
-      if (code === 'EVIDENCE_MISSING' || code === 'PASSAGE_NOT_FOUND') this.record(code)
+      if (code === 'SAVE_FAILED') this.record('CONNECTION_FAILED')
+      else if (code === 'EVIDENCE_MISSING' || code === 'PASSAGE_NOT_FOUND') this.record(code)
       else this.record(failures[operation])
     } else if (result.data && typeof result.data === 'object') {
       if ('report' in result.data && result.data.report.diagnostics.length)

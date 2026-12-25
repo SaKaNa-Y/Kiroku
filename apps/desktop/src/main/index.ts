@@ -39,19 +39,9 @@ const layout = new LayoutStore(profile)
 let saveWindow: (() => void) | undefined
 const preferences = new Preferences(profile)
 const diagnostics = new Diagnostics(app.getVersion())
-preferences.subscribe(({ problem }) => {
-  if (problem)
-    diagnostics.record(
-      (
-        {
-          damaged: 'DAMAGED_PREFERENCES',
-          denied: 'PREFERENCES_DENIED',
-          newer: 'NEWER_PREFERENCES',
-          write: 'SAVE_FAILED',
-        } as const
-      )[problem],
-    )
-})
+preferences.subscribe(({ problem }, request) =>
+  diagnostics.observePreference(problem, request.kind),
+)
 const connections = new Connections(profile)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
@@ -146,7 +136,7 @@ function createWindow() {
     diagnostics,
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
-    if (failed) diagnostics.record('WATCH_FAILED')
+    diagnostics.observeWatch(failed)
     if (contents.isDestroyed()) return
     const frame = contents.mainFrame
     if (frame.detached || frame.url !== entry.href) return

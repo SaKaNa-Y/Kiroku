@@ -7,7 +7,7 @@ export interface Preferences {
 }
 
 export const defaults: Preferences = { language: 'system', appearance: 'system' }
-type PreferenceProblem = 'damaged' | 'denied' | 'newer' | 'write'
+type PreferenceProblem = 'damaged' | 'denied' | 'newer' | 'write' | 'repair'
 export interface PreferenceState {
   revision: number
   values: Preferences
@@ -16,6 +16,7 @@ export interface PreferenceState {
 }
 type PreferenceUpdate =
   | { kind: 'reset' }
+  | { kind: 'retryRepair' }
   | { kind: 'set'; language: Preferences['language'] }
   | { kind: 'set'; appearance: Preferences['appearance'] }
 export type PreferenceRequest = { kind: 'read' } | PreferenceUpdate

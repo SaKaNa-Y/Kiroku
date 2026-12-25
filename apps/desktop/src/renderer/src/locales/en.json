@@ -25,6 +25,10 @@
     "reset": "Reset preferences",
     "confirm": "Reset language and appearance?",
     "scope": "Both will follow your system. Your records, collection connections and window layout will stay unchanged.",
+    "repair": {
+      "title": "Could not reset preferences",
+      "description": "The damaged file is unchanged. Try again to reset language and appearance."
+    },
     "damaged": {
       "title": "Preferences couldn’t be read",
       "description": "Kiroku is using system defaults. The original file is unchanged. Retry or reset language and appearance."
@@ -75,6 +79,7 @@
       "IMPORT_FAILED": "Couldn’t open collection",
       "IMPORT_WARNING": "Import completed with warnings",
       "REFRESH_FAILED": "Couldn’t refresh collection",
+      "SOURCE_REVOKED": "Locate the collection to restore access",
       "WATCH_FAILED": "Auto-refresh unavailable",
       "CACHE_REBUILT": "Cache rebuilt",
       "RECORD_FAILED": "Couldn’t read records",
