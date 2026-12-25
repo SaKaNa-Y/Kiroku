@@ -4,7 +4,13 @@
 
 <h1 align="center">Kiroku</h1>
 
-<p align="center">A visual workspace for tracking and managing engineering records in your repository.</p>
+<p align="center">A desktop workspace for engineering records, GitHub notifications and pull request reviews.</p>
+
+Kiroku is in development. Today you can read local engineering records offline without a GitHub account.
+
+The planned GitHub Inbox and pull request reviews will work without a Records collection. For example, you can open a review request in your Inbox and inspect the diff. If a local record links to that pull request, you can also see why the change matters and what to test next.
+
+## Read a local collection
 
 Choose **Open Existing Collection** and select the folder that contains `records.json`. Try the [Calendar example](examples/records/records/). Kiroku opens a single project directly. For larger collections, search by project name or folder and press Enter to open a match. Choose **Import report** to see counts, warnings and skipped items.
 
