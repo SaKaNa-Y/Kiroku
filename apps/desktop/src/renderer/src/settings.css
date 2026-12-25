@@ -1,0 +1,318 @@
+:not(.launch) > .gear.has-warning {
+  position: relative;
+}
+.gear.has-warning:before {
+  content: '';
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: light-dark(#b76100, #f6ad45);
+  top: 4px;
+  left: 20px;
+  outline: 2px solid var(--base);
+}
+.preferences .notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 22px;
+  background: light-dark(#fff6e7, #33291f);
+  border: 1px solid light-dark(#ead4b1, #56412a);
+  padding: 13px;
+  border-radius: 10px;
+  line-height: 1.45;
+  font-size: 13px;
+  --cue: light-dark(#935000, #ffbf61);
+}
+.preferences .notice.write {
+  background: light-dark(#fff1ef, #332422);
+  border-color: light-dark(#efcec9, #603831);
+  --cue: light-dark(#af3427, #ff998c);
+}
+.preferences .notice.newer {
+  background: var(--plate);
+  border-color: var(--line);
+  --cue: var(--sub);
+}
+.notice > .icon {
+  flex: none;
+  color: var(--cue);
+  margin-top: 1px;
+  width: 16px;
+  height: 16px;
+}
+.notice strong {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.preferences .notice p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: light-dark(#534e49, #d4ceca);
+}
+.preferences .notice .again {
+  color: var(--cue);
+  font-size: 12px;
+}
+.preferences .retry,
+.reset-confirm button {
+  font-size: 13px;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--base);
+  font-weight: 520;
+  box-shadow: 0 1px 2px #0001;
+}
+.preferences .retry {
+  margin-top: 11px;
+}
+.preferences .retry .icon,
+.reset .icon {
+  width: 14px;
+  height: 14px;
+}
+.preferences .pref-actions {
+  margin: 22px 0 -6px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.preferences .reset {
+  font-size: 13px;
+  color: var(--sub);
+  border-radius: 6px;
+  gap: 8px;
+  padding: 7px;
+  margin-left: -7px;
+}
+.preferences .reset:hover,
+.preferences .retry:hover,
+.reset-confirm button:hover {
+  color: var(--fg);
+  background: var(--plate);
+}
+.preferences [data-disabled] {
+  cursor: not-allowed;
+}
+.preferences .language[data-disabled],
+.preferences .themes[data-disabled] {
+  opacity: 0.72;
+}
+.over {
+  background: #0004;
+  backdrop-filter: blur(2px);
+}
+.popup.reset-confirm {
+  width: min(378px, 90vw);
+  padding: 24px;
+}
+.reset-confirm h2 {
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 610;
+}
+.reset-confirm p {
+  font-size: 14px;
+  color: var(--sub);
+  margin: 10px 0 22px;
+  line-height: 1.55;
+}
+.reset-confirm .actions {
+  display: flex;
+  justify-content: end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reset-confirm .primary,
+.reset-confirm .primary:hover {
+  background: var(--fg);
+  color: var(--base);
+  border-color: var(--fg);
+}
+.preferences button:focus-visible,
+.reset-confirm button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+@media (max-height: 595px) {
+  .popup.preferences {
+    padding: 20px 24px;
+    max-height: 96vh;
+  }
+  .preferences .caption {
+    margin-top: 14px;
+  }
+  .preferences .sample {
+    height: 44px;
+  }
+  .preferences .notice,
+  .preferences .pref-actions {
+    margin-top: 15px;
+  }
+  .preferences .close {
+    top: 15px;
+  }
+}
+body:has(.reset-confirm) .preferences {
+  filter: blur(2.5px) brightness(0.84);
+}
+body:has(.reset-confirm) .shade:not(.over) {
+  background: #0006;
+}
+.popup.reset-confirm {
+  box-shadow:
+    0 12px 44px #0003,
+    0 2px 5px #0001;
+}
+.preferences .themes [role='radio'][data-disabled] {
+  cursor: not-allowed;
+}
+.preferences .entry,
+.preferences .back,
+.preferences .clear,
+.preferences .cta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 520;
+  border-radius: 7px;
+  padding: 7px;
+}
+.preferences .entry {
+  width: calc(100% + 14px);
+  margin: 11px -7px -7px;
+  justify-content: start;
+}
+.entry .icon:last-child {
+  margin-left: auto;
+  color: var(--sub);
+}
+.preferences .back,
+.preferences .clear {
+  color: var(--sub);
+  margin-left: -7px;
+}
+.preferences .back {
+  margin-bottom: 14px;
+  gap: 3px;
+}
+.preferences :is(.entry, .back, .clear):hover {
+  background: var(--plate);
+  color: var(--fg);
+}
+.preferences h2[tabindex] {
+  outline: none;
+}
+.preferences .desc,
+.preferences .active {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 7px 0 0;
+}
+.preferences .bar,
+.preferences .actions,
+.preferences .event {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+}
+.preferences .bar {
+  margin: 16px 0 5px;
+  justify-content: space-between;
+  min-height: 32px;
+}
+.preferences .bar strong {
+  font-weight: 570;
+}
+.preferences .clear {
+  margin-right: -7px;
+  font-size: 12px;
+}
+.preferences .log {
+  border-block: 1px solid var(--line);
+  max-height: min(36vh, 305px);
+  overflow: auto;
+}
+.preferences .event {
+  gap: 11px;
+  padding: 13px 2px;
+  line-height: 1.45;
+  font-weight: 510;
+}
+.preferences .event + .event {
+  border-top: 1px solid var(--line);
+}
+.preferences .event .icon,
+.preferences .active {
+  color: light-dark(#985400, #ffc574);
+}
+.preferences .event .icon {
+  align-self: flex-start;
+  margin-top: 2px;
+  flex: none;
+}
+
+.preferences .event small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+  margin-top: 2px;
+  font-weight: 420;
+}
+.preferences .count {
+  margin-left: auto;
+  border-radius: 5px;
+  background: var(--plate);
+  padding: 2px 7px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.preferences .empty {
+  height: 145px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  color: var(--sub);
+  gap: 10px;
+  font-size: 13px;
+}
+.preferences .empty .icon {
+  width: 24px;
+  height: 24px;
+}
+.preferences .actions {
+  justify-content: end;
+  margin-top: 20px;
+}
+.preferences .cta {
+  background: var(--fg);
+  color: var(--base);
+  padding: 9px 13px;
+}
+.preferences .cta:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.preferences .cta:enabled:hover {
+  opacity: 0.86;
+}
+.preferences .snapshot {
+  margin-top: 18px;
+  width: 100%;
+  display: block;
+  height: min(34vh, 250px);
+  padding: 13px;
+  background: var(--base);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  resize: none;
+  font:
+    12px/1.65 Menlo,
+    monospace;
+  user-select: text;
+}

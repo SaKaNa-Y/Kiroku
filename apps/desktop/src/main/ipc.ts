@@ -1,5 +1,6 @@
 import type { WebContents, WebFrameMain } from 'electron'
 import type { CommonError, ImportRequest, Requests, Result } from '../shared/bridge'
+import type { Diagnostics } from './diagnostics'
 import type { Workspace } from './workspace'
 import * as z from 'zod/mini'
 import { channels } from '../shared/bridge'
@@ -20,6 +21,7 @@ export function registerImports(
     next: string,
     language: 'en' | 'zh-Hans',
   ) => Promise<boolean> = async () => false,
+  diagnostics?: Diagnostics,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -38,8 +40,11 @@ export function registerImports(
           return fail('ACCESS_DENIED')
         const input = request.safeParse(args[0])
         if (!input.success || args.length !== 1) return fail('INVALID_REQUEST')
-        return await run(input.data, frame)
+        const result = await run(input.data, frame)
+        diagnostics?.observe(name, result)
+        return result
       } catch {
+        diagnostics?.observe(name, fail('INTERNAL'))
         return fail('INTERNAL')
       }
     })

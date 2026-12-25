@@ -14,13 +14,15 @@ const appearance = z.enum(['system', 'light', 'dark'])
 const file = z.strictObject({ version: z.literal(1), language, appearance })
 export const preferenceRequest: z.ZodMiniType<PreferenceRequest> = z.union([
   z.strictObject({ kind: z.literal('read') }),
+  z.strictObject({ kind: z.literal('reset') }),
   z.strictObject({ kind: z.literal('set'), language }),
   z.strictObject({ kind: z.literal('set'), appearance }),
 ])
 
 type Loaded =
   | { values: Values; problem?: never }
-  | { values?: never; problem: 'damaged' | 'newer' | 'denied' }
+  | { values?: never; problem: 'damaged'; bytes: Buffer }
+  | { values?: never; problem: 'newer' | 'denied' }
 
 function parse(bytes: Buffer): Loaded {
   try {
@@ -36,7 +38,7 @@ function parse(bytes: Buffer): Loaded {
     const { language, appearance } = file.parse(raw)
     return { values: { language, appearance } }
   } catch {
-    return { problem: 'damaged' }
+    return { problem: 'damaged', bytes }
   }
 }
 
@@ -44,6 +46,7 @@ export class Preferences {
   private readonly directory: string
   private readonly path: string
   private tail = Promise.resolve()
+  private damaged?: Buffer
   private state: PreferenceState = { revision: 0, values: defaults }
   private listeners = new Set<(state: PreferenceState) => void>()
 
@@ -69,21 +72,45 @@ export class Preferences {
 
   private async apply(request: PreferenceRequest): Promise<Omit<PreferenceState, 'revision'>> {
     const current = await this.load()
-    if (current.problem) return { values: defaults, problem: current.problem }
-    const values = current.values
-    if (request.kind === 'read') return { values }
+    // Only repair the damaged bytes seen before confirmation. Preserve replacements.
+    const repair =
+      request.kind === 'reset' &&
+      current.problem === 'damaged' &&
+      this.damaged?.equals(current.bytes)
+    const replaced = this.damaged && current.problem !== 'damaged' && request.kind === 'reset'
+    this.damaged = current.problem === 'damaged' ? current.bytes : undefined
+    if (current.problem && !repair) return { values: defaults, problem: current.problem }
+    const values = current.values ?? defaults
+    if (request.kind === 'read') {
+      // A lost IPC reply can trigger a read immediately after a failed write.
+      const { retry } = this.state
+      if (retry) {
+        const applied =
+          retry.kind === 'reset'
+            ? values.appearance === defaults.appearance && values.language === defaults.language
+            : 'appearance' in retry
+              ? values.appearance === retry.appearance
+              : values.language === retry.language
+        if (!applied) return { values, problem: 'write', retry }
+      }
+      return { values }
+    }
+    if (replaced) return { values }
     const next =
-      'language' in request
-        ? { ...values, language: request.language }
-        : { ...values, appearance: request.appearance }
-    if (values.language === next.language && values.appearance === next.appearance)
+      request.kind === 'reset'
+        ? defaults
+        : 'language' in request
+          ? { ...values, language: request.language }
+          : { ...values, appearance: request.appearance }
+    if (!repair && values.language === next.language && values.appearance === next.appearance)
       return { values }
     try {
       const text = JSON.stringify(file.parse({ version: 1, ...next }))
       await writeFileAtomic(this.path, text, { mode: 0o600, fsync: true })
+      this.damaged = undefined
       return { values: next }
     } catch {
-      return { values, problem: 'write' }
+      return repair ? { values, problem: 'damaged' } : { values, problem: 'write', retry: request }
     }
   }
 

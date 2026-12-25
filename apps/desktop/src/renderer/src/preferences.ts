@@ -1,4 +1,4 @@
-import type { PreferenceState, PreferenceUpdate } from '../../shared/preferences'
+import type { PreferenceState, PreferenceRequest } from '../../shared/preferences'
 import type { Language } from '../../shared/language'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,13 +26,14 @@ export function usePreferences(initial: PreferenceState, system: Language) {
     document.documentElement.dataset.theme = pending.appearance
     void i18n.changeLanguage(pending.language === 'system' ? system : pending.language)
   }, [pending, system, i18n])
-  async function change(request: PreferenceUpdate) {
+  async function change(request: PreferenceRequest) {
     saving.current++
-    preview((values) =>
-      'language' in request
-        ? { ...values, language: request.language }
-        : { ...values, appearance: request.appearance },
-    )
+    if (request.kind === 'set')
+      preview((values) =>
+        'language' in request
+          ? { ...values, language: request.language }
+          : { ...values, appearance: request.appearance },
+      )
     const result = await window.kiroku.preferences(request)
     const update = result.status === 'ok' ? result.data : await readPreferences()
     saving.current--

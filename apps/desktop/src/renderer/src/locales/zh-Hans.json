@@ -16,6 +16,76 @@
   "watchRetry": "重试自动刷新",
   "refreshNow": "立即刷新",
 
+  "preferences": {
+    "attempted": "仍在使用之前的偏好设置。重试以切换到“{{value}}”。",
+    "warning": "设置，需要处理",
+    "retry": "重试",
+    "check": "重新检查",
+    "again": "问题仍然存在，请在解决后重试。",
+    "reset": "重置偏好设置",
+    "confirm": "重置语言和外观？",
+    "scope": "两项设置都将跟随系统。你的记录、已连接的集合和窗口布局会保留。",
+    "damaged": {
+      "title": "无法读取偏好设置",
+      "description": "目前使用系统默认值，原文件已保留。你可以重试，或重置语言和外观。"
+    },
+    "newer": {
+      "title": "偏好设置来自较新版本",
+      "description": "请更新 Kiroku 后重新检查。已保存的偏好设置不会被覆盖。"
+    },
+    "denied": {
+      "title": "无法访问偏好设置",
+      "description": "请恢复文件访问权限后重试。目前暂用系统默认值。"
+    },
+    "write": {
+      "title": "未能保存偏好设置",
+      "description": "仍在使用之前的语言和外观。请重试以应用更改。"
+    }
+  },
+  "diagnostics": {
+    "title": "诊断",
+    "previewTitle": "复制预览",
+    "previewHint": "只会复制下方的文字，不会自动发送。",
+    "changed": "历史记录已更新",
+    "refresh": "刷新预览",
+    "hint": "仅保留本次运行中的警告和错误，退出后清空。",
+    "session": "本次运行",
+    "clear": "清空历史",
+    "failed": "无法更新历史记录。",
+    "empty": "暂无警告或错误记录",
+    "active": "设置中仍有待处理的问题。",
+    "preview": "预览复制内容",
+    "stages": {
+      "preferences": "设置",
+      "connections": "集合",
+      "import": "导入",
+      "refresh": "刷新",
+      "watch": "自动刷新",
+      "cache": "缓存",
+      "record": "记录",
+      "evidence": "证据",
+      "link": "网页链接"
+    },
+    "events": {
+      "DAMAGED_PREFERENCES": "无法读取偏好设置",
+      "PREFERENCES_DENIED": "无法访问偏好设置",
+      "NEWER_PREFERENCES": "需要更新版本",
+      "SAVE_FAILED": "无法保存偏好设置",
+      "CONNECTION_FAILED": "无法更新集合",
+      "IMPORT_FAILED": "无法打开集合",
+      "IMPORT_WARNING": "导入完成，有警告",
+      "REFRESH_FAILED": "无法刷新集合",
+      "WATCH_FAILED": "自动刷新不可用",
+      "CACHE_REBUILT": "已重建缓存",
+      "RECORD_FAILED": "无法读取记录",
+      "RECORD_WARNING": "记录有警告",
+      "EVIDENCE_MISSING": "附件不可用",
+      "PASSAGE_NOT_FOUND": "找不到段落",
+      "EVIDENCE_FAILED": "无法打开证据",
+      "LINK_FAILED": "无法打开链接"
+    }
+  },
+
   "title": "Kiroku",
   "intro": "离线阅读本地记录，不更改原文件。",
   "language": "语言",

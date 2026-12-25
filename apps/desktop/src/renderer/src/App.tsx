@@ -1,7 +1,7 @@
 import type { PreferenceState } from '../../shared/preferences'
 import { usePreferences } from './preferences'
 import type { Language } from '../../shared/language'
-import { Dialog } from '@base-ui/react/dialog'
+import { Settings } from './Settings'
 import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Select } from '@base-ui/react/select'
@@ -97,21 +97,13 @@ export function App({
   return (
     <main className="shell">
       <Workspace>
-        <Dialog.Root>
-          <Dialog.Trigger className="gear" aria-label={t('settings')} title={t('settings')}>
-            <span aria-hidden="true" className="icon i-lucide-settings" />
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Backdrop className="shade" />
-            <Dialog.Popup className="popup preferences">
-              <Dialog.Title>{t('settings')}</Dialog.Title>
-              <Dialog.Close className="close" aria-label={t('close')}>
-                <span aria-hidden="true" className="icon i-lucide-x" />
-              </Dialog.Close>
-              {controls('settings-')}
-            </Dialog.Popup>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <Settings
+          state={state}
+          retry={() => change(state.retry ?? { kind: 'read' })}
+          reset={() => void change({ kind: 'reset' })}
+        >
+          {controls('settings-')}
+        </Settings>
       </Workspace>
     </main>
   )

@@ -74,6 +74,8 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'onImportProgress',
     'preferences',
     'onPreferences',
+    'sessionHistory',
+    'onHistory',
   ])
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
   assert.equal(language.ok, true)
@@ -1740,5 +1742,73 @@ test(
     })
     assert.equal(await next.locator('html').getAttribute('lang'), 'zh-Hans')
     assert.equal(await next.locator('html').getAttribute('data-theme'), 'dark')
+  },
+)
+
+test(
+  'protects damaged preferences and copies only the inspected session snapshot',
+  { timeout: 25000 },
+  async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'kiroku-settings-'))
+    const profile = join(home, 'profile')
+    const path = join(profile, 'workspace', 'preferences.json')
+    const marker = 'private-stack /Users/test/token=fictional'
+    await mkdir(join(profile, 'workspace'), { recursive: true })
+    await writeFile(path, marker)
+    const app = await _electron.launch({
+      executablePath: electron,
+      args: ['.'],
+      env: { ...process.env, HOME: home, KIROKU_DATA_DIR: profile },
+    })
+    t.after(async () => {
+      await app.close()
+      await rm(home, { recursive: true, force: true })
+    })
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(5000)
+    const gear = page.locator('.gear.has-warning')
+    await gear.click()
+    const dialog = page.locator('.preferences')
+    assert.equal(await dialog.getByRole('combobox').isDisabled(), true)
+    await dialog.locator('.retry').click()
+    await dialog.locator('.again').waitFor()
+    await page.keyboard.press('Escape')
+    await gear.click()
+    await dialog.locator('.entry').click()
+    await dialog.getByText('×2', { exact: true }).waitFor()
+    await dialog.locator('.cta').click()
+    const text = dialog.locator('textarea')
+    const preview = await text.inputValue()
+    assert.match(preview, /DAMAGED_PREFERENCES ×2/)
+    assert.doesNotMatch(preview, /private-stack|fictional/)
+    await page.evaluate(() => window.kiroku.preferences({ kind: 'read' }))
+    await dialog.locator('.clear').waitFor()
+    if (!systemClipboard)
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async (value) => {
+          window.copiedText = value
+        }
+      })
+    await checkCopy(app, page, dialog.locator('.cta'), preview)
+    await dialog.locator('.clear').click()
+    assert.match(await text.inputValue(), /DAMAGED_PREFERENCES ×3/)
+    await dialog.locator('.back').click()
+    await dialog.locator('.clear').click()
+    await dialog.locator('.empty').waitFor()
+    await dialog.locator('.active').waitFor()
+    await dialog.locator('.back').click()
+    await dialog.locator('.reset').click()
+    await page.keyboard.press('Escape')
+    await page.getByRole('alertdialog').waitFor({ state: 'hidden' })
+    assert.equal(await readFile(path, 'utf8'), marker)
+    await dialog.locator('.reset').click()
+    await page.getByRole('alertdialog').locator('.primary').click()
+    await dialog.locator('.notice').waitFor({ state: 'hidden' })
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
+      version: 1,
+      language: 'system',
+      appearance: 'system',
+    })
+    assert.equal(await gear.count(), 0)
   },
 )
