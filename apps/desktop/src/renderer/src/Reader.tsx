@@ -5,7 +5,7 @@ import { fitPanes } from './panes'
 import type { CSSProperties } from 'react'
 import type { ReactNode } from 'react'
 import type { ReaderApi, RecordSummary, DuplicateRecord } from '../../shared/bridge'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import './reader.css'
@@ -113,6 +113,7 @@ interface ReaderProps {
   refresh: () => void
   viewId: string
   projectId: string
+  projectPath: string
   project: ReactNode
   back: ReactNode
   menu: boolean
@@ -125,6 +126,7 @@ export function Reader({
   refresh,
   viewId,
   projectId,
+  projectPath,
   project,
   back,
   menu,
@@ -181,6 +183,10 @@ export function Reader({
       )
         return
       if (peek) {
+        // Hover leaves focus inside the article. Dismiss the overlay before
+        // a nested control can consume Escape and close the reading detail.
+        event.preventDefault()
+        event.stopPropagation()
         if (panel.current?.contains(document.activeElement)) toggle.current?.focus()
         reveal(false)
       } else if (browsing) {
@@ -193,8 +199,8 @@ export function Reader({
         document.querySelector<HTMLButtonElement>('.focus-toggle')?.focus()
       }
     }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
+    window.addEventListener('keydown', escape, peek)
+    return () => window.removeEventListener('keydown', escape, peek)
   }, [peek, menu, focus, browsing, beforeMenu])
   const follow = useCallback(
     (id: string, heading?: string) => {
@@ -243,7 +249,7 @@ export function Reader({
   const collapsed = !sidebar || focusing
   const visible = collapsed && (peek || menu)
   const position = selected ? rows.indexOf(selected) : -1
-  const reading = !!choice && (!browsing || !narrow)
+  const reading = result?.status === 'ok' && !!choice && (!browsing || !narrow)
   const titleLabel = titles ? t('showNumbers') : t('showTitles')
   const resultsButton = useRef<HTMLButtonElement>(null)
   if (!narrow && browsing) browse(false)
@@ -251,10 +257,25 @@ export function Reader({
   useEffect(() => {
     if (!collapsed) window.clearTimeout(timer.current)
   }, [collapsed])
-  useEffect(() => {
-    if (!selected || focusing) return
-    rowsRef.current?.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [compact, selected, focusing])
+  // The index and the title list have different row heights. Keep each position
+  // until the reader selects another record, even when its row is off screen.
+  const positions = useRef(new Map<boolean, { id: string; top: number }>())
+  const selectedId = selected?.uuid ?? selected?.recordRef
+  const listVisible = !focusing && !(narrow && reading)
+  useLayoutEffect(() => {
+    const list = rowsRef.current
+    if (!listVisible || !list || !selectedId) return
+    const saved = positions.current.get(compact)
+    if (saved?.id === selectedId) list.scrollTop = saved.top
+    else list.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+    function remember() {
+      if (list?.clientHeight && selectedId)
+        positions.current.set(compact, { id: selectedId, top: list.scrollTop })
+    }
+    remember()
+    list.addEventListener('scroll', remember)
+    return () => list.removeEventListener('scroll', remember)
+  }, [compact, selectedId, listVisible, folder])
   function selectRow(record: RecordSummary, fromList = true) {
     setFragment(undefined)
     if (record !== selected) {
@@ -269,9 +290,19 @@ export function Reader({
   function showResults() {
     browse(true)
     requestAnimationFrame(() => {
-      const item = rowsRef.current?.querySelector<HTMLButtonElement>('[aria-current=true]')
-      item?.focus({ preventScroll: true })
-      item?.scrollIntoView({ block: 'nearest' })
+      const list = rowsRef.current
+      if (!list) return
+      const bounds = list.getBoundingClientRect()
+      const visible = (row: HTMLButtonElement) => {
+        const rect = row.getBoundingClientRect()
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom
+      }
+      const current = list.querySelector<HTMLButtonElement>('[aria-current=true]')
+      const target =
+        current && visible(current)
+          ? current
+          : Array.from(list.querySelectorAll('button')).find(visible)
+      target?.focus({ preventScroll: true })
     })
   }
   const mode = {
@@ -327,6 +358,9 @@ export function Reader({
                 {t('resultsNav')}
               </Button>
             )}
+            <span className="toolbar-path" title={projectPath}>
+              {projectPath}
+            </span>
           </>,
           beforeMenu,
         )}
