@@ -48,6 +48,14 @@ function invalid(): SyncError {
   return { code: 'provider_error', message: 'Invalid GitHub status response.' }
 }
 
+function secondaryLimit(error: unknown) {
+  return (
+    object(error) &&
+    typeof error.message === 'string' &&
+    /secondary rate limit|abuse detection|submitted too quickly/i.test(error.message)
+  )
+}
+
 function failure(type: unknown, retryAt?: Date): SyncError {
   switch (type) {
     case 401:
@@ -167,6 +175,13 @@ export async function readStatus(
   const { exhausted, retryAt, limitReset } = allowance(response, budget)
   if (exhausted || (retryAt && retryAt.getTime() > Date.now())) limit(retryAt)
   if (status !== 200) {
+    if (
+      status === 403 &&
+      object(envelope) &&
+      (secondaryLimit(envelope) ||
+        (Array.isArray(envelope.errors) && envelope.errors.some(secondaryLimit)))
+    )
+      return failAll(failure(429, retryAt))
     const throttled = status === 429 || (status === 403 && (exhausted || retryAt))
     return failAll(throttled ? failure(429, retryAt ?? limitReset) : failure(status))
   }
@@ -183,10 +198,9 @@ export async function readStatus(
     }
     const code = error.type ?? (object(error.extensions) ? error.extensions.code : undefined)
     // GitHub can report a secondary limit only in the GraphQL error message.
-    const secondary =
-      typeof error.message === 'string' &&
-      /secondary rate limit|abuse detection|submitted too quickly/i.test(error.message)
-    const reason = secondary ? failure(429, retryAt) : failure(code, retryAt ?? limitReset)
+    const reason = secondaryLimit(error)
+      ? failure(429, retryAt)
+      : failure(code, retryAt ?? limitReset)
     if (reason.code === 'rate_limited') limit(reason.retryAt)
     const alias = Array.isArray(error.path) ? error.path[0] : undefined
     if (alias === 'rateLimit') continue

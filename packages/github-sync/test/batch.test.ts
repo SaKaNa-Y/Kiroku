@@ -17,6 +17,7 @@ function gate() {
 }
 
 interface Reply {
+  message?: string
   budget?: unknown
   errors?: unknown[]
   headers?: Record<string, string>
@@ -32,7 +33,7 @@ function fixture(respond: (batch: number) => Promise<Reply>) {
       const numbers = Object.values(variables).filter((v) => typeof v === 'number')
       calls.push(numbers)
       signals.push(options.signal)
-      const { budget, errors, headers, status } = await respond(calls.length)
+      const { budget, errors, headers, status, message } = await respond(calls.length)
       const data: Record<string, unknown> = { rateLimit: budget }
       numbers.forEach((number, i) => {
         data['t' + i] = {
@@ -47,7 +48,11 @@ function fixture(respond: (batch: number) => Promise<Reply>) {
           },
         }
       })
-      return { data: { data, errors }, headers: new Headers(headers), status: status ?? 200 }
+      return {
+        data: { data, errors, message },
+        headers: new Headers(headers),
+        status: status ?? 200,
+      }
     },
   }
   return { calls, signals, provider, sync: createGitHubSync({ provider }) }
@@ -241,12 +246,17 @@ test('uses a reset without a balance only when the server reports a rate limit',
 })
 
 test('a message-only secondary limit stops this queue but permits a later read', async () => {
-  const { sync, calls } = fixture(async (batch) =>
-    batch === 1 ? { errors: [{ message: 'You have exceeded a secondary rate limit.' }] } : {},
-  )
-  const results = await sync.fetch(links.slice(0, 51))
-  assert.equal(calls.length, 1)
-  assert.ok(results.every((r) => !r.ok && r.error.code === 'rate_limited' && !r.error.retryAt))
-  assert.ok((await sync.fetch(url(51))).ok)
-  assert.deepEqual(calls[1], [51])
+  const message = 'You have exceeded a secondary rate limit.'
+  for (const reply of [
+    { errors: [{ message }] },
+    { status: 403, message },
+    { status: 403, errors: [{ message }] },
+  ]) {
+    const { sync, calls } = fixture(async (batch) => (batch === 1 ? reply : {}))
+    const results = await sync.fetch(links.slice(0, 51))
+    assert.equal(calls.length, 1)
+    assert.ok(results.every((r) => !r.ok && r.error.code === 'rate_limited' && !r.error.retryAt))
+    assert.ok((await sync.fetch(url(51))).ok)
+    assert.deepEqual(calls[1], [51])
+  }
 })
