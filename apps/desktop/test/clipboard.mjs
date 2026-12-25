@@ -5,17 +5,17 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 // Run the same UI actions against a test clipboard or a disposable runner's clipboard.
-export function registerCopyTests(launchApp, systemClipboard) {
-  async function checkCopy(app, page, button, expected) {
-    if (systemClipboard) await page.bringToFront()
-    await button.click()
-    await button.filter({ hasText: /Copied|已复制/ }).waitFor()
-    const copied = systemClipboard
-      ? await app.evaluate(({ clipboard }) => clipboard.readText())
-      : await page.evaluate(() => window.copiedText)
-    assert.equal(copied, expected)
-  }
+async function checkCopy(systemClipboard, app, page, button, expected) {
+  if (systemClipboard) await page.bringToFront()
+  await button.click()
+  await button.filter({ hasText: /Copied|已复制/ }).waitFor()
+  const copied = systemClipboard
+    ? await app.evaluate(({ clipboard }) => clipboard.readText())
+    : await page.evaluate(() => window.copiedText)
+  assert.equal(copied, expected)
+}
 
+export function registerEvidenceCopy(launchApp, systemClipboard) {
   test(
     'reads attachments offline and only hands confirmed destinations to the system',
     { timeout: 30000 },
@@ -156,7 +156,7 @@ export function registerCopyTests(launchApp, systemClipboard) {
       const link = page.locator('.document .web-link')
       await link.press('Enter')
       await page.locator('.link-popup').waitFor()
-      await checkCopy(app, page, page.locator('.link-actions button').first(), url)
+      await checkCopy(systemClipboard, app, page, page.locator('.link-actions button').first(), url)
       assert.equal(
         await page.evaluate(async () => {
           try {
@@ -194,7 +194,7 @@ export function registerCopyTests(launchApp, systemClipboard) {
         'text',
         'x'.repeat(2048),
       ])
-      await checkCopy(app, page, blocks.first().locator('.code-copy'), source)
+      await checkCopy(systemClipboard, app, page, blocks.first().locator('.code-copy'), source)
       assert.equal(await blocks.locator('.code-plain').count(), 1)
       await blocks.last().locator('.code-plain').hover()
       await page.locator('.code-tip').waitFor()
@@ -211,7 +211,9 @@ export function registerCopyTests(launchApp, systemClipboard) {
       assert.deepEqual(requests, [])
     },
   )
+}
 
+export function registerSettingsCopy(launchApp, systemClipboard) {
   test(
     'protects damaged preferences and copies only the inspected session snapshot',
     { timeout: 25000 },
@@ -254,7 +256,7 @@ export function registerCopyTests(launchApp, systemClipboard) {
             window.copiedText = value
           }
         })
-      await checkCopy(app, page, dialog.locator('.cta'), preview)
+      await checkCopy(systemClipboard, app, page, dialog.locator('.cta'), preview)
       await dialog.locator('.clear').click()
       assert.match(await text.inputValue(), /DAMAGED_PREFERENCES ×3/)
       await dialog.locator('.back').click()

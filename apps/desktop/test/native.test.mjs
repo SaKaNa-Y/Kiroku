@@ -4,13 +4,15 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { registerCopyTests } from './clipboard.mjs'
+import { registerSettingsCopy, registerEvidenceCopy } from './clipboard.mjs'
 import { launchNative } from './launch.mjs'
 
 // Never replace a developer's clipboard. Only the disposable runner exercises
 // real writes and the denial of writes without user activation.
-if (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted')
-  registerCopyTests(launchNative, true)
+if (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
+  registerEvidenceCopy(launchNative, true)
+  registerSettingsCopy(launchNative, true)
+}
 
 async function fullScreen(app, action) {
   return app.evaluate(async ({ BrowserWindow }, action) => {

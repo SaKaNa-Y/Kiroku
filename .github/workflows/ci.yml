@@ -13,7 +13,74 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  desktop:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      macos: ${{ steps.scope.outputs.macos }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - run: pnpm install --frozen-lockfile
+      - name: Decide whether the change needs macOS
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Missing history or an unknown path must still run the desktop checks.
+          macos=true
+          if git diff --quiet --no-renames "$BASE" HEAD -- . \
+            ':(exclude)README.md' ':(exclude)GLOSSARY.md' ':(exclude)LICENSE' \
+            ':(exclude)AGENTS.md' ':(exclude).vscode' ':(exclude).githooks' \
+            ':(exclude)packages/github-sync/test' ':(exclude)apps/desktop/test/profile.test.mjs' \
+            ':(exclude)apps/desktop/src/main/'{diagnostics,layout,preferences,profile,records}.test.ts \
+            ':(exclude,glob)apps/desktop/src/renderer/**/*.test.ts' \
+            ':(exclude,glob)apps/desktop/src/renderer/**/*.test.tsx' \
+            ':(exclude,glob)apps/desktop/src/preload/**/*.test.ts' \
+            ':(exclude,glob)apps/desktop/src/shared/**/*.test.ts'
+          then
+            macos=false
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+      - run: pnpm skills:install
+        env:
+          SKILLS_NO_TELEMETRY: '1'
+      - run: pnpm run check
+      - run: pnpm test:portable
+      - run: pnpm --filter @kiroku/desktop exec electron-vite build
+      - run: xvfb-run -a node --test test/profile.test.mjs
+        env:
+          KIROKU_E2E_HEADED: '1'
+        working-directory: apps/desktop
+      - name: Check for unexpected files or edits
+        run: |
+          changes=$(git status --porcelain)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.scope.outputs.macos == 'true'
+        with:
+          name: desktop-bundle
+          path: |
+            apps/desktop/out/main
+            apps/desktop/out/preload
+            apps/desktop/out/renderer
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  macos:
+    needs: portable
+    if: needs.portable.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -26,11 +93,13 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - run: pnpm install --frozen-lockfile
-      - run: pnpm skills:install
-        env:
-          SKILLS_NO_TELEMETRY: '1'
-      - run: pnpm run ci
-      - run: pnpm test:e2e
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-bundle
+          path: apps/desktop/out
+      - run: pnpm test:macos
+      - run: node --test test/launch.test.mjs
+        working-directory: apps/desktop
       - run: pnpm test:e2e:native
       - name: Check for unexpected files or edits
         run: |
@@ -39,3 +108,22 @@ jobs:
             echo "$changes"
             exit 1
           fi
+
+  # Branch protection requires desktop even if a dependency failed or was skipped.
+  desktop:
+    needs: [portable, macos]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require all selected checks
+        env:
+          PORTABLE: ${{ needs.portable.result }}
+          NATIVE: ${{ needs.macos.result }}
+          REQUIRED: ${{ needs.portable.outputs.macos }}
+        run: |
+          test "$PORTABLE" = success
+          case "$REQUIRED:$NATIVE" in
+            true:success|false:skipped) exit 0 ;;
+            *) exit 1 ;;
+          esac

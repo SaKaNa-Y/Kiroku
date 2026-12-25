@@ -55,7 +55,9 @@ After `pnpm run ci` or `pnpm build`, run `pnpm test:e2e` to exercise the built a
 - `pnpm test:e2e:headed` shows the same workflows for debugging.
 - `pnpm test:e2e:native` opens visible windows and enters full screen. It checks Calendar creation and reconnection with native focus, then verifies full-screen restoration after a restart.
 
-CI runs both the hidden and native suites. Only GitHub-hosted runners repeat the copy tests with the system clipboard. Local runs use a test clipboard.
+CI runs both suites in stages. Ubuntu checks the source, runs `pnpm test:portable`, builds the Electron bundle and runs the profile tests under Xvfb. After those checks pass, macOS uses that bundle, builds the native file reader once with `pnpm test:macos`, and runs the collection and native suites. Only GitHub-hosted runners repeat the copy tests with the system clipboard. Local runs use a test clipboard.
+
+Desktop unit tests run on Ubuntu by default. Add suites that need the macOS file reader to `nativeTests` in [vite.config.ts](vite.config.ts). The required `desktop` check combines both jobs. Changes limited to the documentation, tooling and portable test paths listed in [ci.yml](.github/workflows/ci.yml) can finish on Ubuntu alone.
 
 | Command           | Purpose                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |
