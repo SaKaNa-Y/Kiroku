@@ -11,6 +11,7 @@ import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
 import { Connections } from './connections'
 import { registerImports } from './ipc'
+import { ParseCache } from './parse-cache'
 import { ParserWorker } from './parser-worker'
 import { profilePath } from './profile'
 import workerEntry from './worker?modulePath'
@@ -55,10 +56,17 @@ function createWindow() {
 
   const contents = window.webContents
   const parser = new ParserWorker(workerEntry)
+  const cache = new ParseCache(profile, parser, connections, () => {
+    if (contents.isDestroyed()) return
+    const frame = contents.mainFrame
+    if (!frame.detached && frame.url === entry.href) frame.send(channels.cacheRebuilt)
+  })
+  void cache.cleanup()
   const workspace = new Workspace(
     (batch) => parser.parse(batch),
     (text, fragment) => parser.locate(text, fragment),
     connections,
+    cache,
   )
   registerImports(
     contents,

@@ -1,11 +1,22 @@
 import type { RecordFacts, RecordInput } from '../shared/records/facts'
 import type { HeadingLocation } from '../shared/bridge'
+import type { CacheLocation, CacheWrite, FileKey } from './sqlite-cache'
 import { Worker } from 'node:worker_threads'
 
-type Reply = { id: number } & ({ facts: RecordFacts[] } | { heading?: HeadingLocation })
+export type Request =
+  | { batch: RecordInput[]; location?: CacheLocation; files?: FileKey[] }
+  | { save: CacheWrite }
+  | { remove: CacheLocation }
+  | { text: string; fragment: string }
+type Reply = { id: number } & (
+  | { facts: RecordFacts[]; hits: boolean[] }
+  | { heading?: HeadingLocation }
+  | { result: 'saved' | 'rebuild' | 'skip' | 'removed' }
+)
 
 export class ParserWorker {
   private worker?: Worker
+  private closed = false
   private sequence = 0
   private readonly pending = new Map<
     number,
@@ -41,13 +52,31 @@ export class ParserWorker {
     return reply.facts
   }
 
+  async parseFiles(batch: RecordInput[], files: FileKey[], location?: CacheLocation) {
+    const reply = await this.request({ batch, files, location })
+    if (!('facts' in reply)) throw new Error('Expected parsed records')
+    return reply
+  }
+
+  async save(save: CacheWrite) {
+    const reply = await this.request({ save })
+    if (!('result' in reply)) throw new Error('Expected cache result')
+    return reply.result
+  }
+
+  async remove(remove: CacheLocation) {
+    const reply = await this.request({ remove })
+    if (!('result' in reply) || reply.result !== 'removed') throw new Error('Cache cleanup pending')
+  }
+
   async locate(text: string, fragment: string) {
     const reply = await this.request({ text, fragment })
-    if ('facts' in reply) throw new Error('Unexpected record')
+    if ('facts' in reply || 'result' in reply) throw new Error('Unexpected record')
     return reply.heading
   }
 
-  private request(input: { batch: RecordInput[] } | { text: string; fragment: string }) {
+  private request(input: Request) {
+    if (this.closed) throw new Error('Parser stopped')
     const worker = (this.worker ??= this.start())
     const id = ++this.sequence
     return new Promise<Reply>((resolve, reject) => {
@@ -57,6 +86,7 @@ export class ParserWorker {
   }
 
   async close() {
+    this.closed = true
     await this.worker?.terminate()
   }
 }

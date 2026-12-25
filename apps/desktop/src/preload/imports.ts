@@ -52,6 +52,13 @@ export function importBridge(
     listRecords: (...args) => invoke('listRecords', ...args),
     openEvidence: (...args) => invoke('openEvidence', ...args),
     getRecord: (...args) => invoke('getRecord', ...args),
+    onCacheRebuilt(listener) {
+      const forward = () => listener()
+      ipc.on(channels.cacheRebuilt, forward)
+      return () => {
+        ipc.removeListener(channels.cacheRebuilt, forward)
+      }
+    },
     onCollectionChanged(listener) {
       const forward = (_event: IpcRendererEvent, { viewId }: { viewId: string }) =>
         listener({ viewId })

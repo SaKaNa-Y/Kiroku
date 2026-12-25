@@ -116,6 +116,7 @@ export const channels = {
   cancelImport: 'kiroku:cancel-import',
   progress: 'kiroku:import-progress',
   changed: 'kiroku:collection-changed',
+  cacheRebuilt: 'kiroku:cache-rebuilt',
   watchStatus: 'kiroku:watch-status',
   listRecords: 'kiroku:list-records',
   getRecord: 'kiroku:get-record',
@@ -131,6 +132,7 @@ export interface ImportApi {
   openCollection(): Promise<OpenResult>
   refreshCollection(input: { viewId: string; retryWatch?: true }): Promise<RefreshResult>
   cancelImport(input: ImportRequest): Promise<CancelResult>
+  onCacheRebuilt(listener: () => void): () => void
   onCollectionChanged(listener: (notice: { viewId: string }) => void): () => void
   onWatchStatus(
     listener: (notice: { viewId: string; failed: boolean | 'revoked' }) => void,

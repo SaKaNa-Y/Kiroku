@@ -23,6 +23,8 @@
   "confirmDisconnect": "Disconnect this collection?",
   "keepFiles": "Your files stay in place. Kiroku removes the local connection and its cache.",
   "saveFailed": "Kiroku could not save this connection. Check the workspace and try again.",
+  "disconnected": "Kiroku stopped accessing the disconnected folder.",
+  "cleanupPending": "Some cache files remain. Kiroku will try to remove them at the next launch.",
   "disconnectUnknown": "Kiroku could not confirm that it disconnected this collection. Retry before you quit.",
   "disconnectFailed": "Access has stopped. Kiroku could not save the disconnection. Retry before you quit.",
   "workspaceDamaged": "Kiroku could not read the saved connections. Check the workspace file and try again.",
