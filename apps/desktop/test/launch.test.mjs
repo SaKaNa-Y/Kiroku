@@ -1091,6 +1091,16 @@ async function checkPrintEvidence(page, resize, rows, examples) {
     await delivery.getByRole('button', { name: label, exact: true }).click()
     await article.locator('.prose h2[data-marked]').filter({ hasText: label }).waitFor()
   }
+  const print = join(examples, 'records/calendar/improvements/004-print-time-zone/record.md')
+  const original = await readFile(print, 'utf8')
+  await writeFile(print, original.replace('## Time zone label change', '## Renamed label'))
+  await article.locator('.section-warning').filter({ hasText: 'time-zone-label-change' }).waitFor()
+  await writeFile(print, original)
+  await article
+    .locator('.prose h2[data-marked]')
+    .filter({ hasText: 'Time zone label change' })
+    .waitFor()
+  assert.equal(await article.locator('.section-warning').count(), 0)
   await delivery.locator('summary').click()
   const background = article.locator('details.background')
   await background.locator('summary').click()
