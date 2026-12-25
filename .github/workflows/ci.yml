@@ -56,6 +56,8 @@ jobs:
       - run: pnpm test:portable
       - run: pnpm --filter @kiroku/desktop exec electron-vite build
       - run: xvfb-run -a node --test test/profile.test.mjs
+        env:
+          KIROKU_E2E_HEADED: '1'
         working-directory: apps/desktop
       - name: Check for unexpected files or edits
         run: |
