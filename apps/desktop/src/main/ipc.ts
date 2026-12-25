@@ -1,3 +1,5 @@
+import type { Accounts } from './accounts'
+import { accountRequest } from '../shared/accounts'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { CommonError, ImportRequest, Requests, Result } from '../shared/bridge'
 import type { Workspace } from './workspace'
@@ -21,6 +23,7 @@ export function registerImports(
     next: string,
     language: 'en' | 'zh-Hans',
   ) => Promise<boolean> = async () => false,
+  accounts?: Accounts,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -45,6 +48,10 @@ export function registerImports(
       }
     })
   }
+  handle('githubAccounts', accountRequest, async (request) => {
+    if (!accounts) return fail('INTERNAL')
+    return { status: 'ok' as const, data: await accounts.run(request) }
+  })
   handle('getGitHubCliHint', z.strictObject({}), async () => ({
     status: 'ok' as const,
     data: await getGitHubCliHint(),

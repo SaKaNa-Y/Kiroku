@@ -12,7 +12,7 @@ import type { GitHubProvider } from 'forges/github'
 
 export type GitHubTarget = string | URL | ThreadRef
 
-export { gh } from '#src/gh'
+export { gh, githubCliEnvironment, isCredentialRejected, verifyCliAccount } from '#src/gh'
 export { createGitHubSync } from '#src/client'
 
 export interface RequestProvider {

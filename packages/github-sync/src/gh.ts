@@ -18,11 +18,32 @@ function unauthorized() {
   return new ForgeApiError('Could not verify the GitHub CLI account.', 401, '')
 }
 
-async function cliToken(host: string, user?: string) {
+export function isCredentialRejected(error: unknown) {
+  return (
+    error instanceof TokenRevokedError || (error instanceof ForgeApiError && error.status === 401)
+  )
+}
+
+// Keep the CLI's config location, but never let a shell token override a desktop selection.
+export function githubCliEnvironment(): NodeJS.ProcessEnv {
+  const { HOME, PATH, GH_CONFIG_DIR, XDG_CONFIG_HOME } = process.env
+  return {
+    HOME,
+    PATH,
+    GH_CONFIG_DIR,
+    XDG_CONFIG_HOME,
+    GH_PROMPT_DISABLED: '1',
+    GH_NO_UPDATE_NOTIFIER: '1',
+    GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
+    GH_TELEMETRY: '0',
+  }
+}
+
+async function cliToken(host: string, user: string | undefined, env: NodeJS.ProcessEnv) {
   const args = ['auth', 'token', '--hostname', host]
   if (user) args.push('--user', user)
   try {
-    const { stdout } = await run('gh', args, { env: { ...process.env, GH_PROMPT_DISABLED: '1' } })
+    const { stdout } = await run('gh', args, { env })
     const token = stdout.trim()
     if (token && !/\s/.test(token)) return token
   } catch {
@@ -77,6 +98,24 @@ export function gh({
   instance = 'github.com',
 }: { user?: string; instance?: string } = {}): GitHubProvider {
   if (user !== undefined && !validLogin(user)) throw new TypeError('Expected a GitHub login.')
+  return cliClient(instance, user, () => ({ ...process.env, GH_PROMPT_DISABLED: '1' })).provider
+}
+
+/** Verify the selected GitHub.com login before returning a client pinned to that identity. */
+export async function verifyCliAccount(
+  login: string,
+): Promise<
+  Account & { provider: GitHubProvider; isPaused: () => boolean; recheck: () => Promise<void> }
+> {
+  if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
+  return cliClient('github.com', login, githubCliEnvironment).verifyAccount()
+}
+
+function cliClient(
+  instance: string,
+  user: string | undefined,
+  environment: () => NodeJS.ProcessEnv,
+) {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
   let cached: Credential | undefined
@@ -86,7 +125,7 @@ export function gh({
 
   async function resolve() {
     const login = account?.login ?? user
-    const token = await cliToken(host, login)
+    const token = await cliToken(host, login, environment())
     if (rejected?.token === token) throw unauthorized()
     const next = await verify(baseUrl, token, login)
     if (paused || rejected?.token === token) throw unauthorized()
@@ -110,7 +149,7 @@ export function gh({
     if (cached && Date.now() < cached.expires) return cached
     pending = resolve()
       .catch((error) => {
-        if (error instanceof ForgeApiError && error.status === 401) {
+        if (isCredentialRejected(error)) {
           paused = true
           rejected = undefined
           cached = undefined
@@ -167,5 +206,20 @@ export function gh({
       }
     },
   })
-  return forge
+  return {
+    provider: forge,
+    async verifyAccount() {
+      await acquire()
+      if (!account) throw unauthorized()
+      return {
+        ...account,
+        provider: forge,
+        isPaused: () => paused,
+        async recheck() {
+          if (cached) cached.expires = 0
+          await acquire()
+        },
+      }
+    },
+  }
 }

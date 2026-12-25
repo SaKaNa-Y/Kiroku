@@ -1,3 +1,4 @@
+import type { AccountRequest, AccountResult } from './accounts'
 import type { Outline } from './records/outline'
 import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
 import type { Language } from './language'
@@ -12,6 +13,7 @@ export type GitHubCliHint =
   | { kind: 'unavailable' }
 
 export interface GitHubApi {
+  githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
 }
 
@@ -117,6 +119,7 @@ export type ImportRequest = { importId: string }
 type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
+  githubAccounts: 'kiroku:github-accounts',
   getGitHubCliHint: 'kiroku:github-cli-hint',
   listConnections: 'kiroku:list-connections',
   disconnectCollection: 'kiroku:disconnect-collection',
@@ -153,6 +156,7 @@ export interface ImportApi {
 }
 
 export interface Requests extends ReaderApi {
+  githubAccounts: GitHubApi['githubAccounts']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>
   listConnections(input: Record<string, never>): Promise<Result<ConnectionList, CommonError>>
   resumeCollection(input: ResumeRequest & ImportRequest): Promise<OpenResult>

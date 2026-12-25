@@ -109,6 +109,7 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
     }),
   ).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
   for (const [channel, request] of [
+    [channels.githubAccounts, { action: 'verify-cli', login: 'reader' }],
     [channels.listConnections, {}],
     [
       channels.resumeCollection,

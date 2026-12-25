@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { getGitHubCliHint } from './github-cli'
+import { getGitHubCliHint, listCliAccounts } from './github-cli'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -57,4 +57,29 @@ it('distinguishes a missing CLI, a missing login and a failed lookup without exp
   expect(await getGitHubCliHint()).toEqual({ kind: 'unavailable' })
   await cli.gh('echo alice; echo bob')
   expect(await getGitHubCliHint()).toEqual({ kind: 'unavailable' })
+})
+
+it('lists only GitHub.com login names and active flags on request', async () => {
+  await using cli = await fixture()
+  for (const name of [
+    'GH_TOKEN',
+    'GITHUB_TOKEN',
+    'GH_ENTERPRISE_TOKEN',
+    'GITHUB_ENTERPRISE_TOKEN',
+    'GH_HOST',
+  ])
+    vi.stubEnv(name, 'conflict')
+  const choices = [
+    { login: 'personal', active: true },
+    { login: 'work', active: false },
+  ]
+  const hosts = { 'github.com': choices.map((c) => ({ ...c, token: 'sentinel', error: 'secret' })) }
+  await cli.gh(`
+ test "$*" = 'auth status --hostname github.com --json hosts' || exit 1
+ test -z "$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN$GH_HOST" || exit 2
+ echo '${JSON.stringify({ hosts })}'
+ `)
+  expect(await listCliAccounts()).toEqual({ kind: 'choices', choices })
+  await cli.gh('echo secret >&2; exit 1')
+  expect(await listCliAccounts()).toEqual({ kind: 'unavailable' })
 })

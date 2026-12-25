@@ -57,6 +57,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
   assert.deepEqual(await page.evaluate(() => Object.keys(window.kiroku)), [
     'getSystemLanguage',
+    'githubAccounts',
     'getGitHubCliHint',
     'listConnections',
     'disconnectCollection',
@@ -74,6 +75,19 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
     'onWatchStatus',
     'onImportProgress',
   ])
+  assert.deepEqual(await page.evaluate(() => window.kiroku.githubAccounts({ action: 'list' })), {
+    status: 'ok',
+    data: { kind: 'accounts', accounts: [] },
+  })
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.kiroku.githubAccounts({ action: 'verify-cli', login: '--help' }),
+    ),
+    {
+      status: 'error',
+      error: { code: 'INVALID_REQUEST' },
+    },
+  )
   assert.deepEqual(await page.evaluate(() => window.kiroku.getGitHubCliHint('other.host')), {
     status: 'error',
     error: { code: 'INVALID_REQUEST' },

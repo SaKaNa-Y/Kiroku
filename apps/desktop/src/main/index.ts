@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import '@kiroku/github-sync'
+import { Accounts } from './accounts'
 import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
 import { app, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
@@ -30,6 +30,7 @@ app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'Crashpad'))
 app.setAppLogsPath(join(profile, 'Logs'))
 
+const accounts = new Accounts(profile)
 const connections = new Connections(profile)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
@@ -115,6 +116,7 @@ function createWindow() {
       })
       return result.response === 1
     },
+    accounts,
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     if (contents.isDestroyed()) return

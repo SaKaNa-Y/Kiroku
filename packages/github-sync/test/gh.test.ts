@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { createGitHubSync, gh } from '@kiroku/github-sync'
+import { createGitHubSync, gh, isCredentialRejected, verifyCliAccount } from '@kiroku/github-sync'
 import type { GitHubProvider } from 'forges/github'
 
 const url = 'https://github.com/acme/demo/issues/1'
@@ -46,6 +46,7 @@ exit ${code}
       { mode: 0o700 },
     )
   const state = {
+    dir,
     id: 7,
     login: 'alice',
     scopes: 'read:user, repo',
@@ -267,4 +268,88 @@ test('binds both verification and status requests to the selected Enterprise hos
     'https://git.example.org/api/v3/user',
     'https://git.example.org/api/graphql',
   ])
+})
+
+test('desktop verification and renewal use the named CLI credential in an isolated child', async (t) => {
+  const f = fixture(t)
+  const keys = [
+    'GH_TOKEN',
+    'GITHUB_TOKEN',
+    'GH_ENTERPRISE_TOKEN',
+    'GITHUB_ENTERPRISE_TOKEN',
+    'GH_HOST',
+  ]
+  for (const key of keys) {
+    const prior = process.env[key]
+    t.after(() => {
+      if (prior === undefined) delete process.env[key]
+      else process.env[key] = prior
+    })
+    process.env[key] = 'override'
+  }
+  writeFileSync(
+    join(f.dir, 'gh'),
+    `#!/bin/sh
+echo "$@" >> "${join(f.dir, 'calls')}"
+test -z "$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN$GH_HOST" || exit 1
+test "$GH_PROMPT_DISABLED$GH_NO_UPDATE_NOTIFIER$GH_NO_EXTENSION_UPDATE_NOTIFIER$GH_TELEMETRY" = "1110" || exit 1
+echo fictional
+`,
+    { mode: 0o700 },
+  )
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const { provider, id, login, scopes } = await verifyCliAccount('alice')
+  const identity = { id, login, scopes }
+  assert.deepEqual(identity, { id: 7, login: 'alice', scopes: 'read:user,repo' })
+  assert.deepEqual(f.requests, ['https://api.github.com/user'])
+  const sync = createGitHubSync({ provider })
+  assert.ok((await sync.fetch(url)).ok)
+  assert.equal(f.calls().length, 1)
+  t.mock.timers.tick(120_000)
+  assert.ok((await sync.fetch(url)).ok)
+  assert.deepEqual(f.calls(), Array(2).fill('auth token --hostname github.com --user alice'))
+  assert.ok(keys.every((key) => process.env[key] === 'override'))
+  f.id++
+  t.mock.timers.tick(120_000)
+  const result = await sync.fetch(url)
+  assert.ok(!result.ok && result.error.code === 'unauthorized')
+})
+
+test('desktop verification refuses missing and mismatched logins without exposing CLI errors', async (t) => {
+  const f = fixture(t)
+  await assert.rejects(verifyCliAccount('--help'), TypeError)
+  f.install('sensitive-output', 1)
+  await assert.rejects(
+    verifyCliAccount('alice'),
+    (error) => isCredentialRejected(error) && !String(error).includes('sensitive-output'),
+  )
+  assert.deepEqual(f.requests, [])
+  f.install('fictional')
+  await assert.rejects(verifyCliAccount('bob'), isCredentialRejected)
+  assert.deepEqual(f.calls(), [
+    'auth token --hostname github.com --user alice',
+    'auth token --hostname github.com --user bob',
+  ])
+})
+
+test('desktop verification distinguishes rejected credentials from denied access', async (t) => {
+  const f = fixture(t)
+  f.install('fictional')
+  let status = 401
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }))
+  await assert.rejects(verifyCliAccount('alice'), isCredentialRejected)
+  status = 403
+  await assert.rejects(verifyCliAccount('alice'), (error) => !isCredentialRejected(error))
+  assert.equal(isCredentialRejected(new TypeError('offline')), false)
+})
+
+test('explicit rechecks cannot replace a credential with unknown scopes', async (t) => {
+  const f = fixture(t)
+  f.scopes = ''
+  f.install('first')
+  const account = await verifyCliAccount('alice')
+  await account.recheck()
+  f.install('second')
+  await assert.rejects(account.recheck(), isCredentialRejected)
+  assert.ok(account.isPaused())
 })
