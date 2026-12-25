@@ -427,25 +427,9 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     .waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.collection-switch').click()
-  // Both collections show the same chooser. Wait for the new watcher to
-  // publish its reconciled view before assigning one reply per project visit.
-  await page.evaluate(() => {
-    const stop = window.kiroku.onCollectionChanged(({ viewId }) => {
-      if (
-        !document.querySelector('.collection-switch')?.getAttribute('aria-label')?.endsWith('mixed')
-      )
-        return
-      stop()
-      const done = window.kiroku.onWatchStatus((update) => {
-        if (update.viewId === viewId || update.failed) return
-        done()
-        window.mixedReconciled = true
-      })
-    })
-  })
   await page.getByRole('button', { name: '打开已有集合' }).click()
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
-  await page.waitForFunction(() => window.mixedReconciled)
+  await page.getByRole('button', { name: /transit\/mobile/ }).waitFor()
   await page.locator('.collection-switch:enabled').waitFor()
   await checkLateReplies(application, page)
   assert.equal(
@@ -478,45 +462,52 @@ async function checkLateReplies(application, page) {
     const ipc = BrowserWindow.getAllWindows()[0].webContents.ipc
     const channel = 'kiroku:get-record'
     ipc.removeHandler(channel)
-    const replies = Array.from({ length: 3 }, () => Promise.withResolvers())
-    let next = 0
-    ipc.handle(
-      channel,
-      (_event, { recordRef }) =>
-        new Promise((resolve) => {
-          replies[next++].resolve((text) =>
-            resolve(
-              text
-                ? {
-                    status: 'ok',
-                    data: {
-                      recordRef,
-                      text,
-                      citations: [],
-                      diagnostics: [],
-                      outline: {
-                        owners: {},
-                        localTargets: [],
-                        decisions: [],
-                        headings: [],
-                        connections: [],
-                        purposes: {},
-                      },
-                      reading: { cases: [], builds: [], nextActions: [], implementation: [] },
-                    },
-                  }
-                : { status: 'error', error: { code: 'STALE_VIEW' } },
-            ),
-          )
-        }),
-    )
-    return replies
+    // A refresh can request the same record again with a new reference.
+    // All requests within a visit share its outcome, not its record reference.
+    const visits = Array.from({ length: 3 }, () => ({
+      requested: Promise.withResolvers(),
+      reply: Promise.withResolvers(),
+    }))
+    let current
+    ipc.handle(channel, async (_event, { recordRef }) => {
+      const visit = current
+      visit.requested.resolve()
+      const text = await visit.reply.promise
+      if (!text) return { status: 'error', error: { code: 'STALE_VIEW' } }
+      return {
+        status: 'ok',
+        data: {
+          recordRef,
+          text,
+          citations: [],
+          diagnostics: [],
+          outline: {
+            owners: {},
+            localTargets: [],
+            decisions: [],
+            headings: [],
+            connections: [],
+            purposes: {},
+          },
+          reading: { cases: [], builds: [], nextActions: [], implementation: [] },
+        },
+      }
+    })
+    return {
+      visits,
+      begin(index) {
+        current = visits[index]
+      },
+    }
   })
   for (const [index, name] of [/mobile/, /rail/, /mobile/].entries()) {
-    await page.getByRole('button', { name }).click()
+    const project = page.getByRole('button', { name })
+    await project.waitFor()
+    await pending.evaluate((state, index) => state.begin(index), index)
+    await project.click()
     await page.locator('.rows button').click()
     await page.locator('article [role=status]').waitFor()
-    await pending.evaluate((replies, index) => replies[index].promise.then(() => true), index)
+    await pending.evaluate(({ visits }, index) => visits[index].requested.promise, index)
     if (index === 0) {
       // The explicit sidebar choice survives opening another collection.
       await page.getByRole('navigation').waitFor({ state: 'hidden' })
@@ -524,12 +515,11 @@ async function checkLateReplies(application, page) {
     }
     if (index < 2) await page.getByRole('button', { name: '返回项目列表' }).click()
   }
-  await pending.evaluate(async (replies) => (await replies[2].promise)('Current visit'))
+  await pending.evaluate(({ visits }) => visits[2].reply.resolve('Current visit'))
   await page.getByText('Current visit').waitFor()
-  await pending.evaluate(async (replies) => {
-    const [first, second] = await Promise.all(replies.map((reply) => reply.promise))
-    second('Earlier project')
-    first(null)
+  await pending.evaluate(({ visits }) => {
+    visits[1].reply.resolve('Earlier project')
+    visits[0].reply.resolve(null)
   })
   await page.evaluate(async () => {
     await window.kiroku.getSystemLanguage()
