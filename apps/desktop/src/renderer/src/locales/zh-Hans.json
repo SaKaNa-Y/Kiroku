@@ -173,6 +173,8 @@
     "missing-result": "请在检查项下添加结果。仅凭报告无法确认通过。",
     "scope-without-advice": "使用 recommend-scope 前请设置 recommend=no-change。",
     "duplicate-field": "该章节只应保留一个 {{field}} 条目。",
+    "invalid-coverage": "覆盖声明无效，此结果不计入任何用例。",
+    "invalid-errors": "已忽略无效的错误数量。有效的用例覆盖仍然计入。",
     "invalid-value": "请检查 {{field}} 的值。Kiroku 无法使用此值。",
     "other": "请检查 {{field}} 的格式及引用，此条目需要复核。"
   }

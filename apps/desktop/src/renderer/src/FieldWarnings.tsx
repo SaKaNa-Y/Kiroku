@@ -239,7 +239,19 @@ function Source({ active, close }: { active: ImportDiagnostic | null; close: () 
           }}
         />
       )}
-      <pre>
+      <pre
+        onCopy={(event) => {
+          if (!active) return
+          const selection = window.getSelection()
+          if (selection?.rangeCount !== 1) return
+          const range = selection.getRangeAt(0)
+          if (!event.currentTarget.contains(range.commonAncestorContainer)) return
+          const copy = range.cloneContents()
+          copy.querySelector('.inline-issue')?.remove()
+          event.clipboardData.setData('text/plain', copy.textContent ?? '')
+          event.preventDefault()
+        }}
+      >
         {!active ? (
           detail.text
         ) : (

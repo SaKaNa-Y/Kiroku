@@ -68,7 +68,6 @@
   color: var(--sub);
   font-size: 12px;
 }
-.reader .hold,
 .disposition b {
   color: light-dark(#905506, #edb675);
 }

@@ -173,6 +173,8 @@
     "missing-result": "Add an inline result to this check. A report alone cannot confirm a pass.",
     "scope-without-advice": "Set recommend=no-change before using recommend-scope.",
     "duplicate-field": "Keep one {{field}} entry in this section.",
+    "invalid-coverage": "The coverage is invalid. This result does not count toward any case.",
+    "invalid-errors": "Kiroku ignored the invalid error count. Valid case coverage still counts.",
     "invalid-value": "Check the value of {{field}}. Kiroku cannot use it.",
     "other": "Check the format and references for {{field}}. This entry needs review."
   }
