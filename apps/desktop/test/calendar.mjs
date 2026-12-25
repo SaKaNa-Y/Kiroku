@@ -3,11 +3,11 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { headed, launch as launchApp } from './launch.mjs'
+import { launchNative as launchApp } from './launch.mjs'
 
 test(
   'Calendar starts only on request and reconnects without overwriting edits',
-  { timeout: 35000, skip: !headed && 'Requires native window focus. Run pnpm test:e2e:headed.' },
+  { timeout: 35000 },
   async (t) => {
     const home = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-calendar-')))
     const root = join(home, 'Kiroku', 'examples')
