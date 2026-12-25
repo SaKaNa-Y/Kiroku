@@ -6,7 +6,16 @@ export const languageChannel = 'kiroku:system-language'
 
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
 
-export interface DesktopBridge extends ImportApi, ReaderApi {
+export type GitHubCliHint =
+  | { kind: 'configured'; host: 'github.com'; login: string }
+  | { kind: 'unconfigured' }
+  | { kind: 'unavailable' }
+
+export interface GitHubApi {
+  getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
+}
+
+export interface DesktopBridge extends ImportApi, ReaderApi, GitHubApi {
   getSystemLanguage: () => Promise<LanguageResult>
 }
 
@@ -108,6 +117,7 @@ export type ImportRequest = { importId: string }
 type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
+  getGitHubCliHint: 'kiroku:github-cli-hint',
   listConnections: 'kiroku:list-connections',
   disconnectCollection: 'kiroku:disconnect-collection',
   resumeCollection: 'kiroku:resume-collection',
@@ -143,6 +153,7 @@ export interface ImportApi {
 }
 
 export interface Requests extends ReaderApi {
+  getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>
   listConnections(input: Record<string, never>): Promise<Result<ConnectionList, CommonError>>
   resumeCollection(input: ResumeRequest & ImportRequest): Promise<OpenResult>
   disconnectCollection: ImportApi['disconnectCollection']

@@ -3,6 +3,7 @@ import type { CommonError, ImportRequest, Requests, Result } from '../shared/bri
 import type { Workspace } from './workspace'
 import * as z from 'zod/mini'
 import { channels } from '../shared/bridge'
+import { getGitHubCliHint } from './github-cli'
 
 const importRequest: z.ZodMiniType<ImportRequest> = z.strictObject({ importId: z.uuidv4() })
 
@@ -44,6 +45,10 @@ export function registerImports(
       }
     })
   }
+  handle('getGitHubCliHint', z.strictObject({}), async () => ({
+    status: 'ok' as const,
+    data: await getGitHubCliHint(),
+  }))
   handle('listConnections', z.strictObject({}), async () => {
     if (!workspace.connections) return fail('INTERNAL')
     return { status: 'ok' as const, data: await workspace.connections.list() }
