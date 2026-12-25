@@ -55,6 +55,7 @@ function failure(type: unknown, retryAt?: Date): SyncError {
       return { code: 'unauthorized', message: 'GitHub authentication failed.' }
     case 403:
     case 'FORBIDDEN':
+    case 'INSUFFICIENT_SCOPES':
       return { code: 'forbidden', message: 'GitHub denied access.' }
     case 404:
     case 'NOT_FOUND':
@@ -181,7 +182,11 @@ export async function readStatus(
       continue
     }
     const code = error.type ?? (object(error.extensions) ? error.extensions.code : undefined)
-    const reason = failure(code, retryAt ?? limitReset)
+    // GitHub can report a secondary limit only in the GraphQL error message.
+    const secondary =
+      typeof error.message === 'string' &&
+      /secondary rate limit|abuse detection|submitted too quickly/i.test(error.message)
+    const reason = secondary ? failure(429, retryAt) : failure(code, retryAt ?? limitReset)
     if (reason.code === 'rate_limited') limit(reason.retryAt)
     const alias = Array.isArray(error.path) ? error.path[0] : undefined
     if (alias === 'rateLimit') continue

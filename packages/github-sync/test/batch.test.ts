@@ -239,3 +239,14 @@ test('uses a reset without a balance only when the server reports a rate limit',
     assert.equal(calls.length, 2)
   }
 })
+
+test('a message-only secondary limit stops this queue but permits a later read', async () => {
+  const { sync, calls } = fixture(async (batch) =>
+    batch === 1 ? { errors: [{ message: 'You have exceeded a secondary rate limit.' }] } : {},
+  )
+  const results = await sync.fetch(links.slice(0, 51))
+  assert.equal(calls.length, 1)
+  assert.ok(results.every((r) => !r.ok && r.error.code === 'rate_limited' && !r.error.retryAt))
+  assert.ok((await sync.fetch(url(51))).ok)
+  assert.deepEqual(calls[1], [51])
+})
