@@ -22,7 +22,7 @@ const example = z.strictObject({
 export type ExampleCopy = z.infer<typeof example>
 const file = z.strictObject({
   examples: z.optional(z.array(example)),
-  version: z.union([z.literal(1), z.literal(2)]),
+  version: z.literal(1),
   bindings: z.array(binding),
   last: z.optional(z.uuidv4()),
   retired: z.array(z.uuidv4()),
@@ -35,7 +35,6 @@ function validate(value: unknown): State {
   const keys = state.bindings.map((row) => row.cacheKey).concat(state.retired)
   const unique = (values: string[]) => new Set(values).size === values.length
   if (
-    (state.version === 2) !== (state.examples !== undefined) ||
     !unique(keys) ||
     state.examples?.some(
       (row) =>
@@ -139,7 +138,6 @@ export class Connections {
 
   recordExample(copy: ExampleCopy) {
     return this.queue((state) => {
-      state.version = 2
       state.examples = [copy, ...(state.examples ?? []).filter((row) => row.path !== copy.path)]
     })
   }

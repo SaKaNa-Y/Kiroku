@@ -42,7 +42,7 @@ async function setup() {
 }
 
 it('opens 001 once requested and keeps the edited copy separate after disconnect and restart', async () => {
-  const { launch, root, run, connections, workspace, reveal } = await setup()
+  const { launch, root, run, connections, workspace, reveal, profile } = await setup()
   expect((await connections.list()).firstUse).toBe(true)
   await expect(readdir(root)).rejects.toMatchObject({ code: 'ENOENT' })
   const opened = await run('open')
@@ -57,6 +57,11 @@ it('opens 001 once requested and keeps the edited copy separate after disconnect
   if (opened.status !== 'ok') throw new Error('Missing example')
   const id = opened.data.collection.sourceId
   expect(id).not.toBe('example-workspace')
+  const file = join(profile, 'workspace', 'connections.json')
+  expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+    version: 1,
+    examples: [{ path: root, sourceId: id }],
+  })
   const project = join(root, 'calendar')
   expect(await readFile(join(project, 'evidence/travel/README.md'), 'utf8')).toContain('#')
   const path = join(project, 'findings/002-lost-scroll-position/record.md')
