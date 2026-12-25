@@ -246,7 +246,7 @@ test('the built window runs offline in its own profile', { timeout: 45000 }, asy
       ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 590),
       width,
     )
-  const [cache] = await cacheDirectories(profile)
+  const [cache] = await cacheDirectories(profile, true)
   await waitForCache(cache, 8)
   await checkVerification(page, resize, rows, sidebar, examples)
   await checkRefresh(page, examples, agenda, sidebar, resize, application)
@@ -1268,11 +1268,13 @@ async function waitForCache(directory, expectedRows) {
   }
 }
 
-async function cacheDirectories(profile) {
-  const { bindings } = JSON.parse(
+async function cacheDirectories(profile, activeOnly = false) {
+  const { bindings, last } = JSON.parse(
     await readFile(join(profile, 'workspace', 'connections.json'), 'utf8'),
   )
-  return bindings.map(({ cacheKey }) => join(profile, 'records-cache', cacheKey))
+  return bindings
+    .filter(({ id }) => !activeOnly || id === last)
+    .map(({ cacheKey }) => join(profile, 'records-cache', cacheKey))
 }
 
 test(
