@@ -24,7 +24,7 @@
 .record-chapter[open] > summary span {
   display: none;
 }
-.record-chapter.background[open] > summary span {
+.record-chapter[open] > summary .assessment-summary {
   display: block;
   color: var(--fg);
 }

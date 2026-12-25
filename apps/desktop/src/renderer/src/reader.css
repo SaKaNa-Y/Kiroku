@@ -117,6 +117,9 @@
   font-size: 12px;
   color: var(--sub);
 }
+.reader .hold {
+  color: light-dark(#905506, #edb675);
+}
 .rows {
   overflow: auto;
   padding: 7px;

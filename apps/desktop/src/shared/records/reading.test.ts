@@ -369,3 +369,58 @@ it('keeps an inline basis when it includes an optional section link', () => {
   )
   expect(progressFor(reading.cases, 'local:b').reused).toBe(1)
 })
+
+it('keeps the immediate build separate from a conditional retest', () => {
+  const later =
+    '- **Next action** `after-merge` Retest after [merge](https://github.com/org/editor/pull/1).'
+  const linked = '- **Next action** `now` Retest on ' + other
+  expect(read(headings, [delivery, later, linked].join('\n')).reading.currentBuild).toBe(
+    'section:#editor-preview-b',
+  )
+  expect(read(headings, [delivery, later].join('\n')).reading.currentBuild).toBeUndefined()
+  for (const actions of [
+    [taskB, later],
+    [later, taskB],
+  ]) {
+    const { reading } = read([group, runA, result], actions.join('\n'))
+    expect(reading.currentBuild).toBe('local:b')
+    expect(progressFor(reading.cases, 'local:b').passed).toBe(0)
+  }
+  expect(
+    read([group, runA, result], taskB + '\n- **Next action** `now` `build=c` Verify.').reading
+      .currentBuild,
+  ).toBeUndefined()
+})
+
+it('does not use link labels as a change or reason', () => {
+  for (const basis of [
+    ['  - **Change** [Change](missing.md#change)', '  - **Reason** [Reason](missing.md#reason)'],
+    [explanation[0], '  - **Reason** https://example.com/missing'],
+    [explanation[0], '  - **Reason** *[Reason](missing.md)*.'],
+    ['  - **Change** [Change](missing.md)', explanation[1]],
+  ]) {
+    const { reading } = read([group, runA, result, group, ...declareB, ...basis], taskB)
+    expect(progressFor(reading.cases, 'local:b').reused).toBe(0)
+  }
+})
+
+it('keeps conflicting ID declarations ambiguous even on a malformed result', () => {
+  for (const ids of ['`id=original` `id=other`', '`id=other` `id=original`']) {
+    const { reading } = read(
+      [
+        group,
+        runA,
+        result,
+        group,
+        '- **Check** `build=c` [C](c.md)',
+        pass + ' ' + ids,
+        group,
+        ...declareB,
+        ...explanation,
+      ],
+      taskB,
+    )
+    expect(reading.cases[0].attempts).toHaveLength(2)
+    expect(progressFor(reading.cases, 'local:b').reused).toBe(0)
+  }
+})

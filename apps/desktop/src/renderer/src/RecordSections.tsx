@@ -103,6 +103,7 @@ export function RecordSections({
     headings[0] && headings[0].title !== 'Current summary'
       ? text.slice(headings[0].end, headings[1]?.start).trim()
       : ''
+  const separateAssessment = assessment?.text && assessment.text.trim() !== introduction
   const related = groups.relatedWork ?? []
   function section(key: string, title: string, summary: string, body: ReactNode) {
     return (
@@ -110,7 +111,13 @@ export function RecordSections({
         <summary>
           <b>{title}</b> {key === 'implementation' && <WarningBadge section="delivery" />}
           {key === 'decisions' && <WarningBadge section="decisions" />}
-          <span>{summary}</span>
+          <span
+            className={
+              key === 'background' && separateAssessment ? 'assessment-summary' : undefined
+            }
+          >
+            {summary}
+          </span>
         </summary>
         {body}
         <Button onClick={() => source()}>{t('originalRecord')}</Button>
@@ -166,61 +173,58 @@ export function RecordSections({
             )}
           </>,
         )}
-      <WarningSection section="decisions" />
-      {(decisions.length > 0 || options || recommendation) &&
-        section(
-          'decisions',
-          t('decisions'),
-          decisions.findLast((d) => d.effective)?.text ||
-            decisions.at(-1)?.text ||
-            recommendation ||
-            t('optionsLabel'),
-          <>
-            {recommendation && (
+      {section(
+        'decisions',
+        t('decisions'),
+        decisions.findLast((d) => d.effective)?.text || decisions.at(-1)?.text || t('noDecision'),
+        <>
+          <WarningSection section="decisions" />
+          {!decisions.length && <p>{t('noDecision')}</p>}
+          {recommendation && (
+            <p>
+              {t('recommendationLabel')} · {recommendation} {scope}
+            </p>
+          )}
+          {options && (
+            <Body text={text} ranges={optionsRange} citations={citations} choose={choose} />
+          )}
+          {decisions.map((item) => (
+            <div key={item.line}>
+              <small>
+                {item.day} · {item.choice} {item.effective && t('effectiveDecision')}
+              </small>
               <p>
-                {t('recommendationLabel')} · {recommendation} {scope}
+                {item.text} {byLine(item.line)}
               </p>
-            )}
-            {options && (
-              <Body text={text} ranges={optionsRange} citations={citations} choose={choose} />
-            )}
-            {decisions.map((item) => (
-              <div key={item.line}>
-                <small>
-                  {item.day} · {item.choice} {item.effective && t('effectiveDecision')}
-                </small>
-                <p>
-                  {item.text} {byLine(item.line)}
-                </p>
-                {item.id && item.id === outline.workFor && (
-                  <Button
-                    onClick={(event) => {
-                      const entry = event.currentTarget
-                        .closest('.record-sections')
-                        ?.querySelector<HTMLDetailsElement>('.implementation')
-                      if (entry) {
-                        entry.open = true
-                        entry.scrollIntoView({ block: 'center' })
-                      }
-                    }}
-                  >
-                    {t('implementation')}
-                  </Button>
-                )}
-                {item.id && cases.some((row) => row.decisionId === item.id) && (
-                  <Button onClick={goToChecks}>{t('viewChecks')}</Button>
-                )}
-              </div>
-            ))}
-          </>,
-        )}
-      <WarningSection section="delivery" />
-      {implementation.length > 0 &&
+              {item.id && item.id === outline.workFor && (
+                <Button
+                  onClick={(event) => {
+                    const entry = event.currentTarget
+                      .closest('.record-sections')
+                      ?.querySelector<HTMLDetailsElement>('.implementation')
+                    if (entry) {
+                      entry.open = true
+                      entry.scrollIntoView({ block: 'center' })
+                    }
+                  }}
+                >
+                  {t('implementation')}
+                </Button>
+              )}
+              {item.id && cases.some((row) => row.decisionId === item.id) && (
+                <Button onClick={goToChecks}>{t('viewChecks')}</Button>
+              )}
+            </div>
+          ))}
+        </>,
+      )}
+      {implementation.length ? (
         section(
           'implementation',
           t('implementation'),
           implementation.map((entry) => entry.text).join(' · '),
           <>
+            <WarningSection section="delivery" />
             {implementation.map((item) => (
               <div key={item.line}>
                 {item.role && (
@@ -252,7 +256,10 @@ export function RecordSections({
               </p>
             ))}
           </>,
-        )}
+        )
+      ) : (
+        <WarningSection section="delivery" />
+      )}
       {children}
       {(related.length > 0 || connections.length > 0) &&
         section(

@@ -113,15 +113,12 @@ function targets(record: RecordFacts) {
   const delivery = fixes.length === 1 && fixes[0].ownership ? fixes[0].target : undefined
   // An instruction can move verification away from the recorded delivery.
   // Do not fall back to that delivery when the task is ambiguous.
-  const [action] = record.nextActions
-  const task =
-    record.nextActions.length === 1 && action.when === 'now' && action.links.length === 1
-      ? action.links[0]
-      : undefined
-  const target = action ? task : delivery
+  const candidates = record.nextActions.filter((entry) => entry.when !== 'after-merge')
+  const action = candidates.length === 1 && candidates[0].when === 'now' ? candidates[0] : undefined
+  const task = action?.links.length === 1 ? action.links[0] : undefined
+  const target = record.nextActions.length ? task : delivery
   const section = localSections(record, delivery, task)
-  const instructed =
-    record.nextActions.length === 1 && action.when === 'now' ? action.build : undefined
+  const instructed = action?.build
   const current =
     instructed === null
       ? undefined
@@ -230,8 +227,13 @@ function projectReuse(
   // Include even superseded checks when checking record-wide uniqueness.
   const owners = new Map<string, number>()
   for (const check of record.checks) {
-    for (const { id } of check.results) {
-      if (id) owners.set(id, (owners.get(id) ?? 0) + 1)
+    // A second id attribute invalidates the row but still claims both IDs.
+    for (const result of check.results) {
+      for (const value of result.values.slice(1)) {
+        if (!value.startsWith('id=')) continue
+        const id = value.slice(3)
+        owners.set(id, (owners.get(id) ?? 0) + 1)
+      }
     }
   }
   const rows = new Map([...cases.values()].map((row) => [row.decisionId + '=' + row.id, row]))
@@ -279,6 +281,9 @@ function projectReuse(
       pending: !reuse.inline,
       target,
       sourceLine: original.line,
+      sections: reuse.links.flatMap(({ url, label }) =>
+        url.startsWith('#') && url.length > 1 ? [{ fragment: url.slice(1), label }] : [],
+      ),
       citationIds,
     })
   }
