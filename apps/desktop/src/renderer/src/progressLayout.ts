@@ -1,4 +1,4 @@
-export const defaults = {
+const defaults = {
   record: 200,
   progress: 150,
   verification: 160,
@@ -7,7 +7,7 @@ export const defaults = {
   delivery: 160,
 }
 export type Field = keyof typeof defaults
-export type Side = 'left' | 'right' | 'center'
+type Side = 'left' | 'right' | 'center'
 export type Column = { field: Field; width: number; hidden: boolean; side: Side }
 export const initialColumns: Column[] = (Object.keys(defaults) as Field[]).map((field) => ({
   field,
