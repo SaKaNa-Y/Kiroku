@@ -6,7 +6,7 @@ import { unified } from 'unified'
 import type { RecordSummary } from '../../shared/bridge'
 
 type Searchable = RecordSummary & { searchText?: string }
-interface BlockLocation {
+export interface BlockLocation {
   line: number
   cellOffset?: number
 }

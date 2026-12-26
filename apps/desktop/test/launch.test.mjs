@@ -1558,6 +1558,53 @@ test(
 registerGitHub()
 registerEvidenceCopy(launchApp, false)
 
+test('opens each Home action at its own source line even with identical text', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'kiroku-home-'))
+  const sample = join(home, 'sample')
+  await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+    recursive: true,
+  })
+  const file = join(sample, 'calendar/findings/002-lost-scroll-position/record.md')
+  const original = await readFile(file, 'utf8')
+  const lines = original.split('\n')
+  const index = lines.findIndex((line) => line.startsWith('- **Next action** `now`'))
+  assert.ok(index >= 0)
+  lines.splice(index, 0, lines[index])
+  await writeFile(file, lines.join('\n'))
+  const app = await launchApp({
+    env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, sample)
+  await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+  await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  for (const step of [1, 0]) {
+    await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+    await page.getByRole('button', { name: 'Next actions', exact: true }).click()
+    const row = page.locator('.home-row').filter({ hasText: 'Capture the order' })
+    await row.locator('.home-link').click()
+    await row.locator('.home-step').nth(step).click()
+    const target = page.locator('article [data-passage]')
+    await target.filter({ hasText: 'Capture the order' }).waitFor()
+    assert.equal(await target.getAttribute('data-line'), String(index + step + 1))
+    await page.waitForFunction(() => {
+      const article = document.querySelector('article')
+      const bounds = article.getBoundingClientRect()
+      const step = article.querySelector('[data-passage]').getBoundingClientRect()
+      return step.top >= bounds.top && step.bottom <= bounds.bottom
+    })
+    assert.equal(await page.getByRole('button', { name: 'Close project matches' }).count(), 0)
+  }
+})
+
 test('opens each project excerpt and finds visible matches in the record', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'kiroku-search-'))
   const sample = join(home, 'sample')

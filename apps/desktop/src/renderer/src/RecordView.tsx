@@ -1,5 +1,5 @@
 import { useVisitState, useVisitPosition } from './VisitState'
-import type { PassageLocation } from './search'
+import type { BlockLocation } from './search'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -27,7 +27,7 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
-  initialPassage?: PassageLocation
+  initialPassage?: BlockLocation
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail

@@ -104,9 +104,13 @@ export function homeRows(
     .sort((a, b) => compareHome(a, b, sort))
 }
 
-export function visibleSteps(lines: string[], query: string, expanded: boolean) {
+export function visibleSteps(
+  lines: { text: string; line: number }[],
+  query: string,
+  expanded: boolean,
+) {
   if (expanded) return lines
-  const hits = query.trim() ? lines.filter((line) => matches(line, query)) : []
+  const hits = query.trim() ? lines.filter((line) => matches(line.text, query)) : []
   return hits.length ? hits : lines.slice(0, 1)
 }
 
