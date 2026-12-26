@@ -3,7 +3,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseRecord, resolveInventory } from '@kiroku/records'
-import { archiveVerified, inspectArchive, gitSnapshotStore } from '@kiroku/records/git'
+import {
+  destinationScope,
+  archiveVerified,
+  inspectArchive,
+  gitSnapshotStore,
+} from '@kiroku/records/git'
 import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import type { SyncGrants } from '../shared/sync'
 import type { ActiveCollection } from './collection'
@@ -15,7 +20,8 @@ vi.mock('./sync-recovery', () => ({ reconcile: vi.fn() }))
 vi.mock('./sync-files', () => ({ applySyncFiles: async () => {} }))
 vi.mock('./source', () => ({ verifyRoot: async () => {} }))
 vi.mock('@kiroku/records/git', () => ({
-  destinationScope: async () => ({ destination: 'no-remote', key: 'local' }),
+  destinationScope: vi.fn(async () => ({ destination: 'no-remote', key: 'local' })),
+  exposureReport: vi.fn(async () => ({ files: 3, history: 4, paths: [] })),
   gitSnapshotStore: vi.fn(),
   archiveVerified: vi.fn(),
   inspectArchive: vi.fn(),
@@ -74,6 +80,7 @@ async function setup(reference = false) {
     save: async (_, changes, verified) => {
       preflight()
       const commit = (await host.access()).commit && changes.length ? 'status' : undefined
+      if (changes.length) await host.beforeWrite?.()
       if (changes.length) await host.apply('base', commit, changes, 'refs/heads/main', verified)
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
@@ -107,6 +114,10 @@ async function setup(reference = false) {
       _signal?: AbortSignal,
     ): Promise<SyncResult[]> => [merged],
   )
+  const destination = vi.fn(async (_version: string, _repo: string, _signal?: AbortSignal) => ({
+    id: 123,
+    visibility: 'private' as const,
+  }))
   const backgroundAt = vi.fn(() => 0)
   const create = () =>
     new RecordsSync(
@@ -127,6 +138,7 @@ async function setup(reference = false) {
             },
           ],
         }),
+        destination,
         backgroundAt,
         readBatch,
       },
@@ -139,7 +151,11 @@ async function setup(reference = false) {
     await sync.drain()
     await rm(profile, { recursive: true, force: true })
   })
-  const configure = (frequency: SyncGrants['frequency'], current?: () => boolean) =>
+  const configure = (
+    frequency: SyncGrants['frequency'],
+    current?: () => boolean,
+    overrides: Partial<SyncGrants> = {},
+  ) =>
     sync.request(
       active,
       {
@@ -152,6 +168,7 @@ async function setup(reference = false) {
           commit: false,
           frequency,
           privateSources: [],
+          ...overrides,
         },
       },
       current,
@@ -201,6 +218,7 @@ async function setup(reference = false) {
     status,
     start,
     decide,
+    destination,
     backgroundAt,
     readBatch,
     save,
@@ -835,3 +853,184 @@ for (const completed of [true, false]) {
     },
   )
 }
+
+it('removes private sources when read permission is revoked without another lookup', async () => {
+  const { configure, readBatch, start, decide } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  const sources = ['https://github.com/example/calendar']
+  expect(
+    (await configure('5', undefined, { privateSources: sources })).grants.privateSources,
+  ).toEqual(sources)
+  const state = await configure('off', undefined, { read: false, privateSources: sources })
+  expect(state.grants.privateSources).toEqual([])
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+})
+it('pauses writes on a private to public change even after a failed visibility check', async () => {
+  const { configure, start, status, decide } = await setup()
+  await configure('off', undefined, { verifyRemote: true })
+  const scope = vi.mocked(destinationScope)
+  onTestFinished(() => {
+    scope.mockResolvedValue({ key: 'local', destination: 'no-remote', proof: undefined })
+  })
+  scope.mockResolvedValue({ key: 'remote', destination: 'private', proof: '[123]' })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  scope.mockResolvedValue({ key: 'remote', destination: 'unknown', proof: undefined })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  scope.mockResolvedValue({ key: 'remote', destination: 'public', proof: undefined })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await status()).toMatchObject({
+    grants: { write: false },
+    problems: [{ reason: 'exposure' }],
+  })
+})
+
+it('stops checking further push destinations when access is revoked during wake', async () => {
+  const { sync, configure, start, decide, destination } = await setup()
+  await configure('off', undefined, { verifyRemote: true })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  destination.mockImplementationOnce(async () => {
+    await wait
+    return { id: 123, visibility: 'private' }
+  })
+  vi.mocked(destinationScope).mockImplementationOnce(async (_root, lookup) => {
+    await lookup!('example/one')
+    await lookup!('example/two')
+    return { key: 'local', destination: 'private', proof: '[123,456]' }
+  })
+  sync.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(destination).toHaveBeenCalledOnce()
+  await configure('off', undefined, { read: false })
+  expect(destination.mock.calls[0][2]?.aborted).toBe(true)
+  release()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(destination).toHaveBeenCalledOnce()
+})
+
+async function privatePreview() {
+  const test = await setup()
+  const scope = vi.mocked(destinationScope)
+  const original = { key: 'original', destination: 'private' as const, proof: '[123]' }
+  scope.mockResolvedValue(original)
+  onTestFinished(() => {
+    scope.mockResolvedValue({ key: 'local', destination: 'no-remote', proof: undefined })
+  })
+  const grants = { verifyRemote: true, privateSources: ['https://github.com/example/calendar'] }
+  test.readBatch.mockResolvedValue([
+    { ...test.merged, data: { ...test.merged.data, visibility: 'private' } },
+  ])
+  await test.configure('off', undefined, { verifyRemote: true })
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.configure('off', undefined, grants)
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).preview?.changes).toHaveLength(1)
+  test.save.mockClear()
+  return { ...test, scope, original, grants }
+}
+
+it('retires private grants even if a public mirror disappears before retry', async () => {
+  const { scope, original, decide, retry, status, files } = await privatePreview()
+  scope.mockImplementation(async (_, lookup) => ({
+    key: 'mirror',
+    destination: lookup ? 'public' : 'unknown',
+    proof: undefined,
+  }))
+  await decide('confirm')
+  expect(await status()).toMatchObject({
+    problems: [{ reason: 'exposure' }],
+    grants: { privateSources: [], write: false },
+    exposure: { files: 3, history: 4 },
+  })
+  scope.mockResolvedValue(original)
+  await retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await status()).toMatchObject({
+    grants: { privateSources: [] },
+    problems: [{ reason: 'exposure' }, { reason: 'local-only' }],
+  })
+  expect(files.get('app')).toBeNull()
+})
+
+it('aborts a late private result after settings discover public visibility', async () => {
+  const { scope, original, grants, configure, decide, status, files, save } = await privatePreview()
+  let release!: () => void
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let probes = 0
+  scope.mockImplementation(async (_, lookup) => {
+    if (!lookup) return original
+    if (++probes === 1) {
+      await delayed
+      return original
+    }
+    return { key: original.key, destination: 'public', proof: undefined }
+  })
+  await decide('confirm')
+  expect(probes).toBe(1)
+  const changed = await configure('5', undefined, grants)
+  release()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(changed.grants.write).toBe(false)
+  expect((await status()).problems).toEqual([{ reason: 'exposure' }])
+  expect(save).not.toHaveBeenCalled()
+  expect(files.get('app')).toBeNull()
+})
+
+it('keeps the local warning through a stale start and pending recovery on restart', async () => {
+  const test = await privatePreview()
+  test.scope.mockResolvedValue({ key: 'original', destination: 'public', proof: undefined })
+  await test.configure('5', undefined, test.grants)
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).problems?.[0].reason).toBe('exposure')
+  const [row] = test.queue.all()
+  row.pending = { head: 'base', branch: 'refs/heads/main', changes: [] }
+  test.queue.put(row)
+  vi.mocked(reconcile).mockResolvedValueOnce('blocked')
+  await test.restart()
+  expect(await test.status()).toMatchObject({
+    problems: [{ reason: 'exposure' }, { reason: 'conflict' }],
+    exposure: { files: 3, history: 4 },
+  })
+})
+
+it('reconciles the same private destination after an outage without restoring consent', async () => {
+  const test = await privatePreview()
+  await test.decide('cancel')
+  const [row] = test.queue.all()
+  row.pending = { head: 'base', branch: 'refs/heads/main', changes: [] }
+  test.queue.put(row)
+  const recover = async (_: unknown, authorize: () => Promise<void>) => {
+    try {
+      await authorize()
+      return 'completed' as const
+    } catch {
+      return 'blocked' as const
+    }
+  }
+  vi.mocked(reconcile).mockImplementationOnce(recover).mockImplementationOnce(recover)
+  test.scope.mockResolvedValue({ key: 'original', destination: 'unknown', proof: undefined })
+  await test.restart()
+  expect((await test.status()).stage).toBe('blocked')
+  test.scope.mockResolvedValue(test.original)
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.queue.all()[0].pending).toBeUndefined()
+  expect((await test.status()).grants.privateSources).toEqual([])
+})

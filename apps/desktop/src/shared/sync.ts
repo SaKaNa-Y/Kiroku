@@ -9,6 +9,7 @@ export const syncGrants = z
     write: z.boolean(),
     commit: z.boolean(),
     archive: z.optional(z.boolean()),
+    verifyRemote: z.optional(z.boolean()),
     frequency: z.enum(['off', 'auto', '5', '15', '30', '60']),
     privateSources: z
       .array(
@@ -25,6 +26,7 @@ export const syncGrants = z
     z.refine(
       (grants) =>
         (!grants.write || grants.managed) &&
+        (!grants.verifyRemote || (grants.read && grants.write)) &&
         (!grants.archive || (grants.commit && grants.read)) &&
         (!grants.commit || grants.write) &&
         (!grants.privateSources.length || grants.write) &&
@@ -84,5 +86,6 @@ export interface SyncState {
     closed: boolean
   }[]
   problems?: { reason: string; url?: string; projectId?: string }[]
+  exposure?: null | { files: number; history: number; paths: string[] }
   destination?: 'public' | 'private' | 'no-remote' | 'unknown'
 }

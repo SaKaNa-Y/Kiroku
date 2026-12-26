@@ -43,6 +43,10 @@
       "snapshot": "Still active. The saved status does not match the merge."
     },
     "archiveCommit": "Archive commit",
+    "exposureReport": "Possible exposure · {{files}} paths in the index or untracked files · {{history}} paths in local history",
+    "exposureLimits": "Kiroku lists up to 20 snapshot, record, overview and relationship paths. It checks names and up to 200 local commits. It cannot confirm private content or publication. Ignored untracked files are excluded.",
+    "exposureUnavailable": "No local inventory available. Publication is unknown.",
+    "verifyRemote": "Ask GitHub about push destination visibility at startup, on wake, when granting private access and during sync",
     "grant": {
       "archive": "Archive verified records after a status commit. Move folders, update links and commit separately.",
       "read": "Check linked pull requests and issues on GitHub",
@@ -81,6 +85,7 @@
     "localCommit": "Local commit",
     "problem": {
       "archiveUnverified": "The archive needs fresh merge details. Retry to check GitHub again.",
+      "exposure": "This destination is now public. Writes have stopped. Check previously saved files and Git history before sharing.",
       "archiveBlocked": "Check the archive folders and pending edits. The status commit is safe.",
       "account": "Connect GitHub in Settings to check linked items.",
       "conflict": "Local files or the Git branch changed. Check your edits before you retry.",

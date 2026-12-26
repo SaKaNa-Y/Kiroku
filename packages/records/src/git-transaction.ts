@@ -114,6 +114,7 @@ interface Batch {
   // The host owns working files, durable recovery and authorization checks.
   archive?: readonly { from: string; to: string }[]
   commit?: boolean
+  signal?: AbortSignal
   prepare(commit: string | undefined, originals: ReadonlyMap<string, string>): Promise<void>
   verify(): Promise<void>
 }
@@ -125,6 +126,7 @@ export async function commitSnapshots({
   prepare,
   verify,
   archive,
+  signal,
   commit: shouldCommit = true,
 }: Batch) {
   if (!changes.length) return
@@ -216,6 +218,7 @@ export async function commitSnapshots({
         if (!archive) originals.set(path, bytes.toString('utf8'))
       }
       if (!shouldCommit) continue
+      signal?.throwIfAborted()
       const oid =
         after === null
           ? '0'.repeat(base.head.length)
@@ -231,7 +234,9 @@ export async function commitSnapshots({
     }
     for (const update of [candidate, next])
       await update(['update-index', '-z', '--index-info'], entries)
+    signal?.throwIfAborted()
     const tree = (await candidate(['write-tree'])).toString().trim()
+    signal?.throwIfAborted()
     const commit = (
       await git([
         'commit-tree',
@@ -253,6 +258,7 @@ export async function commitSnapshots({
     if (!(await readFile(index)).equals(original)) throw new Error('The Git index changed.')
     await verify()
     await checkBase()
+    signal?.throwIfAborted()
     await git(['update-ref', '--no-deref', base.branch, commit, base.head])
     await rename(lock, index)
     locked = false

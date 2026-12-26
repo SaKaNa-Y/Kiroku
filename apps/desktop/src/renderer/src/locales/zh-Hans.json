@@ -43,6 +43,10 @@
       "snapshot": "记录仍处于活跃状态。已保存的状态与合并信息不一致。"
     },
     "archiveCommit": "归档提交",
+    "exposureReport": "可能涉及的文件 · 索引或未跟踪文件中 {{files}} 个路径 · 本地历史中 {{history}} 个路径",
+    "exposureLimits": "最多列出 20 个快照、记录、概览和关系索引路径。仅按文件名检查，历史范围限最近 200 个本地提交，不含被忽略的未跟踪文件。无法确认是否包含非公开内容或是否已发布。",
+    "exposureUnavailable": "未能获取本地清单，无法确认是否已发布。",
+    "verifyRemote": "在启动、唤醒、授权保存非公开状态和同步时向 GitHub 查询推送目标的可见性",
     "grant": {
       "archive": "提交状态后自动归档已验证的记录，移动目录、更新链接并单独提交。",
       "read": "在 GitHub 上检查关联的拉取请求和议题",
@@ -81,6 +85,7 @@
     "localCommit": "本地提交",
     "problem": {
       "archiveUnverified": "归档需要重新核实合并信息。请重试以再次查询 GitHub。",
+      "exposure": "此目标现已公开，已暂停写入。请在分享前检查已保存的文件和 Git 历史。",
       "archiveBlocked": "请检查归档目录和待处理的修改。状态提交已保留。",
       "account": "请在设置中连接 GitHub，再检查关联项。",
       "conflict": "本地文件或 Git 分支已改变。请先检查修改再重试。",

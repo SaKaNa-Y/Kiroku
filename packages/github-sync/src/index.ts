@@ -20,6 +20,7 @@ export {
   verifyCliAccount,
   verifyTokenAccount,
 } from '#src/gh'
+export { repositoryVisibility } from '#src/visibility'
 export { createGitHubSync } from '#src/client'
 
 export interface RequestProvider {

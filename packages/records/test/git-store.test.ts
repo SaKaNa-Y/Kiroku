@@ -5,7 +5,12 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createGitHubSync } from '@kiroku/github-sync'
-import { gitSnapshotStore, type GitHost } from '@kiroku/records/git'
+import {
+  exposureReport,
+  destinationScope,
+  gitSnapshotStore,
+  type GitHost,
+} from '@kiroku/records/git'
 import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
 
 async function fixture(t: TestContext) {
@@ -115,7 +120,7 @@ async function fixture(t: TestContext) {
   }
   const run = (confirm: (preview: SnapshotPreview) => Promise<boolean>) =>
     syncSnapshots({ client, store: gitSnapshotStore(host), confirm })
-  return { root, git, write, run, state }
+  return { root, git, write, run, state, host }
 }
 
 test('review one shared merge, commit both overviews and reopen offline', async (t) => {
@@ -264,3 +269,87 @@ for (const bom of [false, true]) {
     assert.match(git('show', 'HEAD:' + path), /merged/)
   })
 }
+test('verify all effective push URLs and withhold private approval on a partial result', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-dest-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: root,
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    })
+  git('init', '-q')
+  git(
+    '-c',
+    'user.name=Calendar',
+    '-c',
+    'user.email=calendar@example.test',
+    'commit',
+    '-qm',
+    'initial',
+    '--allow-empty',
+  )
+  const calls: string[] = []
+  const lookup = async (repo: string) => {
+    calls.push(repo)
+    return { id: 42, visibility: 'private' as const }
+  }
+  assert.equal((await destinationScope(root, lookup)).destination, 'no-remote')
+  git('remote', 'add', 'origin', 'git@github.com:example/Calendar.git')
+  assert.equal((await destinationScope(root)).destination, 'unknown')
+  assert.equal(calls.length, 0)
+  const one = await destinationScope(root, lookup)
+  assert.equal(one.destination, 'private')
+  assert.deepEqual(calls, ['example/calendar'])
+  git('remote', 'add', 'mirror', 'https://github.com/example/mirror')
+  const both = await destinationScope(root, async (repo) =>
+    repo.endsWith('/mirror') ? undefined : lookup(repo),
+  )
+  assert.equal(both.destination, 'unknown')
+  assert.notEqual(both.key, one.key)
+  assert.equal(
+    (
+      await destinationScope(root, async (repo) =>
+        repo.endsWith('/mirror') ? { id: 43, visibility: 'public' } : lookup(repo),
+      )
+    ).destination,
+    'public',
+  )
+  git('remote', 'set-url', '--push', 'mirror', 'https://user@github.com/example/private')
+  assert.equal((await destinationScope(root, lookup)).destination, 'unknown')
+  assert.ok(!calls.includes('example/private'))
+})
+
+test('a rejected preview leaves no unreachable snapshot objects', async (t) => {
+  const { git, run, state, host } = await fixture(t)
+  const objects = () => git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)')
+  const original = objects()
+  const status = git('status', '--porcelain')
+  for (state.commit of [true, false]) {
+    await assert.rejects(
+      run(async () => {
+        host.beforeWrite = async () => {
+          throw new Error('exposure')
+        }
+        return true
+      }),
+      /exposure/,
+    )
+    assert.equal(objects(), original)
+    assert.equal(git('status', '--porcelain'), status)
+  }
+})
+
+test('report local snapshot and relationship paths separately from historical paths', async (t) => {
+  const { git, root, write } = await fixture(t)
+  await write('calendar/github-status.json', '{}')
+  await write('RELATIONSHIPS.md', 'links')
+  await write('README.md', 'overview')
+  git('rm', '-q', 'calendar/findings/001-cost/record.md')
+  git('commit', '-qm', 'retire record')
+  const report = await exposureReport(root)
+  assert.equal(report.files, 5)
+  assert.equal(report.history, 3)
+  assert.ok(report.paths.includes('calendar/findings/001-cost/record.md'))
+  assert.ok(report.paths.includes('calendar/github-status.json'))
+  assert.ok(!report.paths.includes('note'))
+})

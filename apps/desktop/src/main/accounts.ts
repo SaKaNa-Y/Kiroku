@@ -5,6 +5,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   createGitHubSync,
+  repositoryVisibility,
   type SyncResult,
   verifyCliAccount,
   verifyTokenAccount,
@@ -350,6 +351,28 @@ export class Accounts {
   // Main process only. A caller must authorize the repository before requesting a status.
   async readStatus(version: string, target: string): Promise<SyncResult | undefined> {
     return (await this.readBatch(version, [target], false))?.[0]
+  }
+
+  async destination(version: string, repo: string, signal?: AbortSignal) {
+    const row = this.rows.find((item) => item.info.version === version)
+    if (!row || row.info.state !== 'connected') return
+    signal?.throwIfAborted()
+    if (!this.clients.has(row.info.id)) {
+      const outcome = await this.recheck(version)
+      if (outcome.kind === 'deactivation-not-saved')
+        throw new Error('Account paused only until restart.')
+    }
+    const client = this.clients.get(row.info.id)
+    if (!client || client.isPaused() || !this.rows.includes(row)) return
+    signal?.throwIfAborted()
+    const result = await repositoryVisibility(client.provider, repo, signal).catch(() => undefined)
+    return this.exclusive(async () => {
+      if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
+      if (!client.isPaused()) return result
+      const outcome = await this.pause(row)
+      if (outcome.kind === 'deactivation-not-saved')
+        throw new Error('Account paused only until restart.')
+    })
   }
 
   backgroundAt(version: string, targets: number) {

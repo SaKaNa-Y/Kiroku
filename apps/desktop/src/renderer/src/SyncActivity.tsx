@@ -29,7 +29,12 @@ function Access({
   const [grants, setGrants] = useState(state.grants)
   const [sources, setSources] = useState(grants.privateSources.join('\n'))
   const privateAllowed = state.destination === 'no-remote' || state.destination === 'private'
-  const permitPrivate = privateAllowed && grants.managed && grants.write
+  const permitPrivate =
+    privateAllowed &&
+    grants.managed &&
+    grants.write &&
+    grants.read &&
+    (state.destination === 'no-remote' || grants.verifyRemote)
   const privateSources = permitPrivate
     ? [...new Set(sources.trim().split(/\s+/).filter(Boolean))]
     : []
@@ -42,6 +47,10 @@ function Access({
       setSources('')
     }
     if (!next.read || !next.managed) next.frequency = 'off'
+    if (!next.read || !next.write) {
+      next.verifyRemote = false
+      setSources('')
+    }
     if (!next.commit || !next.read) next.archive = false
     setGrants(next)
   }
@@ -86,6 +95,19 @@ function Access({
           {t('sync.grant.archive')}
         </label>
         <p>{t('sync.permissionsHint')}</p>
+        {grants.read && grants.write && state.destination !== 'no-remote' && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!grants.verifyRemote}
+              onChange={(event) => {
+                if (!event.target.checked) setSources('')
+                setGrants({ ...grants, verifyRemote: event.target.checked })
+              }}
+            />
+            {t('sync.verifyRemote')}
+          </label>
+        )}
         {permitPrivate && (
           <label className="sync-sources">
             {t('sync.private')}
@@ -179,6 +201,8 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.access')
     case 'archive-unverified':
       return t('sync.problem.archiveUnverified')
+    case 'exposure':
+      return t('sync.problem.exposure')
     case 'archive-blocked':
       return t('sync.problem.archiveBlocked')
     case 'interrupted':
@@ -335,6 +359,24 @@ export function SyncActivity({
           {state.problems.map(({ reason, projectId, url }, index) => (
             <li key={index}>
               <Problem reason={reason} />
+              {reason === 'exposure' &&
+                state.grants.read &&
+                (state.exposure ? (
+                  <details>
+                    <summary>
+                      {t('sync.exposureReport', {
+                        files: state.exposure.files,
+                        history: state.exposure.history,
+                      })}
+                    </summary>
+                    <p>{t('sync.exposureLimits')}</p>
+                    {state.exposure.paths.map((path) => (
+                      <div key={path}>{path}</div>
+                    ))}
+                  </details>
+                ) : (
+                  <small>{t('sync.exposureUnavailable')}</small>
+                ))}
               {state.grants.read && (projectId || url) && (
                 <small>{[projectId, url].filter(Boolean).join(' · ')}</small>
               )}

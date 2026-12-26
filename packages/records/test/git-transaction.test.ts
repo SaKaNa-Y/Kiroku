@@ -226,3 +226,20 @@ for (const committed of [false, true]) {
     })
   }
 }
+
+test('stop revoked Git writes during preparation and before advancing the branch', async (t) => {
+  const { batch, git } = await fixture(t)
+  const objects = () => git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)')
+  const original = objects()
+  const early = new AbortController()
+  const saving = commitSnapshots({ ...batch, signal: early.signal })
+  early.abort()
+  await assert.rejects(saving, { name: 'AbortError' })
+  assert.equal(objects(), original)
+  const late = new AbortController()
+  await assert.rejects(
+    commitSnapshots({ ...batch, signal: late.signal, verify: async () => late.abort() }),
+    { name: 'AbortError' },
+  )
+  assert.equal(git('rev-parse', 'HEAD'), batch.base.head)
+})
