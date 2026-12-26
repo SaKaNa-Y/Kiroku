@@ -1,3 +1,4 @@
+import { useVisitPosition } from './VisitState'
 import { usePassage } from './usePassage'
 import { Divider, useLayout } from './ReaderLayout'
 import { ComparisonRead } from './Comparison'
@@ -221,6 +222,11 @@ function Document({
     }
   }, [viewId, recordRef, citation, whole, retry, warn, onHeading, observe])
   const documentRoot = useRef<HTMLDivElement>(null)
+  useVisitPosition(
+    documentRoot,
+    'document' + citation.path + citation.fragment,
+    reply?.status === 'ok',
+  )
   usePassage(documentRoot, reply?.status === 'ok' ? reply.data.kind : undefined)
   if (!reply) return <p role="status">{t('loadingRecords')}</p>
   if (reply.status === 'error') {

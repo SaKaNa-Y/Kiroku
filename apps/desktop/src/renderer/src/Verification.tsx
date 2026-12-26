@@ -1,3 +1,4 @@
+import { useVisitState } from './VisitState'
 import type { ReactNode } from 'react'
 import type { Attempt, Reading, VerificationCase } from '../../shared/bridge'
 import { statusFor, progressFor } from '../../shared/records/progress'
@@ -83,17 +84,18 @@ function Observation({
 
 function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; target?: string }) {
   const { t } = useTranslation()
-  const [expanded, setExpanded] = useState(false)
-  const [selected, setSelected] = useState(() =>
+  const prefix = JSON.stringify([row.decisionId, row.id, target])
+  const [expanded, setExpanded] = useVisitState(prefix + 'expanded', false)
+  const [selected, setSelected] = useVisitState(prefix + 'selected', () =>
     Math.max(
       0,
       row.attempts.findIndex((a) => a.build === target),
     ),
   )
-  const [details, setDetails] = useState(false)
+  const [details, setDetails] = useVisitState(prefix + 'details', false)
   const panel = useRef<HTMLDivElement>(null)
   const { attempts } = row
-  const [previous, setPrevious] = useState(attempts)
+  const [previous, setPrevious] = useVisitState(prefix + 'attempts', attempts)
   if (previous !== attempts) {
     setPrevious(attempts)
     if (selected >= 0 && previous[selected]) {
@@ -406,7 +408,7 @@ function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; tar
 export default function Verification(props: Props) {
   const { t } = useTranslation()
   const { cases, builds, currentBuild } = props.reading
-  const [historical, setHistorical] = useState<string>()
+  const [historical, setHistorical] = useVisitState<string | undefined>('build', undefined)
   const [selection, setSelection] = useState(0)
   function changeBuild(id?: string) {
     setHistorical(id)

@@ -1,3 +1,4 @@
+import { useVisitState, useVisitPosition, VisitContext } from './VisitState'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -51,21 +52,26 @@ export default function RecordView({
   const progress = reading.currentBuild
     ? progressFor(reading.cases, reading.currentBuild)
     : undefined
-  const [whole, setWhole] = useState(false)
+  const [whole, setWhole] = useVisitState('whole', false)
   const [target, setTarget] = useState<EvidenceCitation>()
   const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
-  const [selected, setSelected] = useState<EvidenceCitation>()
+  const [selected, setSelected] = useVisitState<EvidenceCitation | undefined>('citation', undefined)
+  const visit = useContext(VisitContext)
+  useLayoutEffect(() => {
+    visit?.slots.set('evidenceName', selected?.label || selected?.name)
+  }, [visit, selected])
+  useVisitPosition(article, 'article')
   const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
     useContext(ReadingContext)!
   useFocusChapters(article, focus, detail.recordRef)
   usePassage(article)
-  const [previous, setPrevious] = useState(detail)
+  const [previous, setPrevious] = useVisitState('citations', detail.citations)
   const [lost, setLost] = useState(false)
-  if (previous !== detail) {
-    setPrevious(detail)
+  if (previous !== detail.citations) {
+    setPrevious(detail.citations)
     if (selected) {
-      const match = restoreItem(previous.citations, detail.citations, selected, sameCitation)
+      const match = restoreItem(previous, detail.citations, selected, sameCitation)
       setSelected(match)
       setLost(!match)
     }
@@ -87,7 +93,7 @@ export default function RecordView({
       setSelected(item)
       setShowEvidence(true)
     },
-    [follow, detail, setShowEvidence],
+    [follow, detail, setShowEvidence, setSelected, setWhole],
   )
   function links(ids?: string[]) {
     return ids?.map((id) => {

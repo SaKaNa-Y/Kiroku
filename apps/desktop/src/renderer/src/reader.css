@@ -559,3 +559,31 @@
 .excerpts {
   margin: 0 6px 12px;
 }
+#reading-history {
+  position: fixed;
+  inset: 44px auto auto 12px;
+  margin: 0;
+  padding: 10px;
+  max-height: 65vh;
+  max-width: min(370px, 80vw);
+  background: var(--base);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 35px #0002;
+}
+#reading-history button {
+  display: block;
+  text-align: left;
+  height: auto;
+  width: 100%;
+  padding: 8px;
+  white-space: normal;
+}
+#reading-history button:is(:hover, [aria-current='true']) {
+  background: var(--line);
+}
+#reading-history small {
+  display: block;
+  opacity: 0.75;
+}

@@ -490,5 +490,11 @@
     "previous": "Previous match",
     "next": "Next match",
     "close": "Close Find"
+  },
+  "visitUI": {
+    "menu": "Reading history",
+    "back": "Back",
+    "forward": "Forward",
+    "evidence": "Evidence"
   }
 }
