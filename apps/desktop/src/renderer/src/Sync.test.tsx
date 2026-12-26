@@ -61,7 +61,7 @@ it('switches languages for the toolbar, preview, warnings and separate sync summ
   const render = () =>
     renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <Sync view={view} disabled={false} refresh={noop} />
+        <Sync view={view} disabled={false} navigate={noop} refresh={noop} />
         <SyncActivity
           view={view}
           state={state}

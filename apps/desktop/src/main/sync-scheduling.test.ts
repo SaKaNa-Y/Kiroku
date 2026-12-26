@@ -273,3 +273,14 @@ it('bounds automatic retries for transient failures and keeps manual-only sync o
   await vi.advanceTimersByTimeAsync(30 * minute)
   expect(readBatch).toHaveBeenCalledTimes(7)
 })
+
+it('keeps a private merge reminder local without permission to save its status', async () => {
+  const { start, status, readBatch, merged } = await setup()
+  readBatch.mockResolvedValueOnce([{ ...merged, data: { ...merged.data, visibility: 'private' } }])
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  const response = await status()
+  expect(response.problems).toContainEqual(expect.objectContaining({ reason: 'local-only' }))
+  expect(response.reminders).toMatchObject([{ title: 'Date label', closed: false }])
+  expect(response.latestChange).toBeUndefined()
+})

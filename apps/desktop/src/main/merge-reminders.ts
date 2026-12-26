@@ -5,7 +5,9 @@ import type { SavedSession } from './sync-queue'
 
 export function mergeReminders(active: ActiveCollection, session: SavedSession) {
   const rows: NonNullable<SyncState['reminders']> = []
-  const excluded = new Set(session.state.problems?.map((item) => item.url))
+  const excluded = new Set(
+    session.state.problems?.filter((item) => item.reason !== 'local-only').map((item) => item.url),
+  )
   const verified = new Map(
     Object.entries(session.observations)
       .filter(([url]) => !excluded.has(url))

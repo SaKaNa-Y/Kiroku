@@ -12,6 +12,7 @@ export interface SavedSession {
   destinationKey?: string
   state: SyncState
   confirmed: boolean
+  rebound?: boolean
   generation: string
   observations: Record<
     string,

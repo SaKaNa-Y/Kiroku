@@ -87,6 +87,7 @@ export class RecordsSync {
   private tick() {
     if (this.closing) return
     for (const session of this.sessions.values()) {
+      this.pace(session)
       if (
         session.running ||
         session.pending ||
@@ -186,6 +187,32 @@ export class RecordsSync {
         await session.running
         if (this.sessions.get(id) !== session) throw new Error('access-changed')
       }
+      if (
+        session.pending &&
+        !session.running &&
+        account &&
+        input.action === 'configure' &&
+        input.grants.read &&
+        input.grants.write &&
+        session.identity === root.identity &&
+        session.path === root.path &&
+        session.sourceId === view.collection.sourceId
+      ) {
+        // Recheck the old plan locally under fresh authority. Never replay it or transfer observations.
+        session.account = account
+        session.generation = randomUUID()
+        session.confirmed = false
+        session.rebound = true
+        session.observations = {}
+        session.manual = true
+        session.state = empty(root.path)
+        session.state.grants = { ...input.grants, frequency: 'off', privateSources: [] }
+        session.next = undefined
+        blocked(session.state, 'conflict')
+        this.save(session)
+        this.recover(session, false)
+        return structuredClone(session.state)
+      }
       if (input.action !== 'configure' || session.running || session.pending) {
         const state = empty(root.path)
         state.problems = [
@@ -261,7 +288,9 @@ export class RecordsSync {
         problems: state.problems,
         destination: state.destination,
       }
+    this.pace(session)
     const result = structuredClone(state)
+    if (result.retryAt && session.next) result.retryAt = Math.max(result.retryAt, session.next)
     if (input.action === 'status' && state.stage === 'idle')
       result.reminders = mergeReminders(active, session)
     return result
@@ -291,7 +320,8 @@ export class RecordsSync {
           return
         }
         if (result === 'completed') {
-          session.confirmed = true
+          session.confirmed = !session.rebound
+          session.rebound = undefined
           state.latestChange = {
             at: Date.now(),
             checked: state.checked ?? 0,
@@ -483,19 +513,22 @@ export class RecordsSync {
       state.pending = 1
       session.next = state.grants.frequency === 'off' ? undefined : state.retryAt
     }
-    if (session.next && state.grants.frequency === 'auto') {
-      const demand = [...this.sessions.values()].reduce(
-        (sum, other) =>
-          sum +
-          (other.account === account && other.state.grants.frequency !== 'off'
-            ? Math.max(1, other.state.checked ?? 0)
-            : 0),
-        0,
-      )
-      session.next = Math.max(
-        session.next,
-        Date.now() + (this.accounts.backgroundDelay?.(account, demand) ?? 0),
-      )
-    }
+    this.pace(session)
+  }
+  private pace(session: Session) {
+    if (!session.next) return
+    const { account } = session
+    const demand = [...this.sessions.values()].reduce(
+      (sum, other) =>
+        sum +
+        (other.account === account && other.state.grants.frequency !== 'off'
+          ? Math.max(1, Math.ceil((other.state.checked ?? 0) / 50)) * 50
+          : 0),
+      0,
+    )
+    session.next = Math.max(
+      session.next,
+      Date.now() + (this.accounts.backgroundDelay?.(account, demand) ?? 0),
+    )
   }
 }
