@@ -13,7 +13,15 @@ const binding = z.strictObject({
   identity: z.string(),
   cacheKey: z.uuidv4(),
 })
+const example = z.strictObject({
+  path: z.string(),
+  identity: z.string(),
+  sourceId: z.uuidv4(),
+  seed: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
+})
+export type ExampleCopy = z.infer<typeof example>
 const file = z.strictObject({
+  examples: z.optional(z.array(example)),
   version: z.literal(1),
   bindings: z.array(binding),
   last: z.optional(z.uuidv4()),
@@ -28,6 +36,10 @@ function validate(value: unknown): State {
   const unique = (values: string[]) => new Set(values).size === values.length
   if (
     !unique(keys) ||
+    state.examples?.some(
+      (row) =>
+        !isAbsolute(row.path) || resolve(row.path) !== row.path || !/^\d+:\d+$/.test(row.identity),
+    ) ||
     !unique(state.bindings.map((row) => row.id)) ||
     !unique(state.bindings.map((row) => row.path)) ||
     (state.last && !state.bindings.some((row) => row.id === state.last)) ||
@@ -111,9 +123,48 @@ export class Connections {
     return this.tail
   }
 
+  examples(disconnectedOnly = false) {
+    return this.queue(async (state) => {
+      if ((await this.read()) !== this.contents) throw new Error('Workspace changed')
+      return (state.examples ?? []).filter(
+        (copy) =>
+          !disconnectedOnly ||
+          !state.bindings.some(
+            (row) => row.identity === copy.identity && row.sourceId === copy.sourceId,
+          ),
+      )
+    })
+  }
+
+  recordExample(copy: ExampleCopy) {
+    return this.queue((state) => {
+      state.examples = [copy, ...(state.examples ?? []).filter((row) => row.path !== copy.path)]
+    })
+  }
+
+  async mayCreate(path: string) {
+    const profile = await realpath(this.profile)
+    return this.queue(async (state) => {
+      if ((await this.read()) !== this.contents) throw new Error('Workspace changed')
+      const protectedPaths = [
+        profile,
+        ...state.bindings.map((row) => row.path),
+        ...(state.examples?.filter((row) => row.path !== path).map((row) => row.path) ?? []),
+      ]
+      return !protectedPaths.some((root) => contains(root, path) || contains(path, root))
+    })
+  }
+
   list(): Promise<ConnectionList> {
     return this.queue((state) => ({
-      items: state.bindings.map(({ id, path }) => ({ id, path, label: basename(path) })),
+      firstUse: this.contents === undefined,
+      items: state.bindings.map(({ id, path, identity, sourceId }) => ({
+        id,
+        path,
+        label: state.examples?.some((row) => row.identity === identity && row.sourceId === sourceId)
+          ? 'Calendar Example'
+          : basename(path),
+      })),
       last: state.last,
       cleanupPending: state.retired.length > 0,
     }))
@@ -144,6 +195,11 @@ export class Connections {
         state.retired.push(old.cacheKey)
         Object.assign(old, root, { cacheKey: randomUUID() })
       }
+      // A disconnected copy can return through Open Existing without an old binding.
+      const origin = state.examples?.find(
+        (row) => row.identity === root.identity && row.sourceId === sourceId,
+      )
+      if (origin) origin.path = root.path
       const row = old ?? { ...root, id: randomUUID(), cacheKey: randomUUID(), sourceId }
       if (!old) state.bindings.push(row)
       state.last = row.id

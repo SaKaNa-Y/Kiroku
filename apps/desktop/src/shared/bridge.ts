@@ -1,8 +1,16 @@
 import type { AccountRequest, AccountResult } from './accounts'
+import type { DiagnosticsBridge } from './diagnostics'
+import type { PreferenceBridge } from './preferences'
 import type { Outline } from './records/outline'
 import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
 import type { Language } from './language'
 
+export const layoutChannel = 'kiroku:layout'
+export interface ReaderLayout {
+  sidebar: number
+  results: number
+  collapsed: boolean
+}
 export const languageChannel = 'kiroku:system-language'
 
 export type LanguageResult = { ok: true; data: Language } | { ok: false; error: 'invalid-request' }
@@ -17,7 +25,10 @@ export interface GitHubApi {
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
 }
 
-export interface DesktopBridge extends ImportApi, ReaderApi, GitHubApi {
+export interface DesktopBridge
+  extends ImportApi, ReaderApi, GitHubApi, PreferenceBridge, DiagnosticsBridge {
+  getLayout: () => Promise<Result<ReaderLayout, CommonError>>
+  saveLayout: (layout: ReaderLayout) => Promise<Result<ReaderLayout, CommonError>>
   getSystemLanguage: () => Promise<LanguageResult>
 }
 
@@ -93,7 +104,14 @@ export interface ProjectDeclaration {
   repositoryUrl?: string
 }
 
+export type ExampleAction = 'open' | 'change' | 'create' | 'reconnect' | 'fresh' | 'reveal' | 'back'
+export type ExamplePrompt =
+  | { kind: 'existing'; path: string; count: number; edited?: number; added?: number }
+  | { kind: 'occupied' | 'denied' | 'taken'; path: string; destination?: string; fresh?: boolean }
+export type ExampleResult = OpenResult | { status: 'prompt'; data: ExamplePrompt }
+
 export interface ConnectionList {
+  firstUse?: boolean
   items: { id: string; label: string; path: string }[]
   last?: string
   cleanupPending: boolean
@@ -102,6 +120,7 @@ export interface ConnectionList {
 export type ResumeRequest = { connectionId: string; locate: boolean; language: Language }
 
 export interface CollectionView {
+  initialRecord?: RecordSummary
   connectionId?: string
   viewId: string
   collection: { sourceId: string; label: string }
@@ -121,6 +140,7 @@ type CancelResult = Result<{ accepted: boolean }, CommonError>
 export const channels = {
   githubAccounts: 'kiroku:github-accounts',
   getGitHubCliHint: 'kiroku:github-cli-hint',
+  calendarExample: 'kiroku:calendar-example',
   listConnections: 'kiroku:list-connections',
   disconnectCollection: 'kiroku:disconnect-collection',
   resumeCollection: 'kiroku:resume-collection',
@@ -139,6 +159,7 @@ export const channels = {
 } as const
 
 export interface ImportApi {
+  calendarExample(input: { action: ExampleAction }): Promise<ExampleResult>
   listConnections(): Promise<Result<ConnectionList, CommonError>>
   resumeCollection(input: ResumeRequest): Promise<OpenResult>
   disconnectCollection(input: {
@@ -158,6 +179,7 @@ export interface ImportApi {
 export interface Requests extends ReaderApi {
   githubAccounts: GitHubApi['githubAccounts']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>
+  calendarExample(input: ImportRequest & { action: ExampleAction }): Promise<ExampleResult>
   listConnections(input: Record<string, never>): Promise<Result<ConnectionList, CommonError>>
   resumeCollection(input: ResumeRequest & ImportRequest): Promise<OpenResult>
   disconnectCollection: ImportApi['disconnectCollection']

@@ -7,7 +7,15 @@ import type { RequestProvider } from '#src/index'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
-const readers = new WeakMap<RequestProvider, RequestProvider>()
+const readers = new WeakMap<
+  RequestProvider,
+  RequestProvider & { recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined }
+>()
+
+// Joining an active request bypasses the token callback. Recheck an expired binding first.
+export function recheckAccess(provider: RequestProvider, signal: AbortSignal) {
+  return readers.get(provider)?.recheck(signal)
+}
 
 // Only library-owned status queries can be replayed. Direct forge calls keep their own semantics.
 export function statusProvider(provider: RequestProvider) {
@@ -178,14 +186,21 @@ function cliClient(
       },
     },
   })
+  const credentials = new WeakMap<AbortSignal, Credential>()
   readers.set(forge, {
     instance: forge.instance,
+    recheck(signal) {
+      const pinned = credentials.get(signal)
+      if (!pinned || (pinned === cached && Date.now() < pinned.expires)) return
+      return acquire().then((current) => () => current === credentials.get(signal))
+    },
     async request(method, path, options) {
       let denied: string | undefined
       for (let attempt = 0; ; attempt++) {
         const credential = await acquire()
         options?.signal?.throwIfAborted()
         if (credential.token === denied) throw unauthorized()
+        if (options?.signal) credentials.set(options.signal, credential)
         let response
         try {
           response = await active.run(credential, () => forge.request(method, path, options))
@@ -201,6 +216,7 @@ function cliClient(
           options?.signal?.throwIfAborted()
           continue
         }
+        if (pending) await pending
         if (cached !== credential) throw unauthorized()
         return response
       }

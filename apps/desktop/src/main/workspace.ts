@@ -1,5 +1,5 @@
 import type { ParseCache } from './parse-cache'
-import type { Connections } from './connections'
+import type { Connections, ExampleCopy } from './connections'
 import type { ImportApi, ResumeRequest } from '../shared/bridge'
 import { projectOutline } from '../shared/records/outline'
 import type { CollectionWatch } from './watch'
@@ -114,6 +114,20 @@ export class Workspace {
     return this.run(id, choose, notify, resume)
   }
 
+  async inspectExample(
+    copy: ExampleCopy,
+    signal: AbortSignal,
+    notify: (progress: Progress) => void,
+  ) {
+    if (!this.connections || !(await this.connections.allows(copy))) return
+    await verifyRoot(copy)
+    return importCollection(copy, this.parse, signal, notify, copy.sourceId)
+  }
+
+  openExample(id: string, copy: ExampleCopy, notify: (progress: ImportProgress) => void) {
+    return this.run(id, async () => copy.path, notify, undefined, copy)
+  }
+
   async refresh(
     id: string,
     viewId: string,
@@ -133,6 +147,7 @@ export class Workspace {
     source: ActiveCollection | (() => Promise<string | undefined>),
     notify: (progress: ImportProgress) => void,
     resume?: ResumeRequest & { confirm: (previous: string, next: string) => Promise<boolean> },
+    example?: ExampleCopy,
   ): Promise<OpenResult> {
     if (this.task || this.disconnecting) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
     const task = { id, controller: new AbortController(), scanning: false }
@@ -170,6 +185,8 @@ export class Workspace {
       })
       const changed = { status: 'error', error: { code: 'BINDING_CHANGED' } } as const
       if (typeof source === 'function' && this.connections) {
+        if (example && (example.identity !== root.identity || example.path !== root.path))
+          return changed
         if (!(await this.connections.allows(root)))
           return { status: 'error', error: { code: 'ACCESS_DENIED' } }
         if (
@@ -183,7 +200,9 @@ export class Workspace {
         if (signal.aborted) return stopped
       }
       const expected =
-        typeof source === 'function' ? saved?.sourceId : source.view.collection.sourceId
+        typeof source === 'function'
+          ? (example?.sourceId ?? saved?.sourceId)
+          : source.view.collection.sourceId
       const scan = () => importCollection(root, this.parse, signal, send, expected, this.cache)
       let candidate: ActiveCollection
       for (let attempt = 0; ; attempt++) {
@@ -231,6 +250,23 @@ export class Workspace {
       } else if (typeof source !== 'function') {
         candidate.view.connectionId = source.view.connectionId
       }
+      if (
+        this.connections &&
+        (await this.connections.examples()).some(
+          (row) =>
+            row.identity === root.identity && row.sourceId === candidate.view.collection.sourceId,
+        )
+      ) {
+        candidate.view.collection.label = 'Calendar Example'
+        const calendar = candidate.inventory.projects.find(
+          (p) => p.projectId === 'example-calendar',
+        )
+        const first = calendar?.records.find(
+          (r) => r.uuid === 'a5a702cc-55ed-4476-8764-b583f466637c',
+        )
+        if (example && first) candidate.view.initialRecord = summary(first)
+      }
+      if (signal.aborted || this.task !== task) return stopped
       this.current = candidate
       void candidate.publishCache?.(() => this.current === candidate).catch(() => {})
       delete candidate.publishCache
