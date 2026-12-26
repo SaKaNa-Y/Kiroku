@@ -106,7 +106,7 @@ export function gh({
   instance = 'github.com',
 }: { user?: string; instance?: string } = {}): GitHubProvider {
   if (user !== undefined && !validLogin(user)) throw new TypeError('Expected a GitHub login.')
-  return cliClient(instance, user, () => ({ ...process.env, GH_PROMPT_DISABLED: '1' })).provider
+  return cliClient(instance, user, 'standalone').provider
 }
 
 /** Verify the selected GitHub.com login before returning a client pinned to that identity. */
@@ -116,14 +116,10 @@ export async function verifyCliAccount(
   Account & { provider: GitHubProvider; isPaused: () => boolean; recheck: () => Promise<void> }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, githubCliEnvironment).verifyAccount()
+  return cliClient('github.com', login, 'desktop').verifyAccount()
 }
 
-function cliClient(
-  instance: string,
-  user: string | undefined,
-  environment: () => NodeJS.ProcessEnv,
-) {
+function cliClient(instance: string, user: string | undefined, mode: 'desktop' | 'standalone') {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
   let cached: Credential | undefined
@@ -133,7 +129,9 @@ function cliClient(
 
   async function resolve() {
     const login = account?.login ?? user
-    const token = await cliToken(host, login, environment())
+    const env =
+      mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
+    const token = await cliToken(host, login, env)
     if (rejected?.token === token) throw unauthorized()
     const next = await verify(baseUrl, token, login)
     if (paused || rejected?.token === token) throw unauthorized()
@@ -157,7 +155,8 @@ function cliClient(
     if (cached && Date.now() < cached.expires) return cached
     pending = resolve()
       .catch((error) => {
-        if (isCredentialRejected(error)) {
+        // A desktop binding needs explicit recovery after a rejected token fails to renew.
+        if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
           paused = true
           rejected = undefined
           cached = undefined

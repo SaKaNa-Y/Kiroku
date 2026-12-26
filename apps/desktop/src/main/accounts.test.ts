@@ -141,3 +141,59 @@ it('rejects a delayed response without pausing the CLI credential that recovered
   expect(await first).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
   expect(await accounts.run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [work] })
 })
+
+it('persists a pause only when verification fails during 401 recovery', async () => {
+  const { dir } = await setup()
+  const { writeFile } = await import('node:fs/promises')
+  const install = (work: string) =>
+    writeFile(
+      join(dir, 'gh'),
+      `#!/bin/sh
+case "$6" in
+  work) echo ${work} ;;
+  personal) echo personal ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o700 },
+    )
+  await install('first')
+  vi.stubEnv('PATH', dir)
+  let denyProbe = false
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    const auth = new Headers(init?.headers).get('authorization')
+    const personal = auth?.endsWith(' personal')
+    if (!String(url).endsWith('/user')) return new Response(null, { status: 401 })
+    if (denyProbe && !personal) return new Response(null, { status: 403 })
+    return Response.json(personal ? { id: 2, login: 'personal' } : { id: 1, login: 'work' }, {
+      headers: { 'x-oauth-scopes': 'repo' },
+    })
+  })
+  onTestFinished(() => {
+    fetch.mockRestore()
+    vi.unstubAllEnvs()
+  })
+  const accounts = new Accounts(dir)
+  const work = await connect(accounts, 'work')
+  const personal = await connect(accounts, 'personal')
+  denyProbe = true
+  const check = { action: 'recheck', version: work.version } as const
+  expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
+  denyProbe = false
+  expect(await accounts.run(check)).toEqual({ kind: 'accounts', accounts: [work, personal] })
+  await install('second')
+  denyProbe = true
+  const target = 'https://github.com/example/project/issues/1'
+  expect(await accounts.readStatus(work.version, target)).toMatchObject({
+    ok: false,
+    error: { code: 'forbidden' },
+  })
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [personal, { id: 1, state: 'paused' }],
+  })
+  denyProbe = false
+  fetch.mockClear()
+  expect(await restart.readStatus(work.version, target)).toBeUndefined()
+  expect(fetch).not.toHaveBeenCalled()
+})

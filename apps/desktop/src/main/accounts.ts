@@ -183,8 +183,7 @@ export class Accounts {
     const result = await createGitHubSync({ provider: client.provider }).fetch(target)
     return this.exclusive(async () => {
       if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
-      if (!result.ok && result.error.code === 'unauthorized' && client.isPaused())
-        await this.pause(row)
+      if (!result.ok && client.isPaused()) await this.pause(row)
       return result
     })
   }
