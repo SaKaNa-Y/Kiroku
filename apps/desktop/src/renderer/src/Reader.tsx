@@ -1,3 +1,4 @@
+import type { PassageLocation } from './search'
 import { Find } from './Find'
 import { rememberPage } from './workPage'
 import { createPortal } from 'react-dom'
@@ -72,7 +73,7 @@ function Detail({
   viewId: string
   record: RecordSummary
   fragment?: string
-  initialPassage?: string
+  initialPassage?: PassageLocation
   follow: (id: string, fragment?: string) => void
   onDuplicate: (item: DuplicateRecord) => void
 }) {
@@ -126,7 +127,6 @@ function Detail({
 interface ReaderProps {
   connection: string | undefined
   restoreRecord: string | undefined
-  initialPassage?: string
   initialFolder?: Folder
   initialDuplicate?: RecordSummary
   switchProject: (item: DuplicateRecord) => void
@@ -143,7 +143,6 @@ interface ReaderProps {
 export function Reader({
   connection,
   restoreRecord,
-  initialPassage,
   initialFolder,
   initialDuplicate,
   switchProject,
@@ -173,11 +172,13 @@ export function Reader({
   const [state, setState] = useState(() => sessions.get(sessionKey)?.state ?? defaults(folder))
   function changeFolder(key: Folder) {
     setFolder(key)
+    setPassage(undefined)
+    setFragment(undefined)
     const previous = sessions.get(scope(key))
     setState(previous?.state ?? defaults(key))
     return previous?.choice
   }
-  const [passage, setPassage] = useState(initialPassage)
+  const [passage, setPassage] = useState<PassageLocation & { query: string }>()
   const [fragment, setFragment] = useState<string>()
   const [choice, setSelected] = useState<RecordSummary | undefined>(
     initialDuplicate ?? sessions.get(sessionKey)?.choice,
@@ -337,9 +338,16 @@ export function Reader({
     list.addEventListener('scroll', remember)
     return () => list.removeEventListener('scroll', remember)
   }, [compact, selectedId, listVisible, sessionKey, result, rows.length])
-  function selectRow(record: RecordSummary, fromList = true, line?: number) {
-    setPassage(line ? 'line:' + line : undefined)
-    if (line) setSource(false)
+  function selectRow(record: RecordSummary, fromList = true, location?: PassageLocation) {
+    setPassage(
+      location && {
+        line: location.line,
+        cellOffset: location.cellOffset,
+        term: location.term,
+        query: state.query,
+      },
+    )
+    if (location) setSource(false)
     setFragment(undefined)
     if (record !== selected) {
       setSource(false)
@@ -619,7 +627,7 @@ export function Reader({
                     <Excerpts
                       key={state.query}
                       blocks={excerpts.get(record.recordRef)!}
-                      open={(line) => selectRow(record, true, line)}
+                      open={(location) => selectRow(record, true, location)}
                     />
                   ) : null}
                 </Fragment>
@@ -640,7 +648,7 @@ export function Reader({
       )}
       <ReadingContext.Provider value={mode}>
         <div className="reading">
-          <Find record={selected} initialPassage={passage} query={state.query} />
+          <Find record={selected} initialPassage={passage} />
           {selected && position < 0 && (
             <div className="list-mismatch" role="status">
               {t('listUI.outside')}{' '}

@@ -480,6 +480,8 @@
     "first": "First result"
   },
   "projectQuery": {
+    "matches": "Project search matches",
+    "close": "Close project matches",
     "search": "Search records",
     "relevance": "Relevance",
     "more": "Show {{total}} more passages",

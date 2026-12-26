@@ -82,3 +82,17 @@ it('ranks a summary above a repeated history match without reordering equal hits
     '001',
   ])
 })
+
+it('counts only visible terms when choosing the first two excerpts', () => {
+  const body = 'scroll ' + 'extra '.repeat(26) + 'position\n\nscroll\n\nposition'
+  const [hit] = searchRecords([record('001', 'Agenda', body)], 'scroll position')
+  expect(hit.excerpts[0].text).not.toContain('position')
+  expect(hit.excerpts[1].text).toBe('position')
+  expect(hit.excerpts[2].text).toBe('scroll')
+})
+
+it('keeps the date on ordinary passages under a nested heading', () => {
+  const body = '## 2001-03-13\n\n### Details\n\n- scroll'
+  const [hit] = searchRecords([record('001', 'Agenda', body)], 'scroll')
+  expect(hit.excerpts[0].label).toBe('2001-03-13 · Details')
+})

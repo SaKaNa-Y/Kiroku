@@ -1,3 +1,4 @@
+import type { PassageLocation } from './search'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -25,7 +26,7 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
-  initialPassage?: string
+  initialPassage?: PassageLocation
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail
@@ -200,16 +201,12 @@ export default function RecordView({
 
   useLayoutEffect(() => {
     if (!initialPassage || !article.current || fragment) return
-    const line = /^line:(\d+)$/.exec(initialPassage)?.[1]
-    const destination = line
-      ? original.current?.querySelector<HTMLElement>(
-          `[data-search-line="${line}"],[data-line="${line}"]`,
-        )
-      : Array.from(
-          article.current.querySelectorAll<HTMLElement>(
-            '.record-sections p, .record-sections summary, .prose li, .prose p, .record-status span',
-          ),
-        ).find((el) => el.textContent.includes(initialPassage))
+    const { line, cellOffset } = initialPassage
+    const destination = original.current?.querySelector<HTMLElement>(
+      cellOffset === undefined
+        ? `[data-search-line="${line}"],[data-line="${line}"]`
+        : `[data-search-cell="${cellOffset}"]`,
+    )
     if (!destination) return
     for (
       let parent = destination.closest('details');

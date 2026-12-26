@@ -34,11 +34,12 @@ export function findRanges(article: HTMLElement, terms: string[], originalOnly =
   }
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const parent = node.parentElement
+    // Opening a chapter hides its preview. Target the full text inside instead.
     if (
       !parent ||
       !node.textContent ||
       parent.closest(
-        '[hidden], [aria-hidden=true], .code-header, .shortcuts, .record-chapter[open] > summary span:not(.assessment-summary)',
+        '[hidden], [aria-hidden=true], .code-header, .shortcuts, .record-chapter > summary span:not(.assessment-summary)',
       )
     )
       continue
