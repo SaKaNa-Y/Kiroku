@@ -1,6 +1,7 @@
 import type { ParseCache } from './parse-cache'
 import type { Connections, ExampleCopy } from './connections'
 import type { ImportApi, ResumeRequest } from '../shared/bridge'
+import { workSummary } from '../shared/records/work'
 import { projectOutline } from '../shared/records/outline'
 import type { CollectionWatch } from './watch'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -336,13 +337,15 @@ export class Workspace {
     }
   }
 
-  listRecords: ReaderApi['listRecords'] = async ({ viewId, projectId }) => {
+  listRecords: ReaderApi['listRecords'] = async ({ viewId, projectId, work }) => {
     const active = this.current
     if (!active || active.view.viewId !== viewId) return stale
     if (!(await this.canRead(active))) return stale
     const project = active.inventory.projects.find((project) => project.projectId === projectId)
     if (!project) return invalid
-    const rows = project.records.map(summary)
+    const rows = project.records.map((record) =>
+      work ? { ...summary(record), work: workSummary(record) } : summary(record),
+    )
     return { status: 'ok', data: rows.sort((a, b) => byNumber.compare(b.number, a.number)) }
   }
 

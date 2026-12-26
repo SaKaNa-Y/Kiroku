@@ -566,6 +566,42 @@ async function reader(root: string) {
   return { workspace, viewId, list }
 }
 
+it('projects current work only when requested and keeps conditional steps separate', async () => {
+  const { workspace, viewId } = await reader(await copy())
+  const reply = await workspace.listRecords({ viewId, projectId: 'example-calendar', work: true })
+  if (reply.status !== 'ok') throw new Error(reply.error.code)
+  const get = (number: string) => reply.data.find((row) => row.number === number)!.work!
+  expect(get('004').now).toEqual(['Identify the pull request for each local change.'])
+  expect(get('004').waiting).toEqual([expect.stringContaining('print the itinerary')])
+  expect(get('004').date).toMatch(/03-17$/)
+  expect(get('002').verification).toBe('—')
+  expect(get('003').verification).toBe('—')
+  expect(get('007').now).toEqual([])
+  expect(get('005').attention.length).toBeGreaterThan(0)
+})
+
+it.each(['', 'preview-c'])('scopes work to the requested build "%s"', async (target) => {
+  const root = await copy()
+  const path = join(root, 'calendar/findings/002-lost-scroll-position/record.md')
+  const annotated = (await readFile(path, 'utf8'))
+    .replaceAll('**Check**', '**Check** `build=preview-b`')
+    .replaceAll('`covers=compact`', '`covers=compact` `conditions=compact-replay`')
+  await writeFile(path, target ? annotated.replace('`now`', '`now` `build=preview-c`') : annotated)
+  const { workspace, viewId } = await reader(root)
+  const reply = await workspace.listRecords({ viewId, projectId: 'example-calendar', work: true })
+  if (reply.status !== 'ok') throw new Error(reply.error.code)
+  const row = reply.data.find((record) => record.number === '002')!
+  if (target) {
+    expect(row.conflict).toBeFalsy()
+    expect(row.work?.attention).toEqual([])
+    expect(row.work?.verification).toBe('0/2 · preview-c')
+  } else {
+    expect(row.conflict).toBe(true)
+    expect(row.work?.attention).toEqual([expect.stringContaining('compact window')])
+    expect(row.work).toMatchObject({ unknown: 'target', verification: '1/2 · preview-b' })
+  }
+})
+
 it('lists only summary fields and reads the exact original Markdown on demand', async () => {
   const root = await copy()
   const { workspace, viewId, list } = await reader(root)
