@@ -72,7 +72,7 @@ async function exists(path: string) {
   }
 }
 
-export async function repository(root: string) {
+export async function repository(root: string, mode: 'read' | 'write' = 'write') {
   const git = recordsGit(root)
   const directory = join(root, '.git')
   if (
@@ -81,6 +81,7 @@ export async function repository(root: string) {
     (await git(['rev-parse', '--show-toplevel'])).toString() !== root + '\n'
   )
     throw new Error('Select the root of a Records repository.')
+  let busy = false
   for (const file of [
     'MERGE_HEAD',
     'rebase-apply',
@@ -90,14 +91,16 @@ export async function repository(root: string) {
     'sequencer',
     'BISECT_START',
   ]) {
-    if (await exists(join(directory, file)))
-      throw new Error('Finish the current Git operation first.')
+    if (await exists(join(directory, file))) busy = true
   }
-  const branch = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-    .decode(await git(['symbolic-ref', 'HEAD']))
-    .replace(/\n$/, '')
+  if (busy && mode === 'write') throw new Error('Finish the current Git operation first.')
+  const branch = busy
+    ? ''
+    : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+        .decode(await git(['symbolic-ref', 'HEAD']))
+        .replace(/\n$/, '')
   const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).toString().trim()
-  if (!branch.startsWith('refs/heads/') || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head))
+  if ((!busy && !branch.startsWith('refs/heads/')) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head))
     throw new Error('Select a local branch.')
   return { head, branch }
 }

@@ -117,6 +117,12 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   const run = (confirm: (preview: SnapshotPreview) => Promise<boolean>) =>
     syncSnapshots({ client, store: gitSnapshotStore(host), confirm })
   const initial = git('status', '--porcelain')
+  await write('.git/MERGE_HEAD', git('rev-parse', 'HEAD'))
+  const paused = await run(async () => assert.fail('cannot save during merge'))
+  assert.equal(calls, 1)
+  assert.ok(paused.problems.some((item) => item.reason === 'write-blocked'))
+  assert.equal(git('status', '--porcelain'), initial)
+  await rm(join(root, '.git/MERGE_HEAD'))
   assert.equal((await run(async () => false)).status, 'cancelled')
   assert.equal(git('status', '--porcelain'), initial)
   assert.equal(

@@ -102,7 +102,7 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
     async load() {
       const access = await host.access()
       if (!access.read) throw new Error('access-changed')
-      const base = await repository(host.root)
+      const base = await repository(host.root, 'read')
       if (cache?.head !== base.head)
         cache = { head: base.head, data: await baseline(host, base.head) }
       const { collection, files } = cache.data
@@ -119,7 +119,7 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
         ...access,
         revision,
         files,
-        writable: new Set(access.write ? files.keys() : []),
+        writable: new Set(access.write && base.branch ? files.keys() : []),
       }
     },
     async overviews(revision, changes) {
@@ -165,7 +165,7 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
 
 // Remote names and URLs stay in this process. An unresolved remote never permits private facts.
 export async function destinationScope(root: string) {
-  await repository(root)
+  await repository(root, 'read')
   const git = recordsGit(root)
   const names = (await git(['remote'])).toString().split('\n').filter(Boolean).sort()
   const destinations = []
