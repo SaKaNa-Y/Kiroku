@@ -66,14 +66,21 @@ export function githubCliEnvironment(): NodeJS.ProcessEnv {
   }
 }
 
-async function cliToken(host: string, user: string | undefined, env: NodeJS.ProcessEnv) {
+async function cliToken(
+  host: string,
+  user: string | undefined,
+  env: NodeJS.ProcessEnv,
+  desktop: boolean,
+) {
   const args = ['auth', 'token', '--hostname', host]
   if (user) args.push('--user', user)
   try {
-    const { stdout } = await run('gh', args, { env, timeout: 15_000 })
+    const { stdout } = await run('gh', args, { env, timeout: desktop ? 15_000 : 0 })
     const token = stdout.trim()
     if (token && !/\s/.test(token)) return token
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && 'killed' in error && error.killed)
+      throw new Error('GitHub CLI timed out.')
     // The exception may contain the token or CLI diagnostics.
   }
   throw new MissingCliLogin('The selected GitHub CLI login is unavailable.', 401, '')
@@ -178,7 +185,7 @@ function cliClient(instance: string, user: string | undefined, mode: 'desktop' |
     const login = account?.login ?? user
     const env =
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
-    const token = await cliToken(host, login, env)
+    const token = await cliToken(host, login, env, mode === 'desktop')
     if (rejected?.token === token) throw unauthorized()
     const next = await verify(baseUrl, token, login, mode === 'desktop')
     if (paused || rejected?.token === token) throw unauthorized()

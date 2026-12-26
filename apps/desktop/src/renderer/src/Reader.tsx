@@ -242,8 +242,8 @@ export function Reader({
     )
   useEffect(() => {
     if (result?.status === 'ok' && listedView === viewId)
-      rememberPage(connection, projectId, selected?.uuid)
-  }, [connection, projectId, selected?.uuid, result, listedView, viewId])
+      rememberPage(connection, projectId, browsing ? undefined : selected?.uuid)
+  }, [connection, projectId, browsing, selected?.uuid, result, listedView, viewId])
   const ambiguous =
     choice && (!choice.uuid || items.some((item) => item.duplicateUuid === choice.uuid))
   if (selected && choice !== selected) {

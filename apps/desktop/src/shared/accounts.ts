@@ -49,6 +49,7 @@ export const account = z.strictObject({
 export type Account = z.infer<typeof account>
 
 export type AccountResult =
+  | { kind: 'rate-limited'; retryAt: number }
   | { kind: 'accounts'; accounts: Account[]; deactivationNotSaved?: true }
   | { kind: 'choices'; choices: { login: string; active: boolean }[] }
   | {

@@ -101,7 +101,11 @@ export class Accounts {
   }
 
   async drain() {
-    await this.tail
+    let pending
+    do {
+      pending = this.tail
+      await pending
+    } while (pending !== this.tail)
     return { deactivationNotSaved: this.unsavedDeactivations.size > 0 }
   }
 
@@ -212,6 +216,9 @@ export class Accounts {
     this.selection = selection
     const rows = await this.exclusive(async () => this.rows)
     if (this.selection !== selection) return { kind: 'stale' }
+    // Replacement previews must verify the same GitHub user, who shares the API budget.
+    const retryAt = rows[0]?.info.retryAt
+    if (retryAt && retryAt > Date.now()) return { kind: 'rate-limited', retryAt }
     try {
       const identity =
         input.action === 'verify-cli'
@@ -266,6 +273,23 @@ export class Accounts {
       }
     } catch (error) {
       if (this.selection !== selection) return { kind: 'stale' }
+      const failure = verificationFailure(error)
+      if (failure.status === 'rate-limited') {
+        const row = rows[0]
+        // Only attribute a failed preview to the saved login when its identity is known.
+        if (
+          row?.info.method === 'cli' &&
+          input.action === 'verify-cli' &&
+          row.info.login.toLowerCase() === input.login.toLowerCase()
+        ) {
+          await this.exclusive(async () => {
+            if (!this.rows.includes(row) || row.info.state !== 'connected') return
+            row.info = { ...row.info, ...failure }
+            if (!row.info.sessionOnly) await this.persist(this.rows)
+          })
+        }
+        return { kind: 'rate-limited', retryAt: failure.retryAt }
+      }
       return { kind: isCredentialRejected(error) ? 'rejected' : 'unavailable' }
     }
   }

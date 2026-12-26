@@ -133,6 +133,18 @@ summary:focus-visible {
   border-bottom: 1px solid var(--sub);
   padding: 6px 0 10px;
 }
+.slot .open .launch-icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  background: var(--soft);
+  border-radius: 9px;
+}
+.slot .open > .icon {
+  margin-left: auto;
+}
 .slot .open:hover {
   border-color: var(--fg);
 }
@@ -142,7 +154,7 @@ summary:focus-visible {
   transition: transform 0.2s;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .slot .open:hover .icon {
+  .slot .open:hover > .icon {
     transform: translateX(4px);
   }
 }

@@ -7,32 +7,25 @@ import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 export function GitHubSettings() {
   const { t } = useTranslation()
-  const { account, setAccount, ready, checking, reload, failed, unsaved, unverified } = useGitHub()
+  const {
+    account,
+    setAccount,
+    offline,
+    ready,
+    reload,
+    checking,
+    verify,
+    failed,
+    unsaved,
+    unverified,
+  } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
-  async function retry(current: Account) {
-    setBusy(true)
-    const check = await requestAccount({ action: 'recheck', version: current.version })
-    const result = check.kind === 'accounts' ? check : await requestAccount({ action: 'list' })
-    if (result.kind === 'accounts')
-      setAccount(
-        result.accounts[0],
-        result.deactivationNotSaved,
-        check.kind === 'unavailable' || check.kind === 'save-failed',
-      )
-    setError(
-      check.kind === 'deactivation-not-saved'
-        ? t('gh.pauseFailed')
-        : check.kind === 'save-failed'
-          ? t('gh.failed')
-          : '',
-    )
-    setBusy(false)
-  }
   function reason(current: Account) {
     if (current.state !== 'connected') return
-    if (!navigator.onLine || current.status === 'offline') return t('gh.offline')
+    if (offline || current.status === 'offline') return t('gh.offline')
+    if (unverified === 'save-failed') return t('gh.failed')
     switch (current.status) {
       case 'unreachable':
         return t('gh.unavailable')
@@ -73,6 +66,7 @@ export function GitHubSettings() {
   return (
     <section className="gh-settings">
       <h3>GitHub</h3>
+      {!ready && !failed && <span role="status">{t('gh.working')}</span>}
       {ready &&
         (account ? (
           <>
@@ -85,17 +79,21 @@ export function GitHubSettings() {
                 </small>
               </div>
               <small>
-                {account.state === 'connected'
-                  ? checking || busy
-                    ? t('gh.working')
-                    : message
-                      ? t('gh.attention')
-                      : t('gh.connected')
-                  : account.state === 'removing'
-                    ? t('gh.removing')
-                    : account.state === 'locked'
-                      ? t('gh.locked')
-                      : t('gh.paused')}
+                {checking ? (
+                  <span role="status">{t('gh.working')}</span>
+                ) : account.state === 'connected' ? (
+                  message ? (
+                    t('gh.attention')
+                  ) : (
+                    t('gh.connected')
+                  )
+                ) : account.state === 'removing' ? (
+                  t('gh.removing')
+                ) : account.state === 'locked' ? (
+                  t('gh.locked')
+                ) : (
+                  t('gh.paused')
+                )}
               </small>
             </div>
             {account.verifiedAt && (
@@ -114,14 +112,21 @@ export function GitHubSettings() {
                 </button>
               ) : (
                 <>
-                  <button className="gh-change" disabled={busy} onClick={() => setFlow('connect')}>
+                  <button
+                    className="gh-change"
+                    disabled={busy || checking}
+                    onClick={() => setFlow('connect')}
+                  >
                     {account.state === 'connected' ? t('gh.change') : t('gh.reconnect')}
                   </button>
                   {account.state !== 'paused' && (
                     <button
                       className="gh-recheck"
                       disabled={busy || checking}
-                      onClick={() => retry(account)}
+                      onClick={() => {
+                        setError('')
+                        void verify(account)
+                      }}
                     >
                       {account.state === 'connected' ? t('gh.recheck') : t('gh.retry')}
                     </button>
@@ -146,7 +151,7 @@ export function GitHubSettings() {
       {unsaved ? (
         <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
       ) : (
-        error && <p role="alert">{error}</p>
+        (error || account?.state === 'removing') && <p role="alert">{error || t('gh.cleanup')}</p>
       )}
       {flow && (
         <Dialog.Root
@@ -197,7 +202,7 @@ export function GitHubSettings() {
 }
 
 export function GitHubShortcut() {
-  const { account, ready, unverified } = useGitHub()
+  const { account, ready, checking, offline, unverified } = useGitHub()
   const { t } = useTranslation()
   if (!ready) return null
   return (
@@ -213,17 +218,22 @@ export function GitHubShortcut() {
               {account.state === 'paused' && <small>{t('gh.reconnect')}</small>}
               {account.state === 'locked' && <small>{t('gh.locked')}</small>}
             </span>
-            {(account.state !== 'connected' || unverified) && (
-              <span
-                className={
-                  account.state === 'locked'
-                    ? 'icon i-lucide-lock'
-                    : account.state === 'connected'
-                      ? 'gh-dot'
-                      : 'icon i-lucide-triangle-alert'
-                }
-                aria-label={t('gh.attention')}
-              />
+
+            {checking ? (
+              <span role="status">{t('gh.working')}</span>
+            ) : (
+              (account.state !== 'connected' || offline || unverified) && (
+                <span
+                  className={
+                    account.state === 'locked'
+                      ? 'icon i-lucide-lock'
+                      : account.state === 'connected'
+                        ? 'gh-dot'
+                        : 'icon i-lucide-triangle-alert'
+                  }
+                  aria-label={t('gh.attention')}
+                />
+              )
             )}
           </>
         ) : (

@@ -297,8 +297,19 @@ it('respects short rate limits even after restart and clears the deadline on rec
     accounts: [{ ...work, status: 'rate-limited', retryAt: Date.now() + 2000 }],
   })
   expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
+  const preview = { action: 'verify-cli', login: 'work', replacing: work.version } as const
+  expect(await restart.run(preview)).toEqual({ kind: 'rate-limited', retryAt: Date.now() + 2000 })
+  expect(
+    await restart.run({
+      action: 'verify-token',
+      token: 'ghp_example',
+      remember: false,
+      replacing: work.version,
+    }),
+  ).toMatchObject({ kind: 'rate-limited' })
   expect(api).toHaveBeenCalledTimes(2)
   clock.mockReturnValue(Date.now() + 2000)
+  expect(await restart.run(preview)).toMatchObject({ kind: 'preview' })
   api.mockResolvedValueOnce(new Response(null, { status: 503 }))
   expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
   expect(await restart.run({ action: 'list' })).toEqual({
@@ -309,4 +320,12 @@ it('respects short rate limits even after restart and clears the deadline on rec
     kind: 'accounts',
     accounts: [{ ...work, verifiedAt: Date.now() }],
   })
+  api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '2' } }))
+  const limited = { kind: 'rate-limited', retryAt: Date.now() + 2000 }
+  expect(await restart.run(preview)).toEqual(limited)
+  const calls = api.mock.calls.length
+  const reopened = new Accounts(dir)
+  expect(await reopened.run(preview)).toEqual(limited)
+  expect(await reopened.run(check)).toEqual({ kind: 'unavailable' })
+  expect(api).toHaveBeenCalledTimes(calls)
 })
