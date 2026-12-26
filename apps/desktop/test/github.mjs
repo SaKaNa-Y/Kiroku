@@ -126,13 +126,24 @@ esac
       await first.locator('.rows button').filter({ hasText: /002/ }).first().click()
       await first.locator('.gear:visible').first().click()
       await first.locator('.gh-connect').waitFor()
-      const next = await (await restart()).firstWindow()
+      const restarted = await restart()
+      const next = await restarted.firstWindow()
       next.setDefaultTimeout(6000)
       await next.locator('.gh-exit').waitFor()
       assert.match(await next.locator('.rows [aria-current=true]').first().innerText(), /002/)
       assert.equal(await next.locator('.gh-tip,.preferences').count(), 0)
-      await next.locator('.gh-exit').click()
-      await next.locator('.gh-launch').waitFor()
+      await restarted.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].setSize(600, 590),
+      )
+      await next.locator('.back-results').click()
+      await next.locator('.rows').first().waitFor()
+      const list = await (await restart()).firstWindow()
+      list.setDefaultTimeout(6000)
+      await list.locator('.rows button').filter({ hasText: /002/ }).first().waitFor()
+      assert.equal(await list.locator('.back-results').count(), 0)
+      assert.equal(await list.locator('.rows [aria-current=true]').count(), 0)
+      await list.locator('.gh-exit').click()
+      await list.locator('.gh-launch').waitFor()
     },
   )
 
