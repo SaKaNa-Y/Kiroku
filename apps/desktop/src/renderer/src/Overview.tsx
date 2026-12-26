@@ -98,10 +98,12 @@ function Introduction({ project, viewId }: { project: Project; viewId: string })
 }
 
 function Section({
+  viewId,
   items,
   group,
   open,
 }: {
+  viewId: string
   items: HomeItem[]
   group: Group
   open: BoardProps['open']
@@ -115,12 +117,14 @@ function Section({
       <h2>
         {t(`board.${group}`)} <span className="home-total">{total}</span>
       </h2>
-      {rows.map((item) => {
+      {rows.map((item, index) => {
         const id = item.record.uuid ?? item.record.recordRef
         return (
           <WorkRow
             key={id}
-            item={item}
+            items={rows}
+            index={index}
+            viewId={viewId}
             group={group}
             query=""
             expanded={unfolded.includes(id)}
@@ -198,10 +202,10 @@ export function Overview({
             )}
             {work.items.length ? (
               <div className="home-columns">
-                <Section group="actions" items={work.items} open={open} />
+                <Section viewId={view.viewId} group="actions" items={work.items} open={open} />
                 <div>
-                  <Section group="attention" items={work.items} open={open} />
-                  <Section group="waiting" items={work.items} open={open} />
+                  <Section viewId={view.viewId} group="attention" items={work.items} open={open} />
+                  <Section viewId={view.viewId} group="waiting" items={work.items} open={open} />
                 </div>
               </div>
             ) : (

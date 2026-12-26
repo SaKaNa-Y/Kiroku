@@ -14,6 +14,7 @@ import {
   steps,
   visibleSteps,
 } from './homeItems'
+import { WorkPreview } from './WorkPreview'
 import './home.css'
 
 export interface BoardProps {
@@ -123,7 +124,9 @@ function ProjectFilter({
 }
 
 export function WorkRow({
-  item,
+  items,
+  index,
+  viewId,
   group,
   open,
   query,
@@ -131,7 +134,9 @@ export function WorkRow({
   toggle,
   detail,
 }: {
-  item: HomeItem
+  items: HomeItem[]
+  index: number
+  viewId: string
   group: Group
   open: BoardProps['open']
   query: string
@@ -140,6 +145,8 @@ export function WorkRow({
   detail?: string
 }) {
   const { t } = useTranslation()
+  const item = items[index]
+  const [preview, show] = useState(false)
   const { project, record: r } = item
   const lines = steps(r, group)
   const shown = visibleSteps(lines, query, expanded)
@@ -166,7 +173,30 @@ export function WorkRow({
         )}
         <time>{r.work?.date}</time>
       </div>
-      <button className="home-title" onClick={() => open(item, shown[0])}>
+      <button className="home-link home-preview" onClick={() => show(true)}>
+        {t('board.preview')}
+      </button>
+      {preview && (
+        <WorkPreview
+          items={items}
+          initial={index}
+          viewId={viewId}
+          group={group}
+          query={query}
+          open={open}
+          close={() => show(false)}
+        />
+      )}
+      <button
+        className="home-title"
+        onClick={() => open(item, shown[0])}
+        onKeyDown={(event) => {
+          if (event.key === ' ') {
+            event.preventDefault()
+            show(true)
+          }
+        }}
+      >
         {r.title || t('untitled')}
       </button>
       {reason && <div className="home-reason">{reason}</div>}
@@ -185,6 +215,7 @@ export function WorkRow({
 }
 
 function ActionView({
+  viewId,
   group,
   items,
   selected,
@@ -192,6 +223,7 @@ function ActionView({
   open,
 }: Pick<BoardProps, 'details' | 'open'> & {
   group: HomeView
+  viewId: string
   items: HomeItem[]
   selected: string[]
 }) {
@@ -276,7 +308,7 @@ function ActionView({
       </div>
       <div className="home-results" ref={list}>
         {!rows.length && <p role="status">{t('board.none')}</p>}
-        {rows.map((item) => {
+        {rows.map((item, index) => {
           const id = JSON.stringify([
             item.project.projectId,
             item.record.uuid ?? item.record.recordRef,
@@ -284,7 +316,9 @@ function ActionView({
           return (
             <WorkRow
               key={id}
-              item={item}
+              items={rows}
+              index={index}
+              viewId={viewId}
               detail={details.get(item.project.projectId)}
               group={group}
               query={query}
@@ -345,18 +379,18 @@ export function Home({
           ) : work.failed ? (
             <p role="alert">{t('cannotRead')}</p>
           ) : null}
-          {work &&
-            (['attention', 'actions'] as const).map((group) => (
-              <div key={group} className="home-view" hidden={group !== tab}>
-                <ActionView
-                  group={group}
-                  items={work.items}
-                  selected={selection}
-                  open={open}
-                  details={details}
-                />
-              </div>
-            ))}
+          {(['attention', 'actions'] as const).map((group) => (
+            <div key={group} className="home-view" hidden={!work || group !== tab}>
+              <ActionView
+                viewId={view.viewId}
+                group={group}
+                items={work?.items ?? []}
+                selected={selection}
+                open={open}
+                details={details}
+              />
+            </div>
+          ))}
         </div>
         <aside className="home-directory">
           <h2>{t('projects')}</h2>

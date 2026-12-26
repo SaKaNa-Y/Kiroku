@@ -156,6 +156,17 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
 
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
+  await writeFile(
+    join(examples, 'records/calendar/ABOUT.md'),
+    [
+      '# The Calendar workspace',
+      'First line.',
+      '',
+      'Second paragraph.',
+      '',
+      '[See the replay](findings/002-lost-scroll-position/attachments/scroll-replay.md#review-note)',
+    ].join('\n'),
+  )
   const duplicates = join(home, 'cross-project-duplicates')
   await cp(join(examples, 'invalid/duplicate-id'), duplicates, { recursive: true })
   await mkdir(join(duplicates, 'print'))
