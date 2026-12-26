@@ -18,11 +18,16 @@ export const defaults: Record<Group, Sort> = {
   waiting: { field: 'date', reverse: true },
 }
 export const reasons: Reason[] = ['decisionPending', 'reviewHold', 'conflict']
-export function steps(record: RecordSummary, group: Group) {
+function steps(record: RecordSummary, group: Group) {
   if (group === 'actions') return record.work?.now ?? []
   if (group === 'waiting') return record.work?.waiting ?? []
   return record.work?.attention ?? []
 }
+export function workSteps(record: RecordSummary, group: Group) {
+  const lines = record.work?.lines[group] ?? []
+  return steps(record, group).map((text, index) => ({ text, line: lines[index] }))
+}
+
 function byDate(a: RecordSummary, b: RecordSummary, sign: number) {
   const x = a.work?.date
   const y = b.work?.date

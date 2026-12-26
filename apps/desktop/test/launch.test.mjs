@@ -156,6 +156,17 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
 
   const examples = join(home, 'examples')
   await cp(join(import.meta.dirname, '../../../examples/records'), examples, { recursive: true })
+  await writeFile(
+    join(examples, 'records/calendar/ABOUT.md'),
+    [
+      '# The Calendar workspace',
+      'First line.',
+      '',
+      'Second paragraph.',
+      '',
+      '[See the replay](findings/002-lost-scroll-position/attachments/scroll-replay.md#review-note)',
+    ].join('\n'),
+  )
   const duplicates = join(home, 'cross-project-duplicates')
   await cp(join(examples, 'invalid/duplicate-id'), duplicates, { recursive: true })
   await mkdir(join(duplicates, 'print'))
@@ -182,6 +193,10 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     { id: 'four', path: 'fork', name: 'Website', repositoryUrl: 'https://github.com/fork/web' },
   ]
   for (const { path } of projects) await mkdir(join(aliases, path), { recursive: true })
+  const hold = 'findings/002-lost-scroll-position'
+  await cp(join(examples, 'records/calendar', hold), join(aliases, 'web', hold), {
+    recursive: true,
+  })
   await writeFile(
     join(aliases, 'records.json'),
     JSON.stringify({ type: 'records', schemaVersion: 1, id: 'aliases', projects }),
@@ -407,6 +422,11 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   assert.deepEqual(await details.allInnerTexts(), ['Team  A'])
   await search.press('Enter')
   await page.getByText('two', { exact: true }).waitFor()
+  await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const currentProject = page.locator('.preview-index [aria-current="true"]')
+  assert.match(await currentProject.innerText(), /https:\/\/github.com\/team\/web/)
+  await page.keyboard.press('Escape')
   await page.locator('.collection-switch').click()
   await open.click()
   await search.waitFor()
@@ -1583,6 +1603,13 @@ test('opens each Home action at its own source line even with identical text', a
   const index = lines.findIndex((line) => line.startsWith('- **Next action** `now`'))
   assert.ok(index >= 0)
   lines.splice(index, 0, lines[index])
+  lines.splice(
+    index + 2,
+    0,
+    ...['Third', 'Fourth', 'Fifth'].map(
+      (name) => '- **Next action** `now` ' + name + ' instruction.',
+    ),
+  )
   await writeFile(file, lines.join('\n'))
   const app = await launchApp({
     env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
@@ -1603,7 +1630,8 @@ test('opens each Home action at its own source line even with identical text', a
     await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
     await page.getByRole('button', { name: 'Next actions', exact: true }).click()
     const row = page.locator('.home-row').filter({ hasText: 'Capture the order' })
-    await row.locator('.home-link').click()
+    const expand = row.locator('[aria-expanded]')
+    if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click()
     await row.locator('.home-step').nth(step).click()
     const target = page.locator('article [data-passage]')
     await target.filter({ hasText: 'Capture the order' }).waitFor()
@@ -1616,6 +1644,20 @@ test('opens each Home action at its own source line even with identical text', a
     })
     assert.equal(await page.getByRole('button', { name: 'Close project matches' }).count(), 0)
   }
+  await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+  const view = page.locator('.home-view:visible')
+  await view.getByRole('searchbox').fill('Fifth instruction')
+  await view.locator('[aria-expanded=false]').click()
+  await view.locator('.home-title').press('Enter')
+  await page.locator('article [data-passage]').filter({ hasText: 'Fifth instruction' }).waitFor()
+  await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+  await view.locator('.home-title').press('Space')
+  const preview = page.getByRole('dialog')
+  await preview.locator('.preview-passage').filter({ hasText: 'Fifth instruction' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.locator('article [data-passage]').filter({ hasText: 'Fifth instruction' }).waitFor()
+  const summary = page.locator('.next-action p')
+  assert.match(await summary.nth(3).innerText(), /Fifth instruction/)
   const overview = page
     .getByRole('navigation')
     .getByRole('button', { name: 'Overview', exact: true })
@@ -1625,9 +1667,9 @@ test('opens each Home action at its own source line even with identical text', a
     .filter({ hasText: 'Needs attention' })
     .locator('.home-row')
     .filter({ hasText: '002' })
-    .locator('.home-step')
-    .first()
+    .locator('.home-preview')
     .click()
+  await preview.getByRole('button', { name: 'Open record' }).click()
   const attempts = page.locator('.checks .attempt:visible')
   await attempts.nth(1).waitFor()
   assert.equal(await attempts.count(), 2)

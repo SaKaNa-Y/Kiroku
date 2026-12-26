@@ -11,9 +11,10 @@ import {
   readSort,
   reasons,
   savePreference,
-  steps,
+  workSteps,
   visibleSteps,
 } from './homeItems'
+import { WorkPreview } from './WorkPreview'
 import './home.css'
 
 export interface BoardProps {
@@ -123,27 +124,34 @@ function ProjectFilter({
 }
 
 export function WorkRow({
-  item,
+  items,
+  index,
+  viewId,
   group,
   open,
   query,
   expanded,
   toggle,
-  detail,
+  details,
 }: {
-  item: HomeItem
+  items: HomeItem[]
+  index: number
+  viewId: string
   group: Group
   open: BoardProps['open']
   query: string
   expanded: boolean
   toggle: () => void
-  detail?: string
+  details?: BoardProps['details']
 }) {
   const { t } = useTranslation()
+  const item = items[index]
+  const [preview, show] = useState(false)
   const { project, record: r } = item
-  const lines = steps(r, group).map((text, index) => ({ text, line: r.work!.lines[group][index] }))
-  const shown = visibleSteps(lines, query, expanded)
-  const hidden = lines.length - visibleSteps(lines, query, false).length
+  const lines = workSteps(r, group)
+  const matches = visibleSteps(lines, query, false)
+  const shown = expanded ? lines : matches
+  const hidden = lines.length - matches.length
   const priority = r.work?.priority
   const reason =
     group === 'attention'
@@ -156,7 +164,7 @@ export function WorkRow({
     <div className="home-row">
       <div className="home-meta">
         <span>
-          {project.label} {detail} · {r.number}
+          {project.label} {details?.get(project.projectId)} · {r.number}
         </span>
         {priority && (
           <span>
@@ -166,7 +174,31 @@ export function WorkRow({
         )}
         <time>{r.work?.date}</time>
       </div>
-      <button className="home-title" onClick={() => open(item, shown[0]?.line)}>
+      <button className="home-link home-preview" onClick={() => show(true)}>
+        {t('board.preview')}
+      </button>
+      {preview && (
+        <WorkPreview
+          items={items}
+          details={details}
+          initial={index}
+          viewId={viewId}
+          group={group}
+          query={query}
+          open={open}
+          close={() => show(false)}
+        />
+      )}
+      <button
+        className="home-title"
+        onClick={() => open(item, matches[0]?.line)}
+        onKeyDown={(event) => {
+          if (event.key === ' ') {
+            event.preventDefault()
+            show(true)
+          }
+        }}
+      >
         {r.title || t('untitled')}
       </button>
       {reason && <div className="home-reason">{reason}</div>}
@@ -185,6 +217,7 @@ export function WorkRow({
 }
 
 function ActionView({
+  viewId,
   group,
   items,
   selected,
@@ -192,6 +225,7 @@ function ActionView({
   open,
 }: Pick<BoardProps, 'details' | 'open'> & {
   group: HomeView
+  viewId: string
   items: HomeItem[]
   selected: string[]
 }) {
@@ -276,7 +310,7 @@ function ActionView({
       </div>
       <div className="home-results" ref={list}>
         {!rows.length && <p role="status">{t('board.none')}</p>}
-        {rows.map((item) => {
+        {rows.map((item, index) => {
           const id = JSON.stringify([
             item.project.projectId,
             item.record.uuid ?? item.record.recordRef,
@@ -284,8 +318,10 @@ function ActionView({
           return (
             <WorkRow
               key={id}
-              item={item}
-              detail={details.get(item.project.projectId)}
+              items={rows}
+              index={index}
+              viewId={viewId}
+              details={details}
               group={group}
               query={query}
               open={open}
@@ -345,18 +381,18 @@ export function Home({
           ) : work.failed ? (
             <p role="alert">{t('cannotRead')}</p>
           ) : null}
-          {work &&
-            (['attention', 'actions'] as const).map((group) => (
-              <div key={group} className="home-view" hidden={group !== tab}>
-                <ActionView
-                  group={group}
-                  items={work.items}
-                  selected={selection}
-                  open={open}
-                  details={details}
-                />
-              </div>
-            ))}
+          {(['attention', 'actions'] as const).map((group) => (
+            <div key={group} className="home-view" hidden={!work || group !== tab}>
+              <ActionView
+                viewId={view.viewId}
+                group={group}
+                items={work?.items ?? []}
+                selected={selection}
+                open={open}
+                details={details}
+              />
+            </div>
+          ))}
         </div>
         <aside className="home-directory">
           <h2>{t('projects')}</h2>

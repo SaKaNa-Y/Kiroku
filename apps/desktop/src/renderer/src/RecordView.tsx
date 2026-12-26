@@ -376,7 +376,7 @@ export default function RecordView({
               target={
                 target && detail.citations.includes(target)
                   ? detail.outline.owners[target.start]
-                  : undefined
+                  : workLine
               }
             >
               <details className="record-chapter checks" ref={verification} tabIndex={-1}>
