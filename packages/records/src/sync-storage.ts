@@ -1,3 +1,6 @@
+import { acquireSyncLock } from '#src/sync-lock'
+import { SyncBusyError } from '#src/git-transaction'
+import { isDeepStrictEqual } from 'node:util'
 import { inspectSnapshotBatch } from '#src/git-recovery'
 import type { GitHost } from '#src/git-store'
 
@@ -46,17 +49,41 @@ export function journalWrites(
   storage: SyncStorage<PendingWrite & { connection: string }>,
   connection: string,
 ): GitHost {
+  const pending = () => storage.all().find((row) => row.connection === connection)
+  let written: (PendingWrite & { connection: string }) | undefined
   return {
     ...host,
+    async recover(signal) {
+      if (!pending()) return 'ready'
+      const release = await acquireSyncLock(host.root, 'write', { waitMs: host.waitMs, signal })
+      if (!release) throw new SyncBusyError()
+      try {
+        const row = pending()
+        if (!row) return 'ready'
+        const access = await host.access()
+        const result = await reconcileWrite(host, row, async () => {
+          const fresh = await host.access()
+          if (!access.read || !fresh.read || access.scope !== fresh.scope)
+            throw new Error('access-changed')
+        })
+        signal?.throwIfAborted()
+        if (result === 'blocked' || !isDeepStrictEqual(row, pending())) return 'blocked'
+        storage.remove(connection)
+        return 'ready'
+      } finally {
+        await release()
+      }
+    },
     async apply(head, commit, changes, branch, verified) {
-      if (storage.all().some((row) => row.connection === connection))
-        throw new Error('Unresolved sync session')
-      storage.put({ connection, head, branch, commit, changes })
+      if (pending()) throw new Error('Unresolved sync session')
+      written = { connection, head, branch, ...(commit === undefined ? {} : { commit }), changes }
+      storage.put(written)
       await host.apply(head, commit, changes, branch, verified)
     },
     async complete(changes, verified, commit) {
       await host.complete(changes, verified, commit)
-      if (changes.length) storage.remove(connection)
+      if (changes.length && written && isDeepStrictEqual(written, pending()))
+        storage.remove(connection)
     },
   }
 }

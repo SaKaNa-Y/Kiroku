@@ -482,6 +482,7 @@ test('a one-off run records only the write and retains it on interruption', asyn
     runSync({ host: journalWrites(host, storage, 'local'), client, confirm: async () => allow })
   assert.equal((await run(false)).status, 'cancelled')
   assert.equal(rows.size, 0)
+  const apply = host.apply
   host.apply = async () => {
     throw new Error('interrupted')
   }
@@ -494,6 +495,34 @@ test('a one-off run records only the write and retains it on interruption', asyn
     'connection',
     'head',
   ])
-  assert.equal((await run(true)).status, 'failed')
-  assert.equal(rows.get('local'), pending)
+  host.apply = apply
+  const complete = host.complete
+  host.complete = async () => {
+    throw new Error('exit after Git commit')
+  }
+  const interrupted = await run(true)
+  assert.equal(interrupted.status, 'failed')
+  assert.equal(interrupted.commits.length, 1)
+  assert.equal(rows.size, 1)
+  host.complete = complete
+  const resumed = await run(true)
+  assert.equal(resumed.status, 'unchanged')
+  assert.equal(rows.size, 0)
+})
+
+test('a verified write without a commit clears its SQLite journal', async (t) => {
+  const { host, client, state } = await fixture(t)
+  state.commit = false
+  const { SQLiteSyncStorage } = await import('@kiroku/records/sync/sqlite')
+  type Row = import('@kiroku/records/sync').PendingWrite & { connection: string }
+  const storage = new SQLiteSyncStorage<Row>(':memory:', (value) => value as Row)
+  t.after(() => storage.close())
+  const result = await runSync({
+    host: journalWrites(host, storage, 'local'),
+    client,
+    confirm: async () => true,
+  })
+  assert.equal(result.status, 'saved')
+  assert.deepEqual(result.commits, [])
+  assert.deepEqual(storage.all(), [])
 })
