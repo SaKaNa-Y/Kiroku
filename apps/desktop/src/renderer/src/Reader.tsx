@@ -1,3 +1,6 @@
+import { HistoryMenu } from './HistoryMenu'
+import { VisitContext } from './VisitState'
+import { emptyPath, enter, startVisit, revisit, type Visit, type HistoryPath } from './visits'
 import type { PassageLocation } from './search'
 import { Find } from './Find'
 import { rememberPage } from './workPage'
@@ -17,9 +20,11 @@ import { Fragment } from 'react'
 import { Excerpts, useProjectSearch } from './ProjectSearch'
 import './reader.css'
 
+const histories = new Map<string, HistoryPath>()
 interface FolderSession {
   state: ListState
   choice?: RecordSummary
+  visit?: Visit
   positions: Map<boolean, { id?: string; top: number }>
 }
 const sessions = new Map<string, FolderSession>()
@@ -160,7 +165,8 @@ export function Reader({
   const { saved, change, beforeMenu, beforeRefresh } = useLayout()
   const width = useWindowWidth()
   const [titles, setTitles] = useState(false)
-  const [source, setSource] = useState(false)
+  const historyKey = JSON.stringify([connection ?? viewId, projectId])
+  const [history, setHistory] = useState(() => histories.get(historyKey) ?? emptyPath())
   const [browsing, browse] = useState(false)
   const [focus, setFocus] = useState(false)
   const rowsRef = useRef<HTMLDivElement>(null)
@@ -176,6 +182,10 @@ export function Reader({
     setFragment(undefined)
     const previous = sessions.get(scope(key))
     setState(previous?.state ?? defaults(key))
+    if (previous?.visit) {
+      setHistory(revisit(history, previous.visit))
+      setSource(previous.visit.evidence)
+    }
     return previous?.choice
   }
   const [passage, setPassage] = useState<PassageLocation & { query: string }>()
@@ -183,6 +193,24 @@ export function Reader({
   const [choice, setSelected] = useState<RecordSummary | undefined>(
     initialDuplicate ?? sessions.get(sessionKey)?.choice,
   )
+  const [source, setSource] = useState(
+    () => !initialDuplicate && !!sessions.get(sessionKey)?.visit?.evidence,
+  )
+  const path = choice ? enter(history, choice) : history
+  if (path !== history) setHistory(path)
+  const visit = choice ? path.path[path.cursor] : undefined
+  useLayoutEffect(() => {
+    histories.set(historyKey, path)
+    if (visit) visit.evidence = source
+  }, [path, historyKey, visit, source])
+  function go(destination: Visit) {
+    setHistory(revisit(history, destination))
+    setSource(destination.evidence)
+    setPassage(undefined)
+    setFragment(undefined)
+    setSelected(destination.record)
+    browse(false)
+  }
   useEffect(() => {
     if (initialDuplicate && result?.status === 'ok')
       document.querySelector('.rows [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
@@ -266,6 +294,7 @@ export function Reader({
       if (result?.status !== 'ok') return
       const target = result.data.find((item) => item.recordRef === id)
       if (!target) return
+      setSource(false)
       setPassage(undefined)
       setFragment(heading)
       setSelected(target)
@@ -290,8 +319,8 @@ export function Reader({
   const { rows, excerpts, loading, incomplete } = useProjectSearch(items, listedView, state)
   useLayoutEffect(() => {
     const current = sessions.get(sessionKey)
-    sessions.set(sessionKey, { state, choice, positions: current?.positions ?? new Map() })
-  }, [sessionKey, state, choice])
+    sessions.set(sessionKey, { state, choice, visit, positions: current?.positions ?? new Map() })
+  }, [sessionKey, state, choice, visit])
   const labels = {
     records: t('records'),
     findings: t('findings'),
@@ -353,6 +382,7 @@ export function Reader({
       setSource(false)
       setTitles(false)
     }
+    if (!choice) setHistory(startVisit(history, record))
     setSelected(record)
     browse(false)
     reveal(false)
@@ -431,6 +461,9 @@ export function Reader({
                 <span className="icon i-lucide-chevron-left" aria-hidden="true" />
                 {t('resultsNav')}
               </Button>
+            )}
+            {history.visits.length > 0 && (
+              <HistoryMenu current={visit} records={items} history={history} go={go} />
             )}
             <span className="toolbar-path" title={projectPath}>
               {projectPath}
@@ -660,22 +693,24 @@ export function Reader({
             </div>
           )}
           {selected ? (
-            <Detail
-              initialPassage={passage}
-              fragment={fragment}
-              follow={follow}
-              onDuplicate={(item) => {
-                setFragment(undefined)
-                if (item.projectId !== projectId) switchProject(item)
-                else {
-                  changeFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
-                  setSelected(item.record)
-                }
-              }}
-              key={selected.uuid ?? selected.recordRef}
-              viewId={listedView}
-              record={selected}
-            />
+            <VisitContext.Provider value={visit} key={history.visits.indexOf(visit!)}>
+              <Detail
+                initialPassage={passage}
+                fragment={fragment}
+                follow={follow}
+                onDuplicate={(item) => {
+                  setFragment(undefined)
+                  if (item.projectId !== projectId) switchProject(item)
+                  else {
+                    changeFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
+                    setSelected(item.record)
+                  }
+                }}
+                key={selected.uuid ?? selected.recordRef}
+                viewId={listedView}
+                record={selected}
+              />
+            </VisitContext.Provider>
           ) : choice && result?.status === 'ok' ? (
             <div className="missing-record" role="status">
               <span className="i-lucide-file-question-mark" aria-hidden="true" />

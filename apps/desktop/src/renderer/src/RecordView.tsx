@@ -1,3 +1,4 @@
+import { useVisitState, useVisitPosition } from './VisitState'
 import type { PassageLocation } from './search'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
@@ -52,21 +53,25 @@ export default function RecordView({
   const progress = reading.currentBuild
     ? progressFor(reading.cases, reading.currentBuild)
     : undefined
-  const [whole, setWhole] = useState(false)
+  const [whole, setWhole] = useVisitState('whole', false)
   const [target, setTarget] = useState<EvidenceCitation>()
   const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
-  const [selected, setSelected] = useState<EvidenceCitation>()
+  const [selected, setSelected] = useVisitState<EvidenceCitation | undefined>('citation', undefined)
+  const [navigation, setNavigation] = useVisitState('navigation', 0)
   const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
     useContext(ReadingContext)!
-  useFocusChapters(article, focus, detail.recordRef)
+  useVisitPosition(article, 'article', !showEvidence)
+  useFocusChapters(article, focus && !showEvidence, detail.recordRef)
   usePassage(article)
-  const [previous, setPrevious] = useState(detail)
+  const [previous, setPrevious] = useVisitState('citations', detail.citations)
   const [lost, setLost] = useState(false)
-  if (previous !== detail) {
-    setPrevious(detail)
+  if (previous !== detail.citations) {
+    setPrevious(detail.citations)
     if (selected) {
-      const match = restoreItem(previous.citations, detail.citations, selected, sameCitation)
+      const match =
+        detail.citations.find((item) => item.citationId === selected.citationId) ??
+        restoreItem(previous, detail.citations, selected, sameCitation)
       setSelected(match)
       setLost(!match)
     }
@@ -83,12 +88,14 @@ export default function RecordView({
         return
       }
       setPendingReveal(undefined)
+      // A new click targets the cited passage even when the same file is already open.
+      setNavigation((n) => n + 1)
       setWhole(file)
       setLost(false)
       setSelected(item)
       setShowEvidence(true)
     },
-    [follow, detail, setShowEvidence],
+    [follow, detail, setShowEvidence, setSelected, setWhole, setNavigation],
   )
   function links(ids?: string[]) {
     return ids?.map((id) => {
@@ -313,6 +320,7 @@ export default function RecordView({
               selected={selected}
               choose={choose}
               whole={whole}
+              navigation={navigation}
               reveal={reveal}
             />
           </ComparisonRead.Provider>
@@ -402,7 +410,7 @@ export default function RecordView({
             </RecordSections>
           </div>
         </FieldWarnings>
-        <div ref={original} tabIndex={-1}>
+        <div data-original="" ref={original} tabIndex={-1}>
           <Body
             webLinks={detail.webLinks}
             text={detail.text}
