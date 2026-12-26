@@ -5,7 +5,7 @@ import { configDefaults } from 'vite-plus/test/config'
 
 // These suites open collections through the macOS source.node binding.
 const nativeTests = [
-  'apps/desktop/src/main/{calendar,collection,connections,evidence,parse-cache,sync-files,sync-recovery,watch,web-links,workspace}.test.ts',
+  'apps/desktop/src/main/{archive,calendar,collection,connections,evidence,parse-cache,sync-files,sync-recovery,watch,web-links,workspace}.test.ts',
 ]
 
 const ignored = [

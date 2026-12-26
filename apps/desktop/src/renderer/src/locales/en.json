@@ -37,7 +37,14 @@
     "options": "Access and schedule",
     "permissions": "Permissions on this device",
     "permissionsHint": "Management alone changes no files. Sync never pushes commits to a remote.",
+    "archiveNote": {
+      "revision": "Still active. The merge commit is unknown.",
+      "cases": "Still active. Select cases and pass each one on the merge commit.",
+      "snapshot": "Still active. The saved status does not match the merge."
+    },
+    "archiveCommit": "Archive commit",
     "grant": {
+      "archive": "Archive verified records after a status commit. Move folders, update links and commit separately.",
       "read": "Check linked pull requests and issues on GitHub",
       "managed": "Allow Kiroku to manage this collection here",
       "write": "Save status snapshots and update generated overviews",
@@ -73,6 +80,8 @@
     "totals": "Checked {{checked}} · Changed {{changed}}",
     "localCommit": "Local commit",
     "problem": {
+      "archiveUnverified": "The archive needs fresh merge details. Retry to check GitHub again.",
+      "archiveBlocked": "Check the archive folders and pending edits. The status commit is safe.",
       "account": "Connect GitHub in Settings to check linked items.",
       "conflict": "Local files or the Git branch changed. Check your edits before you retry.",
       "overview": "An overview contains custom content. Kiroku cannot replace it.",

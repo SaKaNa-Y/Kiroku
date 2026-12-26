@@ -22,8 +22,16 @@ export interface SavedSession {
     }
   >
   unsaved?: { baseline: string; results: SavedSession['observations'] }
+  archivePlan?: {
+    id: string
+    plan: import('@kiroku/records/archive').ArchivePlan
+    commit: string
+    branch: string
+  }
+  archiveDue?: { branch: string; revision: string; targets: string[] }
   pending?: {
     id?: string
+    publicResults?: SavedSession['observations']
     head: string
     branch: string
     commit?: string

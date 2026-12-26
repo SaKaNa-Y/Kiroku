@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseRecord, resolveInventory } from '@kiroku/records'
-import { gitSnapshotStore } from '@kiroku/records/git'
+import { archiveVerified, inspectArchive, gitSnapshotStore } from '@kiroku/records/git'
 import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import type { SyncGrants } from '../shared/sync'
 import type { ActiveCollection } from './collection'
@@ -17,6 +17,8 @@ vi.mock('./source', () => ({ verifyRoot: async () => {} }))
 vi.mock('@kiroku/records/git', () => ({
   destinationScope: async () => ({ destination: 'no-remote', key: 'local' }),
   gitSnapshotStore: vi.fn(),
+  archiveVerified: vi.fn(),
+  inspectArchive: vi.fn(),
 }))
 
 const url = 'https://github.com/example/calendar/pull/42'
@@ -71,10 +73,11 @@ async function setup(reference = false) {
     }),
     save: async (_, changes, verified) => {
       preflight()
-      if (changes.length) await host.apply('base', undefined, changes, 'refs/heads/main')
+      const commit = (await host.access()).commit && changes.length ? 'status' : undefined
+      if (changes.length) await host.apply('base', commit, changes, 'refs/heads/main', verified)
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
-      await host.complete(changes, verified)
+      await host.complete(changes, verified, commit)
       return true
     },
   }))
@@ -167,6 +170,20 @@ async function setup(reference = false) {
       return sync
     },
     queue: new SyncQueue(profile),
+    archiveGrants: (archive: boolean, privateSources: string[] = []) =>
+      sync.request(active, {
+        viewId,
+        action: 'configure',
+        grants: {
+          managed: true,
+          read: true,
+          write: true,
+          commit: true,
+          archive,
+          frequency: 'off',
+          privateSources,
+        },
+      }),
     dismiss: (plan: string) => sync.request(active, { viewId, action: 'dismiss', plan }),
     restart: async () => {
       await sync.drain()
@@ -744,3 +761,77 @@ it.each(['cancel', 'configure'])(
     expect(save.mock.calls).toEqual([[[]]])
   },
 )
+
+it('rechecks a pending public merge after a private source change without another status commit', async () => {
+  const test = await setup()
+  await test.archiveGrants(true)
+  vi.mocked(archiveVerified).mockRejectedValueOnce(new Error('pending edit'))
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.queue.all()[0].archiveDue?.targets).toEqual([url])
+  await test.archiveGrants(true, ['https://github.com/example/other'])
+  expect(test.queue.all()[0].observations).toEqual({})
+  vi.mocked(archiveVerified).mockImplementationOnce(async (host) => {
+    expect(host.unverified.has(url)).toBe(true)
+    throw new Error('archive-unverified')
+  })
+  test.readBatch.mockResolvedValueOnce([
+    { ok: false, ref: null, input: url, error: { code: 'timeout', message: 'Timeout' } },
+  ])
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.queue.all()[0].archiveDue?.targets).toEqual([url])
+  expect((await test.status()).problems).toEqual([
+    { reason: 'archive-unverified' },
+    { reason: 'timeout', url },
+  ])
+  vi.mocked(archiveVerified).mockResolvedValueOnce({ commit: 'archive', count: 1 })
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch).toHaveBeenCalledTimes(3)
+  expect(archiveVerified).toHaveBeenLastCalledWith(
+    expect.objectContaining({ revision: 'status', branch: 'refs/heads/main' }),
+  )
+  expect(test.queue.all()[0].archiveDue).toBeUndefined()
+  expect((await test.status()).latestChange).toMatchObject({ changed: 0, archiveCommit: 'archive' })
+})
+
+for (const completed of [true, false]) {
+  it(
+    'checks an interrupted archive without new move authority, completed=' + completed,
+    async () => {
+      const test = await setup()
+      await test.archiveGrants(true)
+      const [row] = test.queue.all()
+      row.destinationKey = 'local'
+      row.archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+      row.archivePlan = {
+        id: crypto.randomUUID(),
+        commit: 'archive',
+        branch: 'refs/heads/main',
+        plan: { sourceId: row.sourceId, revision: 'status', moves: [], changes: [] },
+      }
+      test.queue.put(row)
+      vi.mocked(inspectArchive).mockRejectedValueOnce(new Error('partial move'))
+      await test.restart()
+      expect((await test.status()).stage).toBe('blocked')
+      await test.archiveGrants(false)
+      vi.mocked(inspectArchive).mockRejectedValueOnce(new Error('still partial'))
+      await test.retry()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(test.queue.all()[0].archivePlan).toBeDefined()
+      vi.mocked(inspectArchive).mockResolvedValueOnce(completed)
+      await test.retry()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(test.queue.all()[0].archivePlan).toBeUndefined()
+      expect((await test.status()).latestChange?.archiveCommit).toBe(
+        completed ? 'archive' : undefined,
+      )
+      await test.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect((await test.status()).stage).toBe('preview')
+      await test.decide('cancel')
+    },
+  )
+}

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { validProjectPath } from '#src/declaration'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readCollection } from '#src/collection'
@@ -136,4 +138,67 @@ export async function inspectSnapshotBatch(
   }
   await verify()
   return { committed, advanced, inputs, verify }
+}
+
+export async function inspectArchive(
+  root: string,
+  plan: import('#src/archive-plan').ArchivePlan,
+  commit: string,
+  branch: string,
+  check: (files: ReadonlyMap<string, string>, applied: boolean) => Promise<void>,
+) {
+  const git = recordsGit(root)
+  const live = await repository(root)
+  const applied = live.head === commit
+  if (
+    live.branch !== branch ||
+    commit === plan.revision ||
+    (!applied && live.head !== plan.revision)
+  )
+    conflict()
+  if (
+    applied &&
+    (await git(['rev-list', '--parents', '-1', live.head])).toString().trim() !==
+      commit + ' ' + plan.revision
+  )
+    conflict()
+  async function verify() {
+    await checkIndex(root)
+    const current = await repository(root)
+    if (current.head !== live.head || current.branch !== branch) conflict()
+    for (const move of plan.moves) {
+      if (
+        (await git(['diff-index', '--cached', '--raw', '-z', live.head, '--', move.from, move.to]))
+          .length
+      )
+        conflict()
+    }
+    for (const edit of plan.changes) {
+      if ((await git(['diff-index', '--cached', '--raw', '-z', live.head, '--', edit.path])).length)
+        conflict()
+    }
+    await checkIndex(root)
+  }
+  await verify()
+  const hashes = new Map<string, string>()
+  for (const row of entries(await git(['ls-tree', '-rz', live.head]))) {
+    const [info, path] = row.split('\t')
+    if (
+      !/\.(md|markdown)$/i.test(path) &&
+      path !== 'records.json' &&
+      !path.endsWith('/github-status.json') &&
+      !plan.moves.some((move) => path.startsWith((applied ? move.to : move.from) + '/'))
+    )
+      continue
+    if (!info.startsWith('100644 blob ') || !validProjectPath(path)) conflict()
+    hashes.set(
+      path,
+      createHash('sha256')
+        .update(await git(['cat-file', 'blob', info.split(' ')[2]]))
+        .digest('hex'),
+    )
+  }
+  await check(hashes, applied)
+  await verify()
+  return applied
 }

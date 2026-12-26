@@ -70,7 +70,11 @@ struct Publication {
            current.st_ctimespec.tv_nsec == info.st_ctimespec.tv_nsec;
   }
 
-  bool publish(int parent, const std::string& name) const {
+  bool publish(int parent, const std::string& name, bool archive) const {
+    if (archive) {
+      if (name.find('/') != std::string::npos || name.find('\0') != std::string::npos ||
+          name == "." || name == ".." || !before || !after) return false;
+    } else
     if ((name != "README.md" && name != "github-status.json") || (!after && !before))
       return false;
     const auto dest = name.c_str();
@@ -148,7 +152,7 @@ class Access final : public Napi::AsyncWorker {
         expected(args[1].As<Napi::String>().Utf8Value()),
         path(args[2].As<Napi::String>().Utf8Value()),
         operation(args[3].As<Napi::String>().Utf8Value()) {
-    if (operation == "publish") publication.emplace(args);
+    if (operation == "publish" || operation == "archive-edit" || operation == "archive-move") publication.emplace(args);
   }
 
   Napi::Promise::Deferred reply;
@@ -184,7 +188,22 @@ class Access final : public Napi::AsyncWorker {
     if (identity(info) != expected) return fail(EACCES);
 
     if (publication) {
-      if (!publication->publish(base.fd, path)) return fail(EACCES);
+      if (operation == "archive-move") {
+        const auto& move = *publication;
+        if (!move.before || !move.after || path.find('/') != std::string::npos ||
+            path == "." || path == ".." ||
+            (*move.before != "findings" && *move.before != "improvements" &&
+             *move.before != "explorations")) return fail(EACCES);
+        Descriptor from{openat(base.fd, move.before->c_str(), flags | O_DIRECTORY)};
+        Descriptor to{openat(base.fd, "archive", flags | O_DIRECTORY)};
+        if (from.fd < 0 || to.fd < 0 || fstat(to.fd, &info) < 0 || identity(info) != *move.after ||
+            fstatat(from.fd, path.c_str(), &info, AT_SYMLINK_NOFOLLOW) < 0 ||
+            !S_ISDIR(info.st_mode) || identity(info) != move.original) return fail(EACCES);
+        if (renameatx_np(from.fd, path.c_str(), to.fd, path.c_str(), RENAME_EXCL) < 0)
+          return fail(errno);
+        if (fstatat(to.fd, path.c_str(), &info, AT_SYMLINK_NOFOLLOW) < 0 ||
+            identity(info) != move.original) return fail(EACCES);
+      } else if (!publication->publish(base.fd, path, operation == "archive-edit")) return fail(EACCES);
       return;
     }
 
@@ -300,7 +319,9 @@ class Access final : public Napi::AsyncWorker {
 
 Napi::Value accessEntry(const Napi::CallbackInfo& args) {
   if (!args[0].IsString() || !args[1].IsString() || !args[2].IsString() || !args[3].IsString() ||
-      (args[3].As<Napi::String>().Utf8Value() == "publish"
+      ((args[3].As<Napi::String>().Utf8Value() == "publish" ||
+        args[3].As<Napi::String>().Utf8Value() == "archive-edit" ||
+        args[3].As<Napi::String>().Utf8Value() == "archive-move")
          ? args.Length() != 7 || !args[4].IsString() ||
            (!args[5].IsNull() && !args[5].IsString()) ||
            (!args[6].IsNull() && !args[6].IsString())
