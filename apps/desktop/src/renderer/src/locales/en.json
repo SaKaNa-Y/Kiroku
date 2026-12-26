@@ -35,6 +35,9 @@
     "permissionsHint": "Management alone changes no files. Sync never pushes commits to a remote.",
     "archiveCommit": "Archive commit",
     "verifyRemote": "Ask GitHub about push destination visibility at startup, on wake, when granting private access and during sync",
+    "evaluate": "Archive verified records now",
+    "evaluateHint": "Check all committed records against saved public merges. Eligible folders move in a separate local commit.",
+    "noArchive": "No records qualified. Check the merge revision, case results and open steps.",
     "grant": {
       "archive": "Archive verified records after a status commit. Move folders, update links and commit separately.",
       "read": "Check linked pull requests and issues on GitHub",

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { destinationScope, gitSnapshotStore, type GitHost } from '@kiroku/records/git'
+import { archiveBase, destinationScope, gitSnapshotStore, type GitHost } from '@kiroku/records/git'
 import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
 import type { SyncRequest, SyncState } from '../shared/sync'
 import type { ActiveCollection } from './collection'
@@ -322,6 +322,21 @@ export class RecordsSync {
         session.next = undefined
         blocked(state, 'queue')
       }
+    } else if (input.action === 'archive') {
+      if (
+        session.running ||
+        session.pending ||
+        session.archivePlan ||
+        session.archiveDue ||
+        !state.grants.archive ||
+        !state.grants.commit ||
+        !state.grants.read ||
+        !state.grants.write ||
+        state.stage !== 'idle' ||
+        !session.confirmed
+      )
+        throw new Error('access-changed')
+      this.resumeArchive(session, true)
     } else if (input.action === 'start' || input.action === 'retry') {
       if (!session.running && session.archivePlan && input.action === 'retry')
         this.resumeArchive(session)
@@ -351,12 +366,18 @@ export class RecordsSync {
       }
     this.pace(session)
     const result = structuredClone(state)
+    result.canArchive =
+      session.confirmed &&
+      state.grants.archive === true &&
+      !session.pending &&
+      !session.archivePlan &&
+      !session.archiveDue
     if (result.retryAt && session.next) result.retryAt = Math.max(result.retryAt, session.next)
     if (input.action === 'status' && state.stage === 'idle')
       result.reminders = mergeReminders(active, session)
     return result
   }
-  private resumeArchive(session: Session) {
+  private resumeArchive(session: Session, explicit = false) {
     const { state, generation } = session
     state.stage = 'checking'
     const authorize = async () => {
@@ -370,6 +391,18 @@ export class RecordsSync {
     }
     session.running = (async () => {
       if (state.grants.verifyRemote) await this.validateRemote(session, generation)
+      if (explicit) {
+        await authorize()
+        const { head, branch } = await archiveBase(session.path)
+        await authorize()
+        const targets = Object.keys(session.observations).filter(
+          (url) =>
+            session.observations[url].visibility === 'public' &&
+            session.observations[url].entry.state === 'merged',
+        )
+        session.archiveDue = { revision: head, branch, targets }
+        this.save(session)
+      }
       let saved: string | undefined
       if (session.archivePlan) {
         const completed = await checkArchive(session, authorize)
@@ -395,6 +428,7 @@ export class RecordsSync {
       session.rebound = undefined
       session.archiveDue = undefined
       session.archivePlan = undefined
+      state.evaluated = explicit && !saved
       if (saved)
         state.latestChange = { at: Date.now(), checked: 0, changed: 0, archiveCommit: saved }
       state.stage = 'idle'
@@ -489,6 +523,7 @@ export class RecordsSync {
   private start(session: Session, manual: boolean) {
     if (this.closing || session.archivePlan) return
     const { state, generation } = session
+    state.evaluated = undefined
     session.manual = manual
     session.next = undefined
     state.stage = 'checking'

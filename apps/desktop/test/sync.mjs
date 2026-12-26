@@ -214,6 +214,41 @@ export function registerSync(fixture) {
           assert.match(git('show', 'HEAD:calendar/archive/001-cost/record.md'), /\*\*Archive\*\*/)
           assert.equal(git('status', '--porcelain'), initial)
           assert.equal((await lookups()).length, 2)
+          await button('立即归档已验证的记录').click()
+          await page.getByText(/没有符合条件的记录/).waitFor()
+          assert.equal(git('rev-list', '--count', 'HEAD'), '3')
+          await page.keyboard.press('Escape')
+          const file = 'calendar/findings/002-cost/record.md'
+          const original = await readFile(join(path, file), 'utf8')
+          const proof = git('show', 'HEAD:calendar/archive/001-cost/record.md').split(
+            '## 2026-04-08',
+          )[1]
+          await writeFile(
+            join(path, file),
+            original
+              .split('\n')
+              .filter((line) => !line.includes('**Next action**'))
+              .join('\n')
+              .replace('`reference`', '`fix`') +
+              '\n## 2026-04-08' +
+              proof,
+          )
+          git('add', file)
+          git('commit', '-qm', 'Record the retest', '--', file)
+          await button('刷新集合').click()
+          await button('同步活动').click()
+          await button('立即归档已验证的记录').click()
+          await page
+            .locator('.sync-summary')
+            .last()
+            .locator('code')
+            .filter({ hasNotText: git('rev-parse', 'HEAD~1').slice(0, 10) })
+            .first()
+            .waitFor()
+          assert.equal(git('rev-list', '--count', 'HEAD'), '5')
+          assert.match(git('show', 'HEAD:calendar/archive/002-cost/record.md'), /\*\*Archive\*\*/)
+          assert.equal((await lookups()).length, 2)
+          assert.equal(git('status', '--porcelain'), initial)
           return
         }
         assert.equal(await saved.getAttribute('title'), git('rev-parse', 'HEAD'))
