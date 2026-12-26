@@ -566,6 +566,32 @@ async function reader(root: string) {
   return { workspace, viewId, list }
 }
 
+it('revokes the view when the source changes while reading an introduction', async () => {
+  const root = await copy()
+  const { workspace, viewId } = await reader(root)
+  const manifest = join(root, 'records.json')
+  const original = await readFile(manifest, 'utf8')
+  const read = source.readBoundedFile
+  const spy = vi.spyOn(source, 'readBoundedFile').mockImplementation(async (...args) => {
+    if (args[1] === 'calendar/ABOUT.md') {
+      await writeFile(manifest, original.replace('example-workspace', 'replacement'))
+      await writeFile(join(root, args[1]), 'Replacement introduction')
+    }
+    return read(...args)
+  })
+  try {
+    expect(await workspace.refresh('refresh', viewId, silent)).toMatchObject({
+      error: {
+        code: 'IMPORT_FAILED',
+        report: { diagnostics: [{ code: 'SOURCE_CHANGED', field: 'id' }] },
+      },
+    })
+    expect(workspace.current).toBeUndefined()
+  } finally {
+    spy.mockRestore()
+  }
+})
+
 it('opens introduction links only while the verified introduction is current', async () => {
   const root = await copy()
   const path = join(root, 'calendar/ABOUT.md')

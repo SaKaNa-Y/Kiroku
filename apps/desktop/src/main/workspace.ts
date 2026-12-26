@@ -210,6 +210,8 @@ export class Workspace {
         try {
           candidate = await scan()
           await this.readIntroductions(candidate, signal)
+          // Introduction reads can span a branch switch after the scan's final check.
+          await verifySource(candidate)
           if (!refreshing || revision === undefined || !this.watch?.changedSince(revision)) break
           if (attempt)
             throw new ImportFailure(candidate.view.report, { code: 'SOURCE_CHANGED', file: '.' })
