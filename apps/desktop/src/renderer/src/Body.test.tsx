@@ -72,3 +72,29 @@ it('shows escaped code immediately and marks only oversized supported blocks', a
   expect(html.match(/>Copy</g)).toHaveLength(5)
   expect(html.split(large)).toHaveLength(5)
 })
+
+it('anchors heading, paragraph, list, table and code excerpts at their Markdown lines', async () => {
+  const i18n = await createTranslations('en')
+  const text = [
+    '# Notes',
+    '',
+    'An **inline** match',
+    '',
+    '- next step',
+    '',
+    '| Subject |',
+    '| --- |',
+    '| Body |',
+    '',
+    '```js',
+    'const n = 1',
+    '```',
+  ].join('\n')
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <Body text={text} />
+    </I18nextProvider>,
+  )
+  for (const line of [1, 3, 7, 9, 11]) expect(html).toContain('data-search-line="' + line + '"')
+  expect(html).toContain('data-line="5"')
+})

@@ -129,6 +129,30 @@ test('rebuild both levels offline from shared facts without changing the record 
   assert.match(text, /archive\/003-cost\/record.md\) · unresolved\n  - .*\(reference\) · merged/)
 })
 
+test('keep separate observations of the same pull request in each project', async () => {
+  const { reader, paths } = source()
+  paths.set('empty/findings/001-other/record.md', record('reference'))
+  const collection = await readCollection(reader)
+  const files = snapshots(true)
+  const earlier = '2026-04-06T09:08:07Z'
+  files.set(
+    'empty',
+    JSON.stringify({
+      schemaVersion: 1,
+      targets: { [pr]: { state: 'open', isDraft: true, observedAt: earlier } },
+    }),
+  )
+
+  const views = renderOverviews(collection, files, new Set())
+  assert.ok(views.get(page)!.includes(`(${pr}) (reference) · merged at ${date}`))
+  assert.ok(
+    views.get('empty/README.md')!.includes(`(${pr}) (reference) · open draft at ${earlier}`),
+  )
+  const root = views.get('README.md')!
+  assert.match(root, /Travel .*0 open, 1 merged, 1 closed/)
+  assert.match(root, /\[empty\].*1 open, 0 merged, 0 closed/)
+})
+
 test('protect authored, edited, moved and foreign pages', async () => {
   const collection = await readCollection(source().reader)
   const views = renderOverviews(collection, snapshots(true), new Set())

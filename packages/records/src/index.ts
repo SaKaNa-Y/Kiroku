@@ -1,7 +1,7 @@
 export type * from '#src/facts'
 export { parseRecord } from '#src/parser'
 export { displayLinks } from '#src/markdown'
-export { commitIdentity } from '#src/fields'
+export { isDay, commitIdentity } from '#src/fields'
 
 export { resolveInventory } from '#src/inventory'
 export { declaration, validProjectPath, ImportFailure, SourceMismatch } from '#src/declaration'

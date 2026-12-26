@@ -50,12 +50,63 @@ export default memo(function Body({
         remarkPlugins={[remarkGfm, excerpt]}
         components={{
           pre: CodeBlock,
-          h1: ({ node, ...props }) => <h1 {...props} data-heading={node?.position?.start.offset} />,
-          h2: ({ node, ...props }) => <h2 {...props} data-heading={node?.position?.start.offset} />,
-          h3: ({ node, ...props }) => <h3 {...props} data-heading={node?.position?.start.offset} />,
-          h4: ({ node, ...props }) => <h4 {...props} data-heading={node?.position?.start.offset} />,
-          h5: ({ node, ...props }) => <h5 {...props} data-heading={node?.position?.start.offset} />,
-          h6: ({ node, ...props }) => <h6 {...props} data-heading={node?.position?.start.offset} />,
+          h1: ({ node, ...props }) => (
+            <h1
+              {...props}
+              data-search-line={node?.position?.start.line}
+              data-heading={node?.position?.start.offset}
+            />
+          ),
+          h2: ({ node, ...props }) => (
+            <h2
+              {...props}
+              data-search-line={node?.position?.start.line}
+              data-heading={node?.position?.start.offset}
+            />
+          ),
+          h3: ({ node, ...props }) => (
+            <h3
+              {...props}
+              data-search-line={node?.position?.start.line}
+              data-heading={node?.position?.start.offset}
+            />
+          ),
+          h4: ({ node, ...props }) => (
+            <h4
+              {...props}
+              data-search-line={node?.position?.start.line}
+              data-heading={node?.position?.start.offset}
+            />
+          ),
+          h5: ({ node, ...props }) => (
+            <h5
+              {...props}
+              data-search-line={node?.position?.start.line}
+              data-heading={node?.position?.start.offset}
+            />
+          ),
+          h6: ({ node, ...props }) => (
+            <h6
+              {...props}
+              data-search-line={node?.position?.start.line}
+              data-heading={node?.position?.start.offset}
+            />
+          ),
+          p: ({ node, ...props }) => <p {...props} data-search-line={node?.position?.start.line} />,
+          td: ({ node, ...props }) => (
+            <td
+              {...props}
+              data-search-cell={node?.position?.start.offset}
+              data-search-line={node?.position?.start.line}
+            />
+          ),
+          th: ({ node, ...props }) => (
+            <th
+              {...props}
+              data-search-cell={node?.position?.start.offset}
+              data-search-line={node?.position?.start.line}
+            />
+          ),
           li: ({ node, ...props }) => <li {...props} data-line={node?.position?.start.line} />,
           a: ({ node, children }) => {
             const web = webByStart.get(node?.position?.start.offset ?? -1)

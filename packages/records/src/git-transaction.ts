@@ -12,6 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { join } from 'node:path'
+import { decodeGitBlob } from '#src/git-source'
 import { validProjectPath } from '#src/declaration'
 
 export type Change = { path: string; before: string | null; after: string | null }
@@ -176,16 +177,18 @@ export async function commitSnapshots({
       )
         throw new Error('Invalid sync output.')
       seen.add(key)
-      const old =
-        before === null
-          ? ''
-          : '100644 ' +
-            (await git(['hash-object', '--stdin'], before)).toString().trim() +
-            ' 0\t' +
-            path +
-            '\0'
-      for (const read of [candidate, next]) {
-        if (!(await read(['ls-files', '--stage', '-z', '--', path])).equals(Buffer.from(old)))
+      const args = ['ls-files', '--stage', '-z', '--', path]
+      const committed = await candidate(args)
+      // Compare raw entries first so a staged BOM-only edit still blocks the save.
+      if (!committed.equals(await next(args))) throw new Error('A sync output changed in Git.')
+      if (before === null) {
+        if (committed.length) throw new Error('A sync output changed in Git.')
+      } else {
+        const [, blob] = committed.toString().split(' ', 2)
+        if (
+          !committed.equals(Buffer.from('100644 ' + blob + ' 0\t' + path + '\0')) ||
+          decodeGitBlob(await git(['cat-file', 'blob', blob])) !== before
+        )
           throw new Error('A sync output changed in Git.')
       }
       if (!shouldCommit) continue
