@@ -93,7 +93,9 @@ export async function repository(root: string) {
     if (await exists(join(directory, file)))
       throw new Error('Finish the current Git operation first.')
   }
-  const branch = (await git(['symbolic-ref', 'HEAD'])).toString().trim()
+  const branch = new TextDecoder('utf-8', { fatal: true })
+    .decode(await git(['symbolic-ref', 'HEAD']))
+    .replace(/\n$/, '')
   const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).toString().trim()
   if (!branch.startsWith('refs/heads/') || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head))
     throw new Error('Select a local branch.')
@@ -136,10 +138,25 @@ export async function commitSnapshots({ root, base, changes, prepare, verify }: 
     if ((await next(['ls-files', '--unmerged', '-z'])).length)
       throw new Error('Resolve Git conflicts first.')
     await candidate(['read-tree', base.head])
+    const fold = (name: string) => name.normalize('NFD').toLowerCase()
+    const paths = async (run: typeof git) =>
+      new TextDecoder('utf-8', { fatal: true })
+        .decode(await run(['ls-files', '-z']))
+        .split('\0')
+        .filter(Boolean)
+    const occupied = new Set([...(await paths(next)), ...(await paths(candidate))])
     const seen = new Set<string>()
     let entries = ''
     for (const { path, before, after } of changes) {
-      const key = path.normalize('NFD').toLowerCase()
+      const key = fold(path)
+      // update-index silently drops a staged file if it becomes a parent directory.
+      for (const item of occupied) {
+        if (item === path) continue
+        const other = fold(item)
+        if (other === key || key.startsWith(other + '/') || other.startsWith(key + '/'))
+          throw new Error('A sync output overlaps a Git entry.')
+      }
+      occupied.add(path)
       if (
         !validProjectPath(path) ||
         !/(?:^|\/)README\.md$|\/github-status\.json$/.test(path) ||

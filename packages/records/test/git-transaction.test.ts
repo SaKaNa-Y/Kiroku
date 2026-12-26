@@ -10,7 +10,11 @@ async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-git-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim()
   git('init', '-q')
   git('config', 'user.name', 'Calendar')
   git('config', 'user.email', 'calendar@example.test')
@@ -118,4 +122,35 @@ test('reject a different branch at the same commit during the last authorization
   )
   assert.equal(git('rev-parse', 'HEAD'), batch.base.head)
   assert.equal(git('rev-parse', batch.base.branch), batch.base.head)
+})
+
+for (const path of ['calendar', 'calendar/GITHUB-STATUS.json']) {
+  test('protect staged aliases and ancestors: ' + path, async (t) => {
+    const { batch, git } = await fixture(t)
+    git('update-index', '--add', '--cacheinfo', '100644', git('rev-parse', ':note'), path)
+    const before = git('ls-files', '--stage')
+    let prepared = false
+    await assert.rejects(
+      commitSnapshots({
+        ...batch,
+        prepare: async () => {
+          prepared = true
+        },
+      }),
+    )
+    assert.equal(prepared, false)
+    assert.equal(git('ls-files', '--stage'), before)
+    assert.equal(git('rev-parse', 'HEAD'), batch.base.head)
+  })
+}
+test('preserve trailing Unicode spaces in a branch name', async (t) => {
+  const { batch, git, root } = await fixture(t)
+  const branch = batch.base.branch + '\u3000'
+  git('branch', branch.slice(11))
+  git('symbolic-ref', 'HEAD', branch)
+  const base = await repository(root)
+  assert.equal(base.branch, branch)
+  const saved = await commitSnapshots({ ...batch, base })
+  assert.equal(git('rev-parse', batch.base.branch), batch.base.head)
+  assert.equal(git('rev-parse', 'HEAD'), saved)
 })
