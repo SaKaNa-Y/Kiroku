@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
+  archiveBase,
   exposureReport,
   destinationScope,
   gitSnapshotStore,
@@ -23,6 +24,22 @@ type Session = SavedSession & {
   running?: Promise<void>
   controller?: AbortController
   decide?: (approved: boolean) => void
+}
+function canArchive(session: Session) {
+  const { grants, stage } = session.state
+  return (
+    stage === 'idle' &&
+    !session.running &&
+    session.confirmed &&
+    grants.archive === true &&
+    grants.managed &&
+    grants.write &&
+    grants.commit &&
+    grants.read &&
+    !session.pending &&
+    !session.archivePlan &&
+    !session.archiveDue
+  )
 }
 function empty(folder: string): SyncState {
   return {
@@ -360,6 +377,7 @@ export class RecordsSync {
       const { frequency: _next, ...next } = input.grants
       const sameAccess = isDeepStrictEqual(previous, next)
       if (!sameAccess) {
+        state.archiveResult = undefined
         session.observations = {}
         state.archiveNotes = undefined
       }
@@ -418,6 +436,13 @@ export class RecordsSync {
         session.next = undefined
         blocked(state, 'queue')
       }
+    } else if (input.action === 'archive') {
+      if (!canArchive(session)) throw new Error('access-changed')
+      const targets = Object.entries(session.observations)
+        .filter(([, item]) => item.visibility === 'public' && item.entry.state === 'merged')
+        .map(([url]) => url)
+      if (targets.length) this.resumeArchive(session, targets)
+      else state.archiveResult = 'needMerge'
     } else if (input.action === 'start' || input.action === 'retry') {
       if (!session.running && session.archivePlan && input.action === 'retry')
         this.resumeArchive(session)
@@ -459,13 +484,15 @@ export class RecordsSync {
         ? mergeReminders(active, session)
         : undefined
     const result = structuredClone({ ...state, retryAt, retryScheduled, dismissible, reminders })
+    result.canArchive = canArchive(session)
     // A stale toolbar action or pending recovery must not hide a background warning.
     if (state.exposure !== undefined && !result.problems?.some((p) => p.reason === 'exposure'))
       result.problems = [{ reason: 'exposure' }, ...(result.problems ?? [])]
     return result
   }
-  private resumeArchive(session: Session) {
+  private resumeArchive(session: Session, targets?: string[]) {
     const { state, generation } = session
+    state.archiveResult = undefined
     state.stage = 'checking'
     const authorize = async () => {
       await this.authorized(session, generation)
@@ -474,6 +501,13 @@ export class RecordsSync {
     }
     session.running = (async () => {
       if (state.grants.verifyRemote) await this.validateRemote(session, generation)
+      if (targets) {
+        await authorize()
+        const { head, branch } = await archiveBase(session.path)
+        await authorize()
+        session.archiveDue = { revision: head, branch, targets }
+        this.save(session)
+      }
       let saved: string | undefined
       if (session.archivePlan) {
         const completed = await checkArchive(session, authorize)
@@ -498,6 +532,7 @@ export class RecordsSync {
       await authorize()
       session.archiveDue = undefined
       session.archivePlan = undefined
+      state.archiveResult = targets && !saved ? 'noArchive' : undefined
       if (saved)
         state.latestChange = { at: Date.now(), checked: 0, changed: 0, archiveCommit: saved }
       state.stage = 'idle'
@@ -599,6 +634,7 @@ export class RecordsSync {
   private start(session: Session, manual: boolean) {
     if (this.closing || session.archivePlan) return
     const { state, generation } = session
+    state.archiveResult = undefined
     session.manual = manual
     session.next = undefined
     state.stage = 'checking'

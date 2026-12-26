@@ -165,6 +165,7 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
                     setOpen(false)
                     navigate(project, uuid)
                   }}
+                  archive={() => void request({ action: 'archive', viewId })}
                   retry={() => void request({ action: 'retry', viewId })}
                 />
               ) : (

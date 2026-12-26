@@ -221,6 +221,7 @@ export async function destinationScope(root: string, lookup?: Lookup) {
   }
 }
 
+export { repository as archiveBase } from '#src/git-transaction'
 export { inspectSnapshotBatch, inspectArchive } from '#src/git-recovery'
 export { archiveVerified } from '#src/git-archive'
 

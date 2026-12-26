@@ -42,6 +42,10 @@
       "cases": "Still active. Select cases and pass each one on the merge commit.",
       "snapshot": "Still active. The saved status does not match the merge."
     },
+    "evaluate": "Archive verified records now",
+    "evaluateHint": "Check all committed records against saved public merges. Eligible folders move in a separate local commit.",
+    "noArchive": "No records qualified at the last check. Check the merge revision, case results and open steps.",
+    "needMerge": "No verified public merge is available. Sync to check GitHub for merge details.",
     "archiveCommit": "Archive commit",
     "exposureReport": "Possible exposure · {{files}} paths in the index or untracked files · {{history}} paths in local history",
     "exposureLimits": "Kiroku lists up to 20 snapshot, record, overview and relationship paths. It checks names and up to 200 local commits. It cannot confirm private content or publication. Ignored untracked files are excluded.",

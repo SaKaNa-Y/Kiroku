@@ -321,6 +321,7 @@ export function SyncActivity({
   save,
   review,
   retry,
+  archive,
   dismiss,
   navigate,
 }: {
@@ -330,6 +331,7 @@ export function SyncActivity({
   save: (grants: SyncGrants) => void
   review: (action: 'confirm' | 'cancel', id: string) => void
   retry: () => void
+  archive?: () => void
   dismiss: (plan: string) => void
   navigate?: (project: string, uuid: string) => void
 }) {
@@ -438,6 +440,15 @@ export function SyncActivity({
             {t('sync.retry')}
           </Button>
         )}
+      {canSave && state.stage === 'idle' && state.canArchive && archive && (
+        <section className="sync-review">
+          <Button disabled={busy} onClick={archive}>
+            {t('sync.evaluate')}
+          </Button>
+          <small>{t('sync.evaluateHint')}</small>
+          {state.archiveResult && <span role="status">{t(`sync.${state.archiveResult}`)}</span>}
+        </section>
+      )}
       <details className="sync-options" open={!state.grants.read || undefined}>
         <summary>{t('sync.options')}</summary>
         <Access

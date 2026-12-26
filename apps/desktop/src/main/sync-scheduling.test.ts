@@ -23,6 +23,7 @@ vi.mock('@kiroku/records/git', () => ({
   destinationScope: vi.fn(async () => ({ destination: 'no-remote', key: 'local' })),
   exposureReport: vi.fn(async () => ({ files: 3, history: 4, paths: [] })),
   gitSnapshotStore: vi.fn(),
+  archiveBase: async () => ({ head: 'retest', branch: 'refs/heads/main' }),
   archiveVerified: vi.fn(),
   inspectArchive: vi.fn(),
 }))
@@ -187,6 +188,7 @@ async function setup(reference = false) {
       return sync
     },
     queue: new SyncQueue(profile),
+    archive: () => sync.request(active, { viewId, action: 'archive' }),
     archiveGrants: (archive: boolean, privateSources: string[] = []) =>
       sync.request(active, {
         viewId,
@@ -1033,4 +1035,61 @@ it('reconciles the same private destination after an outage without restoring co
   await vi.advanceTimersByTimeAsync(0)
   expect(test.queue.all()[0].pending).toBeUndefined()
   expect((await test.status()).grants.privateSources).toEqual([])
+})
+
+it('asks for a fresh sync when enabling archives clears a saved public merge', async () => {
+  const test = await setup()
+  await test.archiveGrants(false)
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.queue.all()[0].observations[url]?.entry.state).toBe('merged')
+  await test.archiveGrants(true)
+  expect(await test.archive()).toMatchObject({ stage: 'idle', archiveResult: 'needMerge' })
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).archiveResult).toBeUndefined()
+  vi.mocked(archiveVerified).mockResolvedValueOnce(undefined)
+  await test.archive()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(archiveVerified).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 'retest' }))
+  expect(await test.status()).toMatchObject({ stage: 'idle', archiveResult: 'noArchive' })
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+})
+
+it('keeps unrelated read warnings after empty and blocked manual archive checks', async () => {
+  const test = await setup(true)
+  await test.archiveGrants(true)
+  const ref = targetResolver()(issue)
+  if (ref?.kind !== 'issue') throw new Error('Invalid fixture')
+  const privateIssue: SyncResult = {
+    ok: true,
+    input: issue,
+    ref: { ...ref, kind: ref.kind },
+    data: {
+      url: issue,
+      title: 'Dates',
+      state: 'open',
+      visibility: 'private',
+      checkedAt: new Date(),
+      updatedAt: new Date(),
+    },
+  }
+  test.readBatch.mockImplementationOnce(async (_, targets) =>
+    targets.map((target) => (target === issue ? privateIssue : test.merged)),
+  )
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  const { problems } = await test.status()
+  expect(problems).toContainEqual(expect.objectContaining({ url: issue, reason: 'local-only' }))
+  await test.archive()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await test.status()).toMatchObject({ stage: 'idle', archiveResult: 'noArchive', problems })
+  vi.mocked(archiveVerified).mockRejectedValueOnce(new Error('pending edit'))
+  await test.archive()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).problems).toEqual([{ reason: 'archive-blocked' }, ...problems!])
+  expect(test.readBatch).toHaveBeenCalledOnce()
 })
