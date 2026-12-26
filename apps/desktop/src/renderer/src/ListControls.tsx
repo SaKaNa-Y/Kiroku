@@ -43,6 +43,23 @@ export function ListControls({
   const count = extra.filter((k) => state[k].length && !(k === 'outcome' && suspended)).length
   return (
     <div className="list-controls">
+      <input
+        className="project-query"
+        aria-label={t('projectQuery.search')}
+        placeholder={t('projectQuery.search')}
+        value={state.query}
+        onChange={(e) => {
+          const query = e.target.value
+          if (!query.trim()) update({ ...state.before, query, before: undefined, relevance: false })
+          else if (!state.query.trim())
+            update({
+              query,
+              before: { order: state.order, descending: state.descending },
+              relevance: true,
+            })
+          else update({ query })
+        }}
+      />
       <div>
         <select
           aria-label={t('listUI.lifecycle')}
@@ -68,16 +85,24 @@ export function ListControls({
       </div>
       {panel === 'sort' && (
         <div>
+          {state.query.trim() && (
+            <button
+              aria-pressed={state.relevance}
+              onClick={() => update({ ...state.before, relevance: true })}
+            >
+              {t('projectQuery.relevance')}
+            </button>
+          )}
           {(['number', 'date', 'title'] as const).map((order) => (
             <button
               key={order}
-              aria-pressed={order === state.order}
-              onClick={() => update({ order })}
+              aria-pressed={!state.relevance && order === state.order}
+              onClick={() => update({ order, relevance: false })}
             >
               {t(`listUI.${order}`)}
             </button>
           ))}
-          <button onClick={() => update({ descending: !state.descending })}>
+          <button onClick={() => update({ relevance: false, descending: !state.descending })}>
             {state.descending ? t('listUI.desc') : t('listUI.asc')}
           </button>
         </div>

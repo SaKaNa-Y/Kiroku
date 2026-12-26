@@ -1,3 +1,4 @@
+import { Find } from './Find'
 import { rememberPage } from './workPage'
 import { createPortal } from 'react-dom'
 import { PreviewCard } from '@base-ui/react/preview-card'
@@ -10,7 +11,9 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { ListControls } from './ListControls'
-import { defaults, listRows, type ListState } from './recordList'
+import { defaults, type ListState } from './recordList'
+import { Fragment } from 'react'
+import { Excerpts, useProjectSearch } from './ProjectSearch'
 import './reader.css'
 
 const sessions = new Map<string, { state: ListState; choice?: RecordSummary; top: number }>()
@@ -57,12 +60,14 @@ function Detail({
   viewId,
   record,
   fragment,
+  initialPassage,
   follow,
   onDuplicate,
 }: {
   viewId: string
   record: RecordSummary
   fragment?: string
+  initialPassage?: string
   follow: (id: string, fragment?: string) => void
   onDuplicate: (item: DuplicateRecord) => void
 }) {
@@ -100,6 +105,7 @@ function Detail({
           <RecordView
             viewId={snapshot.viewId}
             detail={snapshot.reply.data}
+            initialPassage={initialPassage}
             record={snapshot.record}
             onDuplicate={onDuplicate}
             fragment={fragment}
@@ -115,6 +121,7 @@ function Detail({
 interface ReaderProps {
   connection: string | undefined
   restoreRecord: string | undefined
+  initialPassage?: string
   initialFolder?: Folder
   initialDuplicate?: RecordSummary
   switchProject: (item: DuplicateRecord) => void
@@ -131,6 +138,7 @@ interface ReaderProps {
 export function Reader({
   connection,
   restoreRecord,
+  initialPassage,
   initialFolder,
   initialDuplicate,
   switchProject,
@@ -164,6 +172,7 @@ export function Reader({
     setState(previous?.state ?? defaults(key))
     return previous?.choice
   }
+  const [passage, setPassage] = useState(initialPassage)
   const [fragment, setFragment] = useState<string>()
   const [choice, setSelected] = useState<RecordSummary | undefined>(
     initialDuplicate ?? sessions.get(sessionKey)?.choice,
@@ -251,6 +260,7 @@ export function Reader({
       if (result?.status !== 'ok') return
       const target = result.data.find((item) => item.recordRef === id)
       if (!target) return
+      setPassage(undefined)
       setFragment(heading)
       setSelected(target)
     },
@@ -271,7 +281,7 @@ export function Reader({
   if (selected && choice !== selected) {
     setSelected(selected)
   }
-  const rows = listRows(items, state)
+  const { rows, excerpts, loading, incomplete } = useProjectSearch(items, listedView, state)
   useLayoutEffect(() => {
     const current = sessions.get(sessionKey)
     sessions.set(sessionKey, { state, choice, top: current?.top ?? 0 })
@@ -334,7 +344,9 @@ export function Reader({
     list.addEventListener('scroll', remember)
     return () => list.removeEventListener('scroll', remember)
   }, [compact, selectedId, listVisible, folder])
-  function selectRow(record: RecordSummary, fromList = true) {
+  function selectRow(record: RecordSummary, fromList = true, line?: number) {
+    setPassage(line ? 'line:' + line : undefined)
+    if (line) setSource(false)
     setFragment(undefined)
     if (record !== selected) {
       setSource(false)
@@ -531,7 +543,8 @@ export function Reader({
             update={(patch) => setState({ ...state, ...patch })}
           />
         )}
-        {!result ? (
+        {incomplete && <p role="status">{t('projectQuery.incomplete')}</p>}
+        {!result || loading ? (
           <p role="status">{t('loadingRecords')}</p>
         ) : result.status === 'error' ? (
           <p role="alert">{t('cannotRead')}</p>
@@ -544,7 +557,9 @@ export function Reader({
             key={folder}
             onKeyDown={(event) => {
               if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-              const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+              const buttons = Array.from(
+                event.currentTarget.querySelectorAll('button[aria-current]'),
+              )
               const i = buttons.findIndex((b) => b === event.target)
               if (i < 0) return
               event.preventDefault()
@@ -596,13 +611,22 @@ export function Reader({
               </PreviewCard.Root>
             ) : (
               rows.map((record) => (
-                <Button
-                  key={record.recordRef}
-                  aria-current={selected === record}
-                  onClick={() => selectRow(record)}
-                >
-                  <Row record={record} />
-                </Button>
+                <Fragment key={record.recordRef}>
+                  <Button
+                    key={record.recordRef}
+                    aria-current={selected === record}
+                    onClick={() => selectRow(record)}
+                  >
+                    <Row record={record} />
+                  </Button>
+                  {excerpts.get(record.recordRef)?.length ? (
+                    <Excerpts
+                      key={state.query}
+                      blocks={excerpts.get(record.recordRef)!}
+                      open={(line) => selectRow(record, true, line)}
+                    />
+                  ) : null}
+                </Fragment>
               ))
             )}
           </div>
@@ -620,6 +644,7 @@ export function Reader({
       )}
       <ReadingContext.Provider value={mode}>
         <div className="reading">
+          <Find record={selected} initialPassage={passage} query={state.query} />
           {selected && position < 0 && (
             <div className="list-mismatch" role="status">
               {t('listUI.outside')}{' '}
@@ -630,6 +655,7 @@ export function Reader({
           )}
           {selected ? (
             <Detail
+              initialPassage={passage}
               fragment={fragment}
               follow={follow}
               onDuplicate={(item) => {

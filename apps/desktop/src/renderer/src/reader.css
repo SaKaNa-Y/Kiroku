@@ -544,3 +544,18 @@
   padding: 5px 14px;
   border-bottom: 1px solid var(--line);
 }
+.project-query {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 3px 0 6px;
+}
+.rows .excerpts button {
+  font-size: 12px;
+  padding: 5px 12px;
+  color: inherit;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+}
+.excerpts {
+  margin: 0 6px 12px;
+}

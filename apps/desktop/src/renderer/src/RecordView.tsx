@@ -25,6 +25,7 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
+  initialPassage?: string
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail
@@ -35,6 +36,7 @@ interface Props {
 }
 
 export default function RecordView({
+  initialPassage,
   viewId,
   detail,
   record,
@@ -196,6 +198,32 @@ export default function RecordView({
     jump(target ?? original.current)
   }
 
+  useLayoutEffect(() => {
+    if (!initialPassage || !article.current || fragment) return
+    const line = /^line:(\d+)$/.exec(initialPassage)?.[1]
+    const destination = line
+      ? original.current?.querySelector<HTMLElement>(
+          `[data-search-line="${line}"],[data-line="${line}"]`,
+        )
+      : Array.from(
+          article.current.querySelectorAll<HTMLElement>(
+            '.record-sections p, .record-sections summary, .prose li, .prose p, .record-status span',
+          ),
+        ).find((el) => el.textContent.includes(initialPassage))
+    if (!destination) return
+    for (
+      let parent = destination.closest('details');
+      parent;
+      parent = parent.parentElement?.closest('details') ?? null
+    )
+      parent.open = true
+    destination.dataset.passage = 'true'
+    destination.scrollIntoView({ block: 'center' })
+    return () => {
+      delete destination.dataset.passage
+    }
+  }, [initialPassage, fragment, detail.recordRef])
+
   const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
     <header className="record-status">
@@ -294,6 +322,7 @@ export default function RecordView({
         </div>
       )}
       <article
+        data-find-record={record.recordRef}
         onClick={(event) => {
           if (
             focus &&

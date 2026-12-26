@@ -10,6 +10,9 @@ export type Field = keyof typeof fields
 export interface ListState extends Record<Field, string[]> {
   lifecycle: 'active' | 'archived' | 'all'
   order: 'number' | 'date' | 'title'
+  query: string
+  relevance: boolean
+  before?: Pick<ListState, 'order' | 'descending'>
   descending: boolean
 }
 export function defaults(folder: string): ListState {
@@ -20,6 +23,8 @@ export function defaults(folder: string): ListState {
     indicators: [],
     outcome: [],
     order: 'number',
+    query: '',
+    relevance: false,
     descending: true,
   }
 }

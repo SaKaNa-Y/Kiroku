@@ -1,0 +1,51 @@
+.record-find:not([hidden]) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 12px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.record-find > input,
+.record-find > span {
+  min-width: 0;
+  flex: 1;
+  padding: 4px;
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.record-find small {
+  white-space: nowrap;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.record-find button {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border-radius: 5px;
+}
+.record-find button:not(:disabled):hover {
+  background: var(--plate);
+}
+.record-find button:disabled {
+  opacity: 0.45;
+}
+::highlight(kiroku-match) {
+  background-color: #ffe683;
+  color: #231905;
+}
+::highlight(kiroku-current) {
+  background-color: #ffae52;
+  color: #1c1305;
+}
+.reading article [data-passage] {
+  outline: 1px solid var(--sub);
+  outline-offset: 3px;
+}
