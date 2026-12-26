@@ -1,4 +1,5 @@
-import { DatabaseSync } from 'node:sqlite'
+import { SQLiteSyncStorage } from '@kiroku/records/sync/sqlite'
+import * as z from 'zod/mini'
 import { join } from 'node:path'
 import { syncGrants, type SyncState } from '../shared/sync'
 import type { SnapshotChange, SnapshotEntry } from '@kiroku/records/sync'
@@ -44,36 +45,63 @@ export interface SavedSession {
   manual: boolean
 }
 
-// Keep the queue out of the disposable reader cache and out of Records.
-export class SyncQueue {
-  private db?: DatabaseSync
-  constructor(private readonly profile: string) {}
-  private open() {
-    if (this.db) return this.db
-    const db = new DatabaseSync(join(this.profile, 'sync.sqlite'), { allowExtension: false })
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS sessions (connection TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT',
-    )
-    this.db = db
-    return db
+const count = z.int().check(z.minimum(0))
+const entry = z.object({ state: z.string(), observedAt: z.string() })
+const observations = z.record(
+  z.string(),
+  z.object({
+    entry,
+    visibility: z.enum(['public', 'private', 'internal']),
+    retained: z.optional(z.array(z.tuple([z.string(), entry]))),
+  }),
+)
+const session = z.object({
+  connection: z.string(),
+  path: z.string(),
+  identity: z.string(),
+  account: z.string(),
+  sourceId: z.string(),
+  generation: z.string(),
+  attempts: count,
+  manual: z.boolean(),
+  confirmed: z.boolean(),
+  next: z.optional(count),
+  state: z.object({
+    stage: z.enum(['idle', 'checking', 'saving', 'preview', 'blocked', 'failed', 'waiting']),
+    grants: syncGrants,
+    pending: count,
+    retryAt: z.optional(count),
+  }),
+  observations,
+  unsaved: z.optional(z.object({ baseline: z.string(), results: observations })),
+  pending: z.optional(
+    z.object({
+      publicResults: z.optional(observations),
+      head: z.string(),
+      branch: z.string(),
+      commit: z.optional(z.string()),
+      changes: z.array(
+        z.object({
+          path: z.string(),
+          projectId: z.string(),
+          before: z.nullable(z.string()),
+          after: z.nullable(z.string()),
+          targets: z.array(z.string()),
+        }),
+      ),
+    }),
+  ),
+})
+export class SyncQueue extends SQLiteSyncStorage<SavedSession> {
+  constructor(profile: string) {
+    super(join(profile, 'sync.sqlite'), (data) => {
+      session.parse(data)
+      const saved = data as SavedSession
+      saved.state.preview = undefined
+      return saved
+    })
   }
-  all() {
-    return this.open()
-      .prepare('SELECT data FROM sessions')
-      .all()
-      .map((row) => {
-        const saved: SavedSession = JSON.parse(String(row.data))
-        saved.state.grants = syncGrants.parse(saved.state.grants)
-        return saved
-      })
-  }
-  put(saved: SavedSession) {
-    const data = JSON.stringify({ ...saved, state: { ...saved.state, preview: undefined } })
-    this.open()
-      .prepare('INSERT OR REPLACE INTO sessions(connection,data) VALUES (?,?)')
-      .run(saved.connection, data)
-  }
-  remove(connection: string) {
-    this.open().prepare('DELETE FROM sessions WHERE connection=?').run(connection)
+  override put(saved: SavedSession) {
+    super.put({ ...saved, state: { ...saved.state, preview: undefined } })
   }
 }

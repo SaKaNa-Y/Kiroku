@@ -11,7 +11,13 @@ import {
   gitSnapshotStore,
   type GitHost,
 } from '@kiroku/records/git'
-import { acquireSyncLock, runSync, syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
+import {
+  journalWrites,
+  acquireSyncLock,
+  runSync,
+  syncSnapshots,
+  type SnapshotPreview,
+} from '@kiroku/records/sync'
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-round-')))
@@ -458,3 +464,36 @@ for (const archive of [true, false])
     assert.deepEqual(result.commits, [{ type: 'status', sha: git('rev-parse', 'HEAD') }])
     assert.equal(git('rev-list', '--count', 'HEAD'), '2')
   })
+
+test('a one-off run records only the write and retains it on interruption', async (t) => {
+  const { host, client } = await fixture(t)
+  type Row = import('@kiroku/records/sync').PendingWrite & { connection: string }
+  const rows = new Map<string, Row>()
+  const storage: import('@kiroku/records/sync').SyncStorage<Row> = {
+    all: () => [...rows.values()],
+    put(row) {
+      rows.set(row.connection, row)
+    },
+    remove(id) {
+      rows.delete(id)
+    },
+  }
+  const run = (allow: boolean) =>
+    runSync({ host: journalWrites(host, storage, 'local'), client, confirm: async () => allow })
+  assert.equal((await run(false)).status, 'cancelled')
+  assert.equal(rows.size, 0)
+  host.apply = async () => {
+    throw new Error('interrupted')
+  }
+  assert.equal((await run(true)).status, 'failed')
+  const pending = rows.get('local')!
+  assert.deepEqual(Object.keys(pending).sort(), [
+    'branch',
+    'changes',
+    'commit',
+    'connection',
+    'head',
+  ])
+  assert.equal((await run(true)).status, 'failed')
+  assert.equal(rows.get('local'), pending)
+})
