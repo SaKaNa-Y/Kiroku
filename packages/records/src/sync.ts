@@ -74,6 +74,7 @@ export interface SnapshotPreview {
 }
 
 interface Options {
+  background?: boolean
   /** Explicit one-shot requests for missing merge revisions on active PRs. */
   completeMerge?: ReadonlySet<string>
   /** Explicit repair only. The host must preserve the exact bytes outside Records or reject. */
@@ -96,7 +97,12 @@ function permitted(state: SnapshotState, url: string, visibility: Visibility) {
   )
 }
 
-function projectsOf(state: SnapshotState, problems: Problem[], rebuild?: string) {
+function projectsOf(
+  state: SnapshotState,
+  problems: Problem[],
+  rebuild?: string,
+  background = false,
+) {
   const paths = new Map(state.projects.map((p) => [p.projectId, p.path]))
   return state.inventory.projects.flatMap((project) => {
     const { projectId, records } = project
@@ -126,7 +132,11 @@ function projectsOf(state: SnapshotState, problems: Problem[], rebuild?: string)
       state.report.diagnostics.some((d) => !d.projectId || d.projectId === projectId)
     if (rebuild !== undefined) {
       problems.push({ projectId, reason: 'history-may-be-lost' })
-      const selected = new Set(active.targets.map((t) => targetUrl(t.ref)))
+      const selected = new Set(
+        active.targets
+          .filter((t) => !background || t.waits.length > 0)
+          .map((t) => targetUrl(t.ref)),
+      )
       for (const { ref } of all.targets)
         if (!selected.has(targetUrl(ref)))
           problems.push({ projectId, url: targetUrl(ref), reason: 'archive-only' })
@@ -139,7 +149,11 @@ function projectsOf(state: SnapshotState, problems: Problem[], rebuild?: string)
         path: path + '/' + snapshotName,
         uncertain,
         entries: file.targets,
-        active: new Set(active.targets.map((t) => targetUrl(t.ref))),
+        active: new Set(
+          active.targets
+            .filter((t) => !background || t.waits.length > 0)
+            .map((t) => targetUrl(t.ref)),
+        ),
         retained: new Set(all.targets.map((t) => targetUrl(t.ref))),
       },
     ]
@@ -161,7 +175,7 @@ function mergeSources(state: SnapshotState, projects: Project[], url: string) {
 
 async function plan(state: SnapshotState, options: Options, results: Map<string, SyncResult>) {
   const problems: Problem[] = []
-  const projects = projectsOf(state, problems, options.rebuild?.projectId)
+  const projects = projectsOf(state, problems, options.rebuild?.projectId, options.background)
   const active = new Set(projects.flatMap((p) => [...p.active]))
   const updates = new Map<string, Observation>()
   const conflicts = new Map<string, ReturnType<typeof mergeConflict>>()

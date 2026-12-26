@@ -5,8 +5,13 @@ import { Button } from '@base-ui/react/button'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const number = new Intl.NumberFormat()
+function useFormats() {
+  const { i18n } = useTranslation()
+  return {
+    date: new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium', timeStyle: 'short' }),
+    number: new Intl.NumberFormat(i18n.language),
+  }
+}
 const schedules = ['off', 'auto', '5', '15', '30', '60'] as const
 
 function Access({
@@ -115,6 +120,7 @@ function Access({
 
 function Summary({ title, summary }: { title: string; summary?: SyncSummary }) {
   const { t } = useTranslation()
+  const { date, number } = useFormats()
   return (
     <section className="sync-summary">
       <b>{title}</b>
@@ -274,6 +280,7 @@ export function SyncActivity({
   retry: () => void
 }) {
   const { t } = useTranslation()
+  const { date, number } = useFormats()
   const canSave = state.grants.managed && state.grants.write && state.grants.read
   return (
     <>

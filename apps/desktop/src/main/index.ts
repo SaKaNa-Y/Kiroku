@@ -254,6 +254,7 @@ else
                 : 'Kiroku could not save your GitHub account status. It may reconnect on restart. Quit anyway?',
             })
             if (choice !== 1) {
+              sync.resume()
               quitting = false
               return
             }

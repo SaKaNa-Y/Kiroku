@@ -61,6 +61,7 @@ export class Accounts {
   private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
   private readonly activity = new Map<number, AbortController>()
+  private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -342,10 +343,14 @@ export class Accounts {
 
   // Main process only. A caller must authorize the repository before requesting a status.
   async readStatus(version: string, target: string): Promise<SyncResult | undefined> {
-    return (await this.readBatch(version, [target]))?.[0]
+    return (await this.readBatch(version, [target], false))?.[0]
   }
 
-  async readBatch(version: string, targets: readonly string[]): Promise<SyncResult[] | undefined> {
+  async readBatch(
+    version: string,
+    targets: readonly string[],
+    shared = true,
+  ): Promise<SyncResult[] | undefined> {
     const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     let row = await find()
     if (!row || row.info.state !== 'connected') return
@@ -363,7 +368,11 @@ export class Accounts {
     this.activity.set(id, controller)
     let result: SyncResult[]
     try {
-      result = await createGitHubSync({ provider: client.provider }).fetch(targets, {
+      const reader =
+        (shared ? this.readers.get(client) : undefined) ??
+        createGitHubSync({ provider: client.provider })
+      if (shared) this.readers.set(client, reader)
+      result = await reader.fetch(targets, {
         signal: controller.signal,
       })
     } catch (error) {

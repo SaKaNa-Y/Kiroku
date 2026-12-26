@@ -43,6 +43,7 @@ function period(session: Session) {
 export class RecordsSync {
   private readonly sessions = new Map<string, Session>()
   private readonly queue: SyncQueue
+  private closing = false
   private timer?: ReturnType<typeof setInterval>
   constructor(
     profile: string,
@@ -61,17 +62,30 @@ export class RecordsSync {
     } catch {
       return
     }
+    this.resume()
+  }
+  resume() {
+    this.closing = false
+    clearInterval(this.timer)
     this.timer = setInterval(() => this.tick(), 5000)
     this.timer.unref()
   }
   private tick() {
+    if (this.closing) return
     for (const session of this.sessions.values()) {
-      if (session.running || session.pending || !session.next || session.next > Date.now()) continue
+      if (
+        session.running ||
+        session.pending ||
+        !session.next ||
+        Math.max(session.next, session.state.retryAt ?? 0) > Date.now()
+      )
+        continue
       if (session.state.stage === 'idle' || session.state.stage === 'waiting')
         this.start(session, false)
     }
   }
   async drain() {
+    this.closing = true
     clearInterval(this.timer)
     for (const session of this.sessions.values()) session.decide?.(false)
     await Promise.allSettled([...this.sessions.values()].map((session) => session.running))
@@ -114,7 +128,7 @@ export class RecordsSync {
   async request(active: ActiveCollection, input: SyncRequest): Promise<SyncState> {
     const { view, root } = active
     const id = view.connectionId
-    if (input.viewId !== view.viewId || !id) throw new Error('access-changed')
+    if (this.closing || input.viewId !== view.viewId || !id) throw new Error('access-changed')
     const account = await this.account()
     let session = this.sessions.get(id)
     if (
@@ -155,8 +169,10 @@ export class RecordsSync {
       }
       session.generation = randomUUID()
       session.decide?.(false)
+      const { frequency: _old, ...previous } = state.grants
+      const { frequency: _next, ...next } = input.grants
+      if (!isDeepStrictEqual(previous, next)) session.observations = {}
       state.grants = input.grants
-      session.observations = {}
       state.problems = []
       state.preview = undefined
       state.stage = 'idle'
@@ -189,6 +205,7 @@ export class RecordsSync {
     return structuredClone(state)
   }
   private start(session: Session, manual: boolean) {
+    if (this.closing) return
     const { state, generation } = session
     session.manual = manual
     session.next = undefined
@@ -275,6 +292,7 @@ export class RecordsSync {
     }
     let prior: SnapshotPreview | undefined
     const result = await syncSnapshots({
+      background: !session.manual,
       store: gitSnapshotStore(host),
       client: {
         fetch: async (targets) => {
@@ -291,6 +309,7 @@ export class RecordsSync {
       },
       confirm: async (preview) => {
         await authorize()
+        if (this.closing) return false
         const previous = prior
         prior = preview
         state.stage = 'preview'
@@ -313,7 +332,11 @@ export class RecordsSync {
     })
     if (session.generation !== generation) return
     const summary = { at: Date.now(), checked: state.checked ?? 0, changed, commit }
-    if (session.manual) state.latestManual = summary
+    if (this.closing && result.status === 'cancelled') {
+      blocked(state, 'conflict')
+      return
+    }
+    if (session.manual && result.status !== 'cancelled') state.latestManual = summary
     if (changed) state.latestChange = summary
     state.pending = 0
     state.stage = 'idle'
