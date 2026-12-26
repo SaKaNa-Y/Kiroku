@@ -1,3 +1,4 @@
+import type { AccountRequest, AccountResult } from './accounts'
 import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
 import type { Outline } from './records/outline'
@@ -20,6 +21,7 @@ export type GitHubCliHint =
   | { kind: 'unavailable' }
 
 export interface GitHubApi {
+  githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
 }
 
@@ -136,6 +138,7 @@ export type ImportRequest = { importId: string }
 type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
+  githubAccounts: 'kiroku:github-accounts',
   getGitHubCliHint: 'kiroku:github-cli-hint',
   calendarExample: 'kiroku:calendar-example',
   listConnections: 'kiroku:list-connections',
@@ -174,6 +177,7 @@ export interface ImportApi {
 }
 
 export interface Requests extends ReaderApi {
+  githubAccounts: GitHubApi['githubAccounts']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>
   calendarExample(input: ImportRequest & { action: ExampleAction }): Promise<ExampleResult>
   listConnections(input: Record<string, never>): Promise<Result<ConnectionList, CommonError>>

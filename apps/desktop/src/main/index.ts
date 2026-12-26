@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import '@kiroku/github-sync'
+import { Accounts } from './accounts'
 import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
 import { app, screen, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
@@ -37,6 +37,7 @@ app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'Crashpad'))
 app.setAppLogsPath(join(profile, 'Logs'))
 
+const accounts = new Accounts(profile)
 const layout = new LayoutStore(profile)
 let saveWindow: (() => void) | undefined
 const preferences = new Preferences(profile)
@@ -139,6 +140,7 @@ function createWindow() {
     diagnostics,
     new Calendar(workspace, connections, homedir(), choose, (path) => shell.showItemInFolder(path)),
     () => hasActivation(contents),
+    accounts,
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     diagnostics.observeWatch(failed)
