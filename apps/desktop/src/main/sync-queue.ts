@@ -11,6 +11,7 @@ export interface SavedSession {
   sourceId: string
   destinationKey?: string
   proof?: string
+  wasPrivate?: boolean
   state: SyncState
   confirmed: boolean
   rebound?: boolean

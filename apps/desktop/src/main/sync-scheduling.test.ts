@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseRecord, resolveInventory } from '@kiroku/records'
-import { gitSnapshotStore } from '@kiroku/records/git'
+import { destinationScope, gitSnapshotStore } from '@kiroku/records/git'
 import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import type { SyncGrants } from '../shared/sync'
 import type { ActiveCollection } from './collection'
@@ -12,7 +12,7 @@ import { RecordsSync } from './sync'
 
 vi.mock('./source', () => ({ verifyRoot: async () => {} }))
 vi.mock('@kiroku/records/git', () => ({
-  destinationScope: async () => ({ destination: 'no-remote', key: 'local' }),
+  destinationScope: vi.fn(async () => ({ destination: 'no-remote', key: 'local' })),
   gitSnapshotStore: vi.fn(),
 }))
 
@@ -117,7 +117,7 @@ async function setup() {
     await sync.drain()
     await rm(profile, { recursive: true, force: true })
   })
-  const configure = (frequency: SyncGrants['frequency']) =>
+  const configure = (frequency: SyncGrants['frequency'], overrides: Partial<SyncGrants> = {}) =>
     sync.request(active, {
       viewId,
       action: 'configure',
@@ -128,6 +128,7 @@ async function setup() {
         commit: false,
         frequency,
         privateSources: [],
+        ...overrides,
       },
     })
   const status = () => sync.request(active, { viewId, action: 'status' })
@@ -283,4 +284,39 @@ it('keeps a private merge reminder local without permission to save its status',
   expect(response.problems).toContainEqual(expect.objectContaining({ reason: 'local-only' }))
   expect(response.reminders).toMatchObject([{ title: 'Date label', closed: false }])
   expect(response.latestChange).toBeUndefined()
+})
+
+it('removes private sources when read permission is revoked without another lookup', async () => {
+  const { configure, readBatch, start, decide } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  const sources = ['https://github.com/example/calendar']
+  expect((await configure('5', { privateSources: sources })).grants.privateSources).toEqual(sources)
+  const state = await configure('off', { read: false, privateSources: sources })
+  expect(state.grants.privateSources).toEqual([])
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+})
+it('pauses writes on a private to public change even after a failed visibility check', async () => {
+  const { configure, start, status, decide } = await setup()
+  await configure('off', { verifyRemote: true })
+  const scope = vi.mocked(destinationScope)
+  onTestFinished(() => {
+    scope.mockResolvedValue({ key: 'local', destination: 'no-remote', proof: undefined })
+  })
+  scope.mockResolvedValue({ key: 'remote', destination: 'private', proof: '[123]' })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  scope.mockResolvedValue({ key: 'remote', destination: 'unknown', proof: undefined })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  scope.mockResolvedValue({ key: 'remote', destination: 'public', proof: undefined })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await status()).toMatchObject({
+    grants: { write: false },
+    problems: [{ reason: 'exposure' }],
+  })
 })

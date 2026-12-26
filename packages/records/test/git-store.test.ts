@@ -197,7 +197,7 @@ test('verify all effective push URLs and withhold private approval on a partial 
   assert.equal((await destinationScope(root, lookup)).destination, 'no-remote')
   git('remote', 'add', 'origin', 'git@github.com:example/Calendar.git')
   assert.equal((await destinationScope(root)).destination, 'unknown')
-  assert.deepEqual(calls, [])
+  assert.equal(calls.length, 0)
   const one = await destinationScope(root, lookup)
   assert.equal(one.destination, 'private')
   assert.deepEqual(calls, ['example/calendar'])

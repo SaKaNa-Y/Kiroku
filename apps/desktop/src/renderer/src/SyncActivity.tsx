@@ -29,7 +29,12 @@ function Access({
   const [grants, setGrants] = useState(state.grants)
   const [sources, setSources] = useState(grants.privateSources.join('\n'))
   const privateAllowed = state.destination === 'no-remote' || state.destination === 'private'
-  const permitPrivate = privateAllowed && grants.managed && grants.write
+  const permitPrivate =
+    privateAllowed &&
+    grants.managed &&
+    grants.write &&
+    grants.read &&
+    (state.destination === 'no-remote' || grants.verifyRemote)
   const privateSources = permitPrivate
     ? [...new Set(sources.trim().split(/\s+/).filter(Boolean))]
     : []
@@ -42,7 +47,10 @@ function Access({
       setSources('')
     }
     if (!next.read || !next.managed) next.frequency = 'off'
-    if (!next.read || !next.write) next.verifyRemote = false
+    if (!next.read || !next.write) {
+      next.verifyRemote = false
+      setSources('')
+    }
     if (!next.commit || !next.read) next.archive = false
     setGrants(next)
   }

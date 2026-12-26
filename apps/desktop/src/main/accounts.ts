@@ -354,8 +354,9 @@ export class Accounts {
   async destination(version: string, repo: string) {
     const row = this.rows.find((item) => item.info.version === version)
     if (!row || row.info.state !== 'connected') return
+    if (!this.clients.has(row.info.id)) await this.recheck(version)
     const client = this.clients.get(row.info.id)
-    if (!client || client.isPaused()) return
+    if (!client || client.isPaused() || !this.rows.includes(row)) return
     const result = await repositoryVisibility(client.provider, repo).catch(() => undefined)
     if (this.rows.includes(row) && this.clients.get(row.info.id) === client && !client.isPaused())
       return result
