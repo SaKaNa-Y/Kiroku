@@ -40,13 +40,23 @@ export type TargetRef = ResolvedThreadRef & { forge: 'github'; kind: 'pull_reque
 
 type Observation = Pick<Thread, 'title' | 'updatedAt' | 'closedAt'> & {
   url: string
+  /** Missing visibility must never be treated as public. */
+  visibility?: 'public' | 'private' | 'internal'
   /** Time of the successful read, independent of the last GitHub edit. */
   checkedAt: Date
 }
 
 type PullData = Observation &
-  Pick<Thread, 'isDraft' | 'mergedAt'> & { state: 'open' | 'closed' | 'merged' }
-type IssueData = Observation & { state: 'open' | 'closed'; isDraft?: never; mergedAt?: never }
+  Pick<Thread, 'isDraft' | 'mergedAt'> & {
+    state: 'open' | 'closed' | 'merged'
+    mergeCommit?: string
+  }
+type IssueData = Observation & {
+  state: 'open' | 'closed'
+  isDraft?: never
+  mergedAt?: never
+  mergeCommit?: never
+}
 export type SyncData = PullData | IssueData
 
 export type SyncError = ForgeWarning & {

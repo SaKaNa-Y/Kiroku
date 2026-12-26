@@ -47,6 +47,15 @@ export function selectGitHubTargets(
   resolve: (url: string) => TargetRef | null,
   confirmedMerges: readonly TargetRef[] = [],
 ) {
+  return collectTargets(inventory, resolve, false, confirmedMerges)
+}
+
+export function collectTargets(
+  inventory: ReturnType<typeof resolveInventory>,
+  resolve: (url: string) => TargetRef | null,
+  includeArchives: boolean,
+  confirmedMerges: readonly TargetRef[] = [],
+) {
   const merged = new Set(confirmedMerges.filter((ref) => ref.kind === 'pull_request').map(key))
   const targets = new Map<string, Target>()
   const unresolved: (Origin & {
@@ -65,7 +74,7 @@ export function selectGitHubTargets(
 
   for (const { projectId, records } of inventory.projects) {
     for (const record of records) {
-      if (record.directory === 'archive') continue
+      if (!includeArchives && record.directory === 'archive') continue
       const origin = { projectId, recordRef: record.recordRef }
       const fixes = new Map<string, TargetRef | null>()
       for (const { target, role, at } of record.deliveries) {
@@ -75,6 +84,7 @@ export function selectGitHubTargets(
         const ref = resolve(link.url)
         if (role === 'fix' && link.pull) fixes.set(link.id, ref)
         if (ref) include(ref)?.deliveries.push({ ...origin, at, role })
+        else if (includeArchives) unresolved.push({ ...origin, at, reason: 'unavailable-target' })
       }
       for (const action of record.nextActions) {
         if (action.when !== 'after-merge') continue

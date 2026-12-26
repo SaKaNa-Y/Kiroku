@@ -60,8 +60,8 @@ test('reads only status fields for canonical targets through one JSON request', 
   assert.deepEqual(
     query.replace(/\s+/g, ' '),
     'query Status($owner0: String!, $name0: String!, $number0: Int!, $owner1: String!, $name1: String!, $number1: Int!) { ' +
-      't0: repository(owner: $owner0, name: $name0) { target: pullRequest(number: $number0) { __typename number url title state updatedAt closedAt isDraft mergedAt } } ' +
-      't1: repository(owner: $owner1, name: $name1) { target: issue(number: $number1) { __typename number url title state updatedAt closedAt } } ' +
+      't0: repository(owner: $owner0, name: $name0) { visibility target: pullRequest(number: $number0) { __typename number url title state updatedAt closedAt isDraft mergedAt mergeCommit { oid } } } ' +
+      't1: repository(owner: $owner1, name: $name1) { visibility target: issue(number: $number1) { __typename number url title state updatedAt closedAt } } ' +
       'rateLimit { cost remaining resetAt } }',
   )
   assert.deepEqual(
@@ -77,6 +77,50 @@ test('reads only status fields for canonical targets through one JSON request', 
   assert.deepEqual(report.data.updatedAt, new Date(updatedAt))
   assert.deepEqual(report.data.closedAt, new Date(updatedAt))
   assert.ok(!('isDraft' in report.data) && !('mergedAt' in report.data))
+})
+
+test('attributes visibility to each repository and uses only a confirmed merge commit', async () => {
+  const oid = 'a'.repeat(40)
+  const merged = {
+    ...open,
+    state: 'MERGED',
+    closedAt: updatedAt,
+    mergedAt: updatedAt,
+    isDraft: false,
+    headRefOid: 'b'.repeat(40),
+    potentialMergeCommit: { oid: 'c'.repeat(40) },
+  }
+  const { client } = fixture({
+    data: {
+      t0: { visibility: 'PRIVATE', target: { ...merged, mergeCommit: { oid } } },
+      t1: { visibility: 'PUBLIC', target: closed },
+    },
+  })
+  const [pull, report] = await client.fetch([pr, issue])
+  assert.ok(pull.ok && report.ok)
+  assert.equal(pull.data.visibility, 'private')
+  assert.equal(pull.data.mergeCommit, oid)
+  assert.equal(report.data.visibility, 'public')
+  assert.ok(!('mergeCommit' in report.data))
+
+  for (const mergeCommit of [undefined, null, { oid: 'abcdef' }, { oid: 'z'.repeat(40) }]) {
+    const t0 = { visibility: 'INTERNAL', target: { ...merged, mergeCommit } }
+    const result = await fixture({ data: { t0 } }).client.fetch(pr)
+    assert.ok(result.ok)
+    assert.equal(result.data.visibility, 'internal')
+    assert.ok(!('mergeCommit' in result.data))
+  }
+})
+
+test('keeps unknown visibility unset and ignores merge revisions on unmerged PRs', async () => {
+  for (const visibility of [undefined, null, 'UNKNOWN', 'public']) {
+    for (const patch of [{}, { state: 'CLOSED', closedAt: updatedAt }]) {
+      const target = { ...open, ...patch, mergeCommit: { oid: 'a'.repeat(40) } }
+      const result = await fixture({ data: { t0: { visibility, target } } }).client.fetch(pr)
+      assert.ok(result.ok)
+      assert.ok(!('visibility' in result.data) && !('mergeCommit' in result.data))
+    }
+  }
 })
 
 test('distinguishes merged and closed pull requests', async () => {
@@ -144,6 +188,7 @@ test('rejects unscoped failures, missing aliases and invalid status fields', asy
   ]) {
     const result = await fixture(envelope).client.fetch(pr)
     assert.ok(!result.ok && result.error.code === 'provider_error' && !('data' in result))
+    assert.ok(!('movedTo' in result.error))
   }
   const wrong = await fixture({
     data: { t0: { target: { ...closed, __typename: 'PullRequest' } } },
@@ -151,6 +196,7 @@ test('rejects unscoped failures, missing aliases and invalid status fields', asy
   assert.ok(!wrong.ok)
   const missing = await fixture({ data: { t0: null } }).client.fetch(issue)
   assert.ok(!missing.ok && missing.error.code === 'not_found')
+  assert.ok(!('movedTo' in missing.error))
 })
 
 test('checks HTTP status even for JSON providers returning a complete object', async () => {

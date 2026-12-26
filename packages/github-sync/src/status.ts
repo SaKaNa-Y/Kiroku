@@ -1,6 +1,6 @@
 import { statusProvider } from '#src/gh'
 import type { BaseOptions, ForgeResponse } from 'forges'
-import type { RequestProvider, SyncError, TargetRef, TargetResult } from '#src/index'
+import type { RequestProvider, SyncData, SyncError, TargetRef, TargetResult } from '#src/index'
 
 type Outcome = TargetResult & { ref: TargetRef }
 
@@ -20,8 +20,9 @@ function statusQuery(targets: readonly TargetRef[]) {
   const fields = targets.map((ref, i) => {
     const pull = ref.kind === 'pull_request'
     return `t${i}: repository(owner: $owner${i}, name: $name${i}) {
+      visibility
       target: ${pull ? 'pullRequest' : 'issue'}(number: $number${i}) {
-        __typename number url title state updatedAt closedAt ${pull ? 'isDraft mergedAt' : ''}
+        __typename number url title state updatedAt closedAt ${pull ? 'isDraft mergedAt mergeCommit { oid }' : ''}
       }
     }`
   })
@@ -76,9 +77,23 @@ function failure(type: unknown, retryAt?: Date): SyncError {
   }
 }
 
-function observation(ref: TargetRef, node: unknown, checkedAt: Date): Outcome {
+function repositoryVisibility(value: unknown): SyncData['visibility'] {
+  switch (value) {
+    case 'PUBLIC':
+      return 'public'
+    case 'PRIVATE':
+      return 'private'
+    case 'INTERNAL':
+      return 'internal'
+  }
+}
+
+function observation(ref: TargetRef, repo: unknown, checkedAt: Date): Outcome {
   const failed = { ref, ok: false, error: invalid() } as const
-  if (node === null) return { ref, ok: false, error: failure('NOT_FOUND') }
+  if (repo === null || (object(repo) && repo.target === null))
+    return { ref, ok: false, error: failure('NOT_FOUND') }
+  if (!object(repo)) return failed
+  const node = repo.target
   if (
     !object(node) ||
     node.number !== Number(ref.number) ||
@@ -91,7 +106,15 @@ function observation(ref: TargetRef, node: unknown, checkedAt: Date): Outcome {
   const updatedAt = timestamp(node.updatedAt)
   const closedAt = timestamp(node.closedAt)
   if (!updatedAt || (node.state === 'OPEN' ? node.closedAt !== null : !closedAt)) return failed
-  const common = { url: node.url, title: node.title, checkedAt, updatedAt, closedAt }
+  const visibility = repositoryVisibility(repo.visibility)
+  const common = {
+    url: node.url,
+    title: node.title,
+    checkedAt,
+    updatedAt,
+    closedAt,
+    ...(visibility && { visibility }),
+  }
   const state = node.state === 'OPEN' ? 'open' : node.state === 'CLOSED' ? 'closed' : undefined
   if (ref.kind === 'issue') {
     if (node.__typename !== 'Issue' || !state) return failed
@@ -104,10 +127,19 @@ function observation(ref: TargetRef, node: unknown, checkedAt: Date): Outcome {
     (node.state === 'MERGED' ? !mergedAt : !state || node.mergedAt !== null)
   )
     return failed
+  const oid = object(node.mergeCommit) ? node.mergeCommit.oid : undefined
   return {
     ok: true,
     ref: { ...ref, kind: 'pull_request' },
-    data: { ...common, state: state ?? 'merged', isDraft: node.isDraft, mergedAt },
+    data: {
+      ...common,
+      state: state ?? 'merged',
+      isDraft: node.isDraft,
+      mergedAt,
+      ...(mergedAt && typeof oid === 'string' && /^[a-f0-9]{40}$/i.test(oid)
+        ? { mergeCommit: oid.toLowerCase() }
+        : {}),
+    },
   }
 }
 
@@ -215,10 +247,6 @@ export async function readStatus(
     const error = failures.get(alias)
     if (error) return { ref, ok: false, error }
     const repo = object(data) ? data[alias] : undefined
-    return observation(
-      ref,
-      object(repo) ? repo.target : repo === null ? null : undefined,
-      checkedAt,
-    )
+    return observation(ref, repo, checkedAt)
   })
 }
