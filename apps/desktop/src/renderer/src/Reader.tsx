@@ -203,7 +203,9 @@ export function Reader({
     return previous?.choice
   }
   const [passage, setPassage] = useState(initialPassage)
-  const [fragment, setFragment] = useState<string>()
+  const [fragment, setFragment] = useState(
+    initialPassage?.startsWith('heading:') ? initialPassage.slice(8) : undefined,
+  )
   const [choice, setSelected] = useState<RecordSummary | undefined>(
     initialDuplicate ?? sessions.get(sessionKey)?.choice,
   )

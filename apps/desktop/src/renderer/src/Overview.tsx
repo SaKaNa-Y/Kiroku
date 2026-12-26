@@ -1,69 +1,14 @@
+import { PreviewLink } from './PreviewLink'
 import { lazy, Suspense, useState, useMemo, useRef, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { EvidenceCitation, EvidencePreview } from '../../shared/bridge'
+import type { EvidenceCitation } from '../../shared/bridge'
 import { useWork, WorkRow, type BoardProps } from './Home'
 import { overviewRows, type Group, type Project, type HomeItem } from './homeItems'
 import { lastRecord } from './workPage'
 const Body = lazy(() => import('./Body'))
-const Preview = lazy(() => import('./Evidence').then((module) => ({ default: module.Preview })))
 const folders = ['records', 'findings', 'improvements', 'explorations', 'archive'] as const
 export type Folder = (typeof folders)[number]
-
-function IntroductionLink({
-  viewId,
-  citation,
-  close,
-}: {
-  viewId: string
-  citation: EvidenceCitation
-  close: () => void
-}) {
-  const { t } = useTranslation()
-  const [preview, setPreview] = useState<EvidencePreview | null>()
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const node = dialog.current!
-    node.showModal()
-    let live = true
-    if (citation.recordRef)
-      void window.kiroku
-        .openEvidence({
-          viewId,
-          recordRef: citation.recordRef,
-          target: { kind: 'citation', citationId: citation.citationId },
-        })
-        .then((reply) => {
-          if (live) setPreview(reply.status === 'ok' ? reply.data : null)
-        })
-
-    return () => {
-      live = false
-      node.close()
-    }
-  }, [viewId, citation])
-  return (
-    <dialog ref={dialog} className="board-dialog" aria-label={citation.name} onCancel={close}>
-      <header className="home-bar">
-        <h2>{citation.name}</h2>
-        <button className="home-control" onClick={close}>
-          {t('close')}
-        </button>
-      </header>
-      <div className="board-document">
-        {!citation.recordRef || preview === null ? (
-          <p role="alert">{t('previewUnavailable')}</p>
-        ) : preview ? (
-          <Suspense fallback={t('loadingRecords')}>
-            <Preview preview={preview} />
-          </Suspense>
-        ) : (
-          t('loadingRecords')
-        )}
-      </div>
-    </dialog>
-  )
-}
 
 function Introduction({ project, viewId }: { project: Project; viewId: string }) {
   const { t } = useTranslation()
@@ -91,7 +36,7 @@ function Introduction({ project, viewId }: { project: Project; viewId: string })
         </button>
       )}
       {citation && (
-        <IntroductionLink viewId={viewId} citation={citation} close={() => choose(undefined)} />
+        <PreviewLink viewId={viewId} citation={citation} close={() => choose(undefined)} />
       )}
     </div>
   )

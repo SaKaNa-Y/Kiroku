@@ -1,3 +1,5 @@
+import { PreviewLink } from './PreviewLink'
+import type { EvidenceCitation, RecordDetail } from '../../shared/bridge'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BoardProps } from './Home'
@@ -6,11 +8,12 @@ const Body = lazy(() => import('./Body'))
 
 function Content({ viewId, recordRef }: { viewId: string; recordRef: string }) {
   const { t } = useTranslation()
-  const [text, setText] = useState<string | null>()
+  const [text, setText] = useState<RecordDetail | null>()
+  const [link, setLink] = useState<EvidenceCitation>()
   useEffect(() => {
     let current = true
     void window.kiroku.getRecord({ viewId, recordRef }).then((result) => {
-      if (current) setText(result.status === 'ok' ? result.data.text : null)
+      if (current) setText(result.status === 'ok' ? result.data : null)
     })
     return () => {
       current = false
@@ -22,7 +25,12 @@ function Content({ viewId, recordRef }: { viewId: string; recordRef: string }) {
     <p role="status">{t('loadingRecords')}</p>
   ) : (
     <Suspense fallback={t('loadingRecords')}>
-      <Body text={text} />
+      <Body
+        text={text.text}
+        citations={text.citations}
+        choose={(item) => setLink({ ...item, recordRef })}
+      />
+      {link && <PreviewLink viewId={viewId} citation={link} close={() => setLink(undefined)} />}
     </Suspense>
   )
 }
@@ -116,7 +124,7 @@ export function WorkPreview({
         </div>
         <div className="board-document" key={item.record.recordRef}>
           {step && <p className="preview-passage">{step}</p>}
-          <Content viewId={viewId} recordRef={item.record.recordRef} />
+          <Content key={item.record.recordRef} viewId={viewId} recordRef={item.record.recordRef} />
         </div>
       </div>
     </dialog>

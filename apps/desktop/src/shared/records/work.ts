@@ -54,7 +54,11 @@ export function workSummary(record: RecordFacts) {
         : {}),
     verification,
     deliveryLinks: record.deliveries.flatMap((d) =>
-      d.links.map((link) => ({ label: link.label, start: link.at.start })),
+      d.links.map((link) => ({
+        label: link.label,
+        start: link.at.start,
+        fragment: link.url.startsWith('#') ? link.url.slice(1) : undefined,
+      })),
     ),
     delivery: reading.implementation.map((i) => i.text).join(' · '),
   }

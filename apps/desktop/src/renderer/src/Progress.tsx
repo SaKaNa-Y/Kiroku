@@ -303,7 +303,9 @@ function ProjectTable({
                 .join('\n'),
               verification:
                 work && 'unknown' in work && work.unknown === 'target'
-                  ? t('targetUnknown')
+                  ? [t('targetUnknown'), work.verification === '—' ? '' : work.verification]
+                      .filter(Boolean)
+                      .join(' · ')
                   : work && 'unknown' in work && work.unknown === 'cases'
                     ? t('noCases')
                     : work?.verification || t('progressTable.unknown'),
@@ -499,7 +501,13 @@ function ProjectTable({
                                     className="progress-open"
                                     key={link.start}
                                     onClick={() =>
-                                      onOpen(project.projectId, record, 'citation:' + link.start)
+                                      onOpen(
+                                        project.projectId,
+                                        record,
+                                        link.fragment
+                                          ? 'heading:' + link.fragment
+                                          : 'citation:' + link.start,
+                                      )
                                     }
                                   >
                                     {link.label}
