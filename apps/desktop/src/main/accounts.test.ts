@@ -310,3 +310,44 @@ it('respects short rate limits even after restart and clears the deadline on rec
     accounts: [{ ...work, verifiedAt: Date.now() }],
   })
 })
+
+it('updates a renamed PAT profile only for the same numeric account', async () => {
+  const { accounts } = await setup()
+  const api = vi.fn<typeof fetch>()
+  vi.stubGlobal('fetch', api)
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  api.mockResolvedValueOnce(Response.json({ id: 7, login: 'example', name: 'Example Reader' }))
+  const preview = await accounts.run({
+    action: 'verify-token',
+    token: 'github_pat_example',
+    remember: false,
+  })
+  if (preview.kind !== 'preview') throw new Error(preview.kind)
+  expect(await accounts.run({ action: 'list' })).toMatchObject({ accounts: [] })
+  const version = preview.next.version
+  await accounts.run({ action: 'confirm', preview: version })
+  api.mockResolvedValueOnce(
+    Response.json({
+      id: 7,
+      login: 'renamed',
+      name: 'New Name',
+      avatar_url: 'https://avatars.githubusercontent.com/u/7?v=4',
+    }),
+  )
+  const check = { action: 'recheck' as const, version }
+  expect(await accounts.run(check)).toMatchObject({
+    accounts: [
+      {
+        login: 'renamed',
+        name: 'New Name',
+        avatarUrl: 'https://avatars.githubusercontent.com/u/7?v=4',
+      },
+    ],
+  })
+  api.mockResolvedValueOnce(Response.json({ id: 8, login: 'other', name: 'Other' }))
+  expect(await accounts.run(check)).toMatchObject({
+    accounts: [{ state: 'paused', login: 'renamed', name: 'New Name' }],
+  })
+})

@@ -53,7 +53,10 @@
     "service": "GitHub is temporarily unavailable. Try again later.",
     "denied": "GitHub denied this request. Check your permissions.",
     "limit": "GitHub rate limit reached. Retry after {{time}}.",
-    "verified": "Last verified {{time}}"
+    "verified": "Last verified {{time}}",
+    "manage": "Manage account",
+    "profile": "View GitHub profile",
+    "linkFailed": "Could not open the GitHub profile."
   },
   "tokenForm": {
     "label": "Personal access token",

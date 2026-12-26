@@ -1,11 +1,38 @@
+import { Popover } from '@base-ui/react/popover'
 import { useGitHub } from './GitHubProvider'
 import { Dialog } from '@base-ui/react/dialog'
-import { useState } from 'react'
+import { createContext, useContext, type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../../shared/accounts'
 import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
-export function GitHubSettings() {
+// Launch, header and sidebar can render separate Settings triggers.
+const SettingsContext = createContext<[boolean, (open: boolean) => void] | null>(null)
+export function SettingsScope({ children }: { children: ReactNode }) {
+  const state = useState(false)
+  return <SettingsContext.Provider value={state}>{children}</SettingsContext.Provider>
+}
+export function useSettingsDialog() {
+  const value = useContext(SettingsContext)
+  if (!value) throw new Error('Missing Settings scope')
+  return value
+}
+
+function Avatar({ login }: { login: string }) {
+  const { avatar } = useGitHub()
+  const [failed, fail] = useState<string>()
+  return (
+    <span className="gh-avatar" aria-hidden>
+      {avatar && failed !== avatar ? (
+        <img src={avatar} alt="" onError={() => fail(avatar)} />
+      ) : (
+        login[0]?.toUpperCase()
+      )}
+    </span>
+  )
+}
+
+export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
   const { t } = useTranslation()
   const {
     account,
@@ -71,8 +98,10 @@ export function GitHubSettings() {
         (account ? (
           <>
             <div className="gh-account">
+              <Avatar login={account.login} />
               <div>
                 <strong>@{account.login}</strong>
+                {account.name && account.name !== account.login && <small>{account.name}</small>}
                 <small>
                   {account.method === 'cli' ? t('gh.cli') : t('tokenForm.label')}
                   {account.sessionOnly ? ' · ' + t('gh.session') : ''}
@@ -103,6 +132,20 @@ export function GitHubSettings() {
             {account.state === 'paused' && (
               <p>{account.method === 'cli' ? t('gh.cliPaused') : t('gh.tokenPaused')}</p>
             )}
+            {manage && account.state !== 'removing' && (
+              <button
+                className="gh-link"
+                onClick={async () => {
+                  const result = await requestAccount({
+                    action: 'open-profile',
+                    version: account.version,
+                  })
+                  if (result.kind !== 'opened') setError(t('gh.linkFailed'))
+                }}
+              >
+                {t('gh.profile')} <span className="icon i-lucide-arrow-up-right" aria-hidden />
+              </button>
+            )}
             <div className="gh-actions">
               {account.state === 'removing' ? (
                 <button disabled={busy} onClick={() => remove(account)}>
@@ -110,8 +153,16 @@ export function GitHubSettings() {
                 </button>
               ) : (
                 <>
-                  <button className="gh-change" disabled={busy} onClick={() => setFlow('connect')}>
-                    {account.state === 'connected' ? t('gh.change') : t('gh.reconnect')}
+                  <button
+                    className="gh-change"
+                    disabled={busy}
+                    onClick={manage ?? (() => setFlow('connect'))}
+                  >
+                    {account.state === 'connected'
+                      ? manage
+                        ? t('gh.manage')
+                        : t('gh.change')
+                      : t('gh.reconnect')}
                   </button>
                   {account.state !== 'paused' && (
                     <button
@@ -196,17 +247,17 @@ export function GitHubSettings() {
 }
 
 export function GitHubShortcut() {
+  const [open, setOpen] = useState(false)
   const { account, ready, offline, exhausted } = useGitHub()
+  const [, showSettings] = useSettingsDialog()
   const { t } = useTranslation()
   if (!ready) return null
   return (
-    <Dialog.Root>
-      <Dialog.Trigger className="gh-profile">
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger className="gh-profile">
         {account ? (
           <>
-            <span className="gh-avatar" aria-hidden>
-              {account.login[0]?.toUpperCase()}
-            </span>
+            <Avatar login={account.login} />
             <span title={'@' + account.login}>
               @{account.login}
               {account.state === 'paused' && <small>{t('gh.reconnect')}</small>}
@@ -231,16 +282,25 @@ export function GitHubShortcut() {
         ) : (
           t('gh.connect')
         )}
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="shade" />
-        <Dialog.Popup className="popup preferences" aria-label="GitHub">
-          <Dialog.Close className="close" aria-label={t('close')}>
-            <span className="icon i-lucide-x" aria-hidden />
-          </Dialog.Close>
-          <GitHubSettings />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          className="gh-position"
+        >
+          <Popover.Popup className="gh-details" aria-label="GitHub">
+            <GitHubSettings
+              manage={() => {
+                setOpen(false)
+                showSettings(true)
+              }}
+            />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

@@ -1,3 +1,4 @@
+import { AvatarCache } from './avatar'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -38,6 +39,8 @@ function describe(identity: Verified, method: Account['method']): Binding {
       host: 'github.com',
       id,
       login,
+      ...(identity.name ? { name: identity.name } : {}),
+      ...(identity.avatarUrl ? { avatarUrl: identity.avatarUrl } : {}),
       version: randomUUID(),
       method,
       state: 'connected',
@@ -50,6 +53,7 @@ function describe(identity: Verified, method: Account['method']): Binding {
 }
 
 export class Accounts {
+  private readonly avatars: AvatarCache
   private readonly path: string
   private rows: Binding[] = []
   private loaded = false
@@ -69,6 +73,7 @@ export class Accounts {
     private readonly verify = verifyCliAccount,
     private readonly storage?: TokenStorage,
   ) {
+    this.avatars = new AvatarCache(profile)
     this.path = join(profile, 'github-accounts.json')
   }
 
@@ -146,6 +151,7 @@ export class Accounts {
     }
     try {
       const remaining = this.rows.filter((r) => r !== inactive)
+      await this.avatars.clear()
       if (!row.info.sessionOnly) await this.persist(remaining)
       this.rows = remaining
       return this.list()
@@ -158,6 +164,7 @@ export class Accounts {
     const id = next.info.id
     const current = this.rows[0]
     if (current && current.info.id !== id) return { kind: 'wrong-account' }
+    if (current && current.info.sessionOnly !== next.info.sessionOnly) await this.avatars.clear()
     // Switching to session access must still erase a remembered binding.
     if (!next.info.sessionOnly || (current && !current.info.sessionOnly)) await this.persist([next])
     this.rows = [next]
@@ -169,6 +176,25 @@ export class Accounts {
   async run(input: AccountRequest): Promise<AccountResult> {
     try {
       switch (input.action) {
+        case 'open-profile':
+          // Only the IPC handler can authorize an external navigation.
+          return { kind: 'stale' }
+        case 'avatar': {
+          const row = await this.exclusive(async () => this.rows[0])
+          if (
+            !row ||
+            row.info.version !== input.version ||
+            row.info.state === 'removing' ||
+            !this.rows.includes(row)
+          )
+            return { kind: 'stale' }
+          const mode =
+            row.info.state === 'connected' && row.info.status === 'connected'
+              ? input.mode
+              : 'cached'
+          const image = await this.avatars.get(row.info, mode)
+          return this.rows.includes(row) ? { kind: 'avatar', image } : { kind: 'stale' }
+        }
         case 'list-cli':
           return listCliAccounts()
         case 'list':
@@ -402,6 +428,9 @@ export class Accounts {
           state: 'connected',
           status: 'connected',
           verifiedAt: Date.now(),
+          login: verified.login,
+          name: verified.name,
+          avatarUrl: verified.avatarUrl,
           retryAt: undefined,
         }
         if (!info.sessionOnly) await this.persist([{ ...row, ciphertext, info }])

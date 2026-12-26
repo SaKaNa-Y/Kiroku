@@ -29,7 +29,7 @@ export function registerImports(
   calendar?: Calendar,
   activated: () => Promise<boolean> = async () => false,
   accounts?: Accounts,
-  openTokenForm?: (url: string) => Promise<void>,
+  openExternal?: (url: string) => Promise<void>,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -62,7 +62,7 @@ export function registerImports(
     z.strictObject({ type: z.enum(['classic', 'fine-grained']) }),
     async ({ type }, frame) => {
       if (
-        !openTokenForm ||
+        !openExternal ||
         !(await activated()) ||
         frame.detached ||
         frame !== contents.mainFrame ||
@@ -70,7 +70,7 @@ export function registerImports(
       )
         return fail('ACCESS_DENIED')
       // Only the main process chooses the destination. Never append the submitted token.
-      await openTokenForm(
+      await openExternal(
         type === 'classic'
           ? 'https://github.com/settings/tokens/new?description=Kiroku'
           : 'https://github.com/settings/personal-access-tokens/new?name=Kiroku&issues=read&pull_requests=read',
@@ -78,8 +78,25 @@ export function registerImports(
       return { status: 'ok' as const, data: null }
     },
   )
-  handle('githubAccounts', accountRequest, async (request) => {
+  handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')
+    if (request.action === 'open-profile') {
+      const result = await accounts.run({ action: 'list' })
+      const account = result.kind === 'accounts' ? result.accounts[0] : undefined
+      if (
+        !account ||
+        account.version !== request.version ||
+        account.state === 'removing' ||
+        !openExternal ||
+        !(await activated()) ||
+        frame.detached ||
+        frame !== contents.mainFrame ||
+        frame.url !== entry
+      )
+        return fail('ACCESS_DENIED')
+      await openExternal('https://github.com/' + account.login)
+      return { status: 'ok' as const, data: { kind: 'opened' as const } }
+    }
     return { status: 'ok' as const, data: await accounts.run(request) }
   })
   handle('getGitHubCliHint', z.strictObject({}), async () => ({
