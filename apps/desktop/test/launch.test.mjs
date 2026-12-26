@@ -259,7 +259,8 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   await searchProject.fill('print')
   await searchProject.press('Enter')
   await badge.waitFor()
-  assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'false')
+  await page.locator('article header h1').filter({ hasText: 'Add a city' }).waitFor()
+  assert.equal(await page.locator('.reader').getAttribute('data-reading'), 'true')
   await page.locator('.collection-switch').click()
   await openAndRecheck(open)
   const calendar = page.getByRole('heading', { name: 'calendar', exact: true })
@@ -280,6 +281,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   ]) {
     await sidebar.getByRole('button', { name: new RegExp(name) }).click()
     assert.equal(await rows.count(), count)
+    assert.equal(await page.locator('.list-controls').count(), 1)
   }
   const agenda = rows.filter({ hasText: '002' })
   await agenda.click()
@@ -1468,6 +1470,22 @@ test(
     }
     await resize(1200)
     const list = page.locator('.rows')
+    const sidebar = page.getByRole('navigation')
+    const lifecycle = page.getByRole('combobox', { name: 'Lifecycle' })
+    await lifecycle.selectOption('archived')
+    const filters = page.locator('.list-controls').getByRole('button', { name: /^Filters/ })
+    await filters.click()
+    await page.getByRole('checkbox', { name: 'Resolved', exact: true }).check()
+    await filters.click()
+    await lifecycle.selectOption('active')
+    await page.getByText('Active records have no archive outcome.').waitFor()
+    await page.getByRole('button', { name: /Inactive Resolved/ }).click()
+    await list.evaluate((el) => {
+      el.scrollTop = 40
+    })
+    await sidebar.getByRole('button', { name: /Findings/ }).click()
+    await sidebar.getByRole('button', { name: /Records/ }).click()
+    assert.equal(await list.evaluate((el) => el.scrollTop), 40)
     await list.locator('button').first().click()
     const focus = page.locator('.focus-toggle')
     await focus.waitFor()
@@ -1482,6 +1500,14 @@ test(
     await focus.click()
     await list.waitFor()
     assert.equal(await list.evaluate((el) => el.scrollTop), top)
+    // Explorations starts with the same record as Records. Findings selects a different one.
+    for (const folder of [/Explorations/, /Findings/]) {
+      await sidebar.getByRole('button', { name: folder }).click()
+      await list.locator('button').first().click()
+      await sidebar.getByRole('button', { name: /Records/ }).click()
+      assert.equal(await list.locator('button').first().getAttribute('aria-current'), 'true')
+      assert.equal(await list.evaluate((el) => el.scrollTop), top)
+    }
     const divider = page.getByRole('separator', { name: 'Results width' })
     await resize(900)
     await divider.and(page.locator('[aria-valuenow="220"]')).waitFor()
@@ -1511,6 +1537,13 @@ test(
     assert.ok(Math.abs(remaining) <= 1, 'Results must stay at the bottom')
     await page.keyboard.press('Escape')
     await list.waitFor({ state: 'hidden' })
+    await page.locator('.back-results').click()
+    await page.getByRole('button', { name: 'Type', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Finding', exact: true }).check()
+    await page.keyboard.press('Escape')
+    await page.locator('.toolbar').getByRole('button', { name: 'First result' }).click()
+    await page.locator('.toolbar').getByText('1 of 3', { exact: true }).waitFor()
+    assert.equal(await page.locator('.list-mismatch').count(), 0)
     // Only the refreshed list fails. Keep the active selection and real refresh path.
     await app.evaluate(({ BrowserWindow }) => {
       const ipc = BrowserWindow.getAllWindows()[0].webContents.ipc
