@@ -6,12 +6,20 @@ import { unified } from 'unified'
 import type { RecordSummary } from '../../shared/bridge'
 
 type Searchable = RecordSummary & { searchText?: string }
-export interface Excerpt {
+interface BlockLocation {
+  line: number
+  cellOffset?: number
+}
+export interface PassageLocation extends BlockLocation {
+  term: string
+}
+export interface Excerpt extends PassageLocation {
   label: string
   text: string
-  line: number
 }
-interface Passage extends Excerpt {
+interface Passage extends BlockLocation {
+  label: string
+  text: string
   summary: boolean
   lower: string
 }
@@ -50,11 +58,13 @@ function passages(record: Searchable) {
       }
       const first = node.type === 'paragraph' && node.children[0]
       const field = first && first.type === 'strong' && toString(first)
-      const label = field ? (day ? day + ' · ' + field : field) : heading
+      const section = field || heading
+      const label = day && !section.startsWith(day) ? day + ' · ' + section : section
       blocks.push({
         label,
         text,
         line: node.position!.start.line,
+        cellOffset: node.type === 'tableCell' ? node.position!.start.offset : undefined,
         summary,
         lower: text.toLowerCase(),
       })
@@ -72,13 +82,16 @@ export function searchTerms(query: string) {
 }
 
 function snippet(passage: Passage, terms: string[]): Excerpt {
-  const { text, label, line, lower } = passage
-  const at = lower.indexOf(terms.find((term) => lower.includes(term)) ?? '')
+  const { text, label, line, cellOffset, lower } = passage
+  const term = terms.find((term) => lower.includes(term)) ?? ''
+  const at = lower.indexOf(term)
   const start = Math.max(0, at - 44)
   const end = Math.min(text.length, start + 145)
   return {
     label,
     line,
+    cellOffset,
+    term,
     text: (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''),
   }
 }
@@ -89,18 +102,23 @@ function cover(matches: Passage[], missing: string[], terms: string[]) {
   for (let i = 0; i < 2 && missing.length && remaining.length; i++) {
     let count = 0
     let best = -1
+    let excerpt: Excerpt | undefined
     for (const [index, block] of remaining.entries()) {
-      const score = missing.filter((term) => block.lower.includes(term)).length
+      const candidate = snippet(block, missing)
+      const visible = candidate.text.toLowerCase()
+      const score = missing.filter((term) => visible.includes(term)).length
       if (score > count) {
+        excerpt = candidate
         best = index
         count = score
       }
       if (count === missing.length) break
     }
-    if (best < 0) break
-    const [block] = remaining.splice(best, 1)
-    result.push(snippet(block, missing))
-    missing = missing.filter((term) => !block.lower.includes(term))
+    if (!excerpt) break
+    remaining.splice(best, 1)
+    result.push(excerpt)
+    const visible = excerpt.text.toLowerCase()
+    missing = missing.filter((term) => !visible.includes(term))
   }
   return result.concat(remaining.map((block) => snippet(block, terms)))
 }

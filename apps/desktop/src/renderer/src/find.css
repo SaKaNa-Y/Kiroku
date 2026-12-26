@@ -37,6 +37,14 @@
 .record-find button:disabled {
   opacity: 0.45;
 }
+::highlight(kiroku-project-match) {
+  background-color: #b9e4ff;
+  color: #112233;
+}
+::highlight(kiroku-project-current) {
+  background-color: #6bc1ff;
+  color: #112233;
+}
 ::highlight(kiroku-match) {
   background-color: #ffe683;
   color: #231905;
