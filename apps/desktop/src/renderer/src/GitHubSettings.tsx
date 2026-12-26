@@ -23,6 +23,8 @@ export function GitHubSettings() {
         setError(result.accounts[0]?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved'))
       setAccount(result.accounts[0])
       setReady(true)
+      if (result.accounts[0]?.state === 'removing')
+        setError(result.deactivationNotSaved ? t('gh.unsaved') : t('gh.cleanup'))
     })
     return () => {
       active = false

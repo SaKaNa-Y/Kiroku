@@ -203,32 +203,30 @@ else
       if (quitting) return
       quitting = true
       saveWindow?.()
-      void Promise.all([
-        accounts.drain(),
-        connections.drain(),
-        preferences.drain(),
-        layout.drain(),
-      ]).then(([result]) => {
-        if (result.deactivationNotSaved) {
-          const chinese =
-            resolveLanguage(app.getPreferredSystemLanguages(), app.getLocale()) === 'zh-Hans'
-          const choice = dialog.showMessageBoxSync({
-            type: 'warning',
-            buttons: chinese ? ['取消', '仍然退出'] : ['Cancel', 'Quit anyway'],
-            defaultId: 0,
-            cancelId: 0,
-            message: chinese
-              ? 'GitHub 账号状态未保存，重启后可能重新连接。仍要退出吗？'
-              : 'Kiroku could not save your GitHub account status. It may reconnect on restart. Quit anyway?',
-          })
-          if (choice !== 1) {
-            quitting = false
-            return
+      // Settings can still submit a sign-out while the other stores finish.
+      void Promise.all([connections.drain(), preferences.drain(), layout.drain()])
+        .then(() => accounts.drain())
+        .then((result) => {
+          if (result.deactivationNotSaved) {
+            const chinese =
+              resolveLanguage(app.getPreferredSystemLanguages(), app.getLocale()) === 'zh-Hans'
+            const choice = dialog.showMessageBoxSync({
+              type: 'warning',
+              buttons: chinese ? ['取消', '仍然退出'] : ['Cancel', 'Quit anyway'],
+              defaultId: 0,
+              cancelId: 0,
+              message: chinese
+                ? 'GitHub 账号状态未保存，重启后可能重新连接。仍要退出吗？'
+                : 'Kiroku could not save your GitHub account status. It may reconnect on restart. Quit anyway?',
+            })
+            if (choice !== 1) {
+              quitting = false
+              return
+            }
           }
-        }
-        app.off('before-quit', beforeQuit)
-        app.quit()
-      })
+          app.off('before-quit', beforeQuit)
+          app.quit()
+        })
     }
     app.on('before-quit', beforeQuit)
     const browser = session.defaultSession
