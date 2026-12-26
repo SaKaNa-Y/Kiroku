@@ -189,6 +189,8 @@ async function setup(reference = false) {
   }
   await configure('15')
   return {
+    summary: (previewId?: string) =>
+      sync.request(active, { viewId, action: 'status', previewId }, () => true, true),
     get sync() {
       return sync
     },
@@ -1154,4 +1156,16 @@ it('isolates malformed observations from neighboring stored sessions', async () 
       .map((row) => row.connection)
       .sort(),
   ).toEqual([id, 'valid'].sort())
+})
+
+it('sends only the preview identity until the authorized view requests its changes', async () => {
+  const { start, summary, decide } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  const state = await summary()
+  expect(state.preview?.changes).toEqual([])
+  const id = state.preview!.id
+  expect((await summary(id)).preview?.changes.length).toBeGreaterThan(0)
+  await decide('cancel')
+  await expect(summary(id)).rejects.toThrow('access-changed')
 })

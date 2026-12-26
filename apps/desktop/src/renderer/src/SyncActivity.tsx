@@ -3,6 +3,8 @@ import type { SyncGrants, SyncState, SyncSummary } from '../../shared/sync'
 import { syncGrants } from '../../shared/sync'
 import { Button } from '@base-ui/react/button'
 import { useState } from 'react'
+import { QueryClient, useQuery } from '@tanstack/react-query'
+import { readPreview } from './sync-status'
 import { useTranslation } from 'react-i18next'
 
 function useFormats() {
@@ -255,23 +257,18 @@ function Problem({ reason }: { reason: string }) {
   }
 }
 
-function Preview({
-  preview,
+export function PreviewFiles({
   view,
-  busy,
-  review,
+  changes,
 }: {
-  preview: NonNullable<SyncState['preview']>
   view: CollectionView
-  busy: boolean
-  review: (action: 'confirm' | 'cancel', id: string) => void
+  changes: NonNullable<SyncState['preview']>['changes']
 }) {
   const { t } = useTranslation()
   return (
-    <section className="sync-review">
-      <b>{t('sync.preview')}</b>
-      <p>{preview.revised ? t('sync.revised') : t('sync.first')}</p>
-      {preview.changes.map(({ projectId, path, before, after, targets, revised }) => (
+    <>
+      {' '}
+      {changes.map(({ projectId, path, before, after, targets, revised }) => (
         <details key={path} className="sync-file" data-revised={revised}>
           <summary>
             {revised && <b>{t('sync.updated')} · </b>}
@@ -302,10 +299,47 @@ function Preview({
           )}
         </details>
       ))}
+    </>
+  )
+}
+
+function Preview({
+  preview,
+  view,
+  busy,
+  review,
+}: {
+  preview: NonNullable<SyncState['preview']>
+  view: CollectionView
+  busy: boolean
+  review: (action: 'confirm' | 'cancel', id: string) => void
+}) {
+  const { t } = useTranslation()
+  const [client] = useState(() => new QueryClient())
+  const details = useQuery(
+    {
+      queryKey: ['sync-preview', view.viewId, preview.id],
+      queryFn: () => readPreview(window.kiroku, view.viewId, preview.id),
+      networkMode: 'always',
+      retry: false,
+      gcTime: 0,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+    client,
+  )
+  const changes = details.isSuccess ? details.data : []
+  return (
+    <section className="sync-review">
+      <b>{t('sync.preview')}</b>
+      <p>{preview.revised ? t('sync.revised') : t('sync.first')}</p>
+      {details.isPending && <p role="status">{t('sync.loading')}</p>}
+      {details.isError && <p role="alert">{t('sync.unavailable')}</p>}
+      <PreviewFiles view={view} changes={changes} />
       <div className="flex gap-2">
         <Button
           className="sync-primary"
-          disabled={busy || !preview.changes.length}
+          disabled={busy || !changes.length}
           onClick={() => review('confirm', preview.id)}
         >
           {t('sync.confirm')}

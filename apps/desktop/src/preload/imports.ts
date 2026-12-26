@@ -72,6 +72,14 @@ export function importBridge(
         ipc.removeListener(channels.cacheRebuilt, forward)
       }
     },
+    onSyncChanged(listener) {
+      const forward = (_event: IpcRendererEvent, { viewId }: { viewId: string }) =>
+        listener({ viewId })
+      ipc.on(channels.syncChanged, forward)
+      return () => {
+        ipc.removeListener(channels.syncChanged, forward)
+      }
+    },
     onCollectionChanged(listener) {
       const forward = (_event: IpcRendererEvent, { viewId }: { viewId: string }) =>
         listener({ viewId })
