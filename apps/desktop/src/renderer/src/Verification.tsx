@@ -82,9 +82,14 @@ function Observation({
   )
 }
 
-function CaseRow({ row, target, ...props }: Props & { row: VerificationCase; target?: string }) {
+function CaseRow({
+  row,
+  target,
+  generation,
+  ...props
+}: Props & { row: VerificationCase; target?: string; generation: number }) {
   const { t } = useTranslation()
-  const prefix = JSON.stringify([row.decisionId, row.id, target])
+  const prefix = JSON.stringify([row.decisionId, row.id, target, generation])
   const [expanded, setExpanded] = useVisitState(prefix + 'expanded', false)
   const [selected, setSelected] = useVisitState(prefix + 'selected', () =>
     Math.max(
@@ -409,7 +414,7 @@ export default function Verification(props: Props) {
   const { t } = useTranslation()
   const { cases, builds, currentBuild } = props.reading
   const [historical, setHistorical] = useVisitState<string | undefined>('build', undefined)
-  const [selection, setSelection] = useState(0)
+  const [selection, setSelection] = useVisitState('generation', 0)
   function changeBuild(id?: string) {
     setHistorical(id)
     setSelection((n) => n + 1)
@@ -477,6 +482,7 @@ export default function Verification(props: Props) {
             key={JSON.stringify([row.decisionId, row.id])}
             row={row}
             target={target}
+            generation={selection}
             {...props}
           />
         ))}

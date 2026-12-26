@@ -1,8 +1,9 @@
 import type { HistoryPath, Visit } from './visits'
 import { useTranslation } from 'react-i18next'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 export function HistoryMenu({ history, go }: { history: HistoryPath; go: (visit: Visit) => void }) {
   const { t } = useTranslation()
+  const [, refresh] = useState(0)
   const menu = useRef<HTMLDivElement>(null)
   const { path, cursor, visits } = history
   function choose(v: Visit) {
@@ -25,7 +26,11 @@ export function HistoryMenu({ history, go }: { history: HistoryPath; go: (visit:
       >
         <span className="icon i-lucide-arrow-right" />
       </button>
-      <button aria-label={t('visitUI.menu')} popoverTarget="reading-history">
+      <button
+        aria-label={t('visitUI.menu')}
+        onClick={() => refresh((n) => n + 1)}
+        popoverTarget="reading-history"
+      >
         <span className="icon i-lucide-history" />
       </button>
       <div id="reading-history" ref={menu} popover="auto">
