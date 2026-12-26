@@ -392,7 +392,7 @@ export function SyncActivity({
           </Button>
         )}
       {canSave && state.stage === 'idle' && state.canArchive && archive && (
-        <section className="sync-summary">
+        <section className="sync-review">
           <Button disabled={busy} onClick={archive}>
             {t('sync.evaluate')}
           </Button>
