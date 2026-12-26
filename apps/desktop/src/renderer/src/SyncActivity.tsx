@@ -178,7 +178,7 @@ function Problem({ reason }: { reason: string }) {
     case 'access-changed':
       return t('sync.problem.access')
     case 'archive-blocked':
-      return t('sync.problem.archive')
+      return t('sync.problem.archiveBlocked')
     case 'interrupted':
       return t('sync.problem.interrupted')
     case 'queue':

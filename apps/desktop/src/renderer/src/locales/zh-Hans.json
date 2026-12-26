@@ -71,7 +71,7 @@
     "totals": "已检查 {{checked}} 项 · 更改 {{changed}} 项",
     "localCommit": "本地提交",
     "problem": {
-      "archive": "请检查归档目录和待处理的修改。状态提交已保留。",
+      "archiveBlocked": "请检查归档目录和待处理的修改。状态提交已保留。",
       "account": "请在设置中连接 GitHub，再检查关联项。",
       "conflict": "本地文件或 Git 分支已改变。请先检查修改再重试。",
       "overview": "概览包含自定义内容，Kiroku 无法覆盖它。",
