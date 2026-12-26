@@ -84,6 +84,7 @@ export function ListControls({
       )}
       {panel === 'type' && options('type')}
       {panel === 'filters' && extra.map(options)}
+      {suspended && state.outcome.length > 0 && <p>{t('listUI.noOutcome')}</p>}
       <div>
         {(['type', ...extra] as const).flatMap((k) =>
           state[k].map((v) => (

@@ -458,6 +458,7 @@
   "exampleCreate": "创建示例",
   "exampleBack": "返回",
   "listUI": {
+    "noOutcome": "活跃记录没有归档结果。",
     "lifecycle": "生命周期",
     "active": "活跃",
     "archived": "已归档",
