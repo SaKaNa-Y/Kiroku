@@ -138,7 +138,7 @@ export async function commitSnapshots({ root, base, changes, prepare, verify }: 
     if ((await next(['ls-files', '--unmerged', '-z'])).length)
       throw new Error('Resolve Git conflicts first.')
     await candidate(['read-tree', base.head])
-    const fold = (name: string) => name.normalize('NFD').toUpperCase().toLowerCase()
+    const fold = (name: string) => name.normalize('NFD').toLowerCase().toUpperCase()
     const paths = async (run: typeof git) =>
       new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
         .decode(await run(['ls-files', '-z']))
