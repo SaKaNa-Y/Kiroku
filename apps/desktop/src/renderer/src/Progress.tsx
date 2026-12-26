@@ -8,7 +8,8 @@ import {
   unavailablePins,
   type TableState,
 } from './progressRows'
-import { effectiveColumns, initialColumns, type Field } from './progressLayout'
+import { effectiveColumns, readingOffset, type Field } from './progressLayout'
+import { useColumns } from './ProgressColumns'
 import './progress.css'
 
 import type { CollectionView, RecordSummary } from '../../shared/bridge'
@@ -199,7 +200,21 @@ function ProjectTable({
   const [result, received] = useState<{ viewId: string; groups?: Group[] }>()
   const scroller = useRef<HTMLDivElement>(null)
   const [width, measure] = useState(0)
-  const columns = useMemo(() => effectiveColumns(initialColumns, width), [width])
+  const { layout, dragging, controls, open, handle, error } = useColumns(
+    source,
+    projectId,
+    width,
+    scroller,
+  )
+  const lastWidth = useRef(0)
+  useLayoutEffect(() => {
+    const element = scroller.current
+    if (element && width && lastWidth.current && lastWidth.current !== width) {
+      element.scrollLeft = readingOffset(layout, lastWidth.current, width, element.scrollLeft)
+    }
+    lastWidth.current = width
+  }, [layout, width])
+  const columns = useMemo(() => effectiveColumns(layout, width), [layout, width])
   const query = state.query.trim()
   const totalWidth = columns.reduce((sum, c) => sum + c.width, 0)
   const styles = columns.map((c, i): CSSProperties => ({
@@ -363,7 +378,9 @@ function ProjectTable({
         >
           {state.descending ? '↓' : '↑'}
         </button>
+        {controls}
       </div>
+      {error && <span role="alert">{t('progressTable.layoutError')}</span>}
       {failed && <span role="alert">{t('progressTable.failed')}</span>}
       <div
         ref={scroller}
@@ -391,6 +408,21 @@ function ProjectTable({
                     <th
                       key={col.field}
                       scope="col"
+                      {...dragging(col)}
+                      tabIndex={0}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        open(col.field)
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === 'ContextMenu' ||
+                          (event.shiftKey && event.key === 'F10')
+                        ) {
+                          event.preventDefault()
+                          open(col.field)
+                        }
+                      }}
                       style={styles[i]}
                       data-side={col.side}
                       aria-sort={
@@ -409,6 +441,7 @@ function ProjectTable({
                       ) : (
                         t(`progressTable.${col.field}`)
                       )}
+                      {handle(col)}
                     </th>
                   ))}
                 </tr>
@@ -431,7 +464,12 @@ function ProjectTable({
                       data-selected={!!record.uuid && session.selected === record.uuid}
                     >
                       {columns.map((col, i) => (
-                        <td key={col.field} style={styles[i]} data-side={col.side}>
+                        <td
+                          data-field={col.field}
+                          key={col.field}
+                          style={styles[i]}
+                          data-side={col.side}
+                        >
                           {col.field === 'pin' ? (
                             <TogglePin source={source} pin={pin} active={active} />
                           ) : col.field === 'record' ? (
