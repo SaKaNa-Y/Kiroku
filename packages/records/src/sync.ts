@@ -1,4 +1,4 @@
-import { targetResolver, type GitHubSync, type SyncResult } from '@kiroku/github-sync'
+import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import { validProjectPath } from '#src/declaration'
 import type { readCollection } from '#src/collection'
 import { collectTargets } from '#src/targets'
@@ -48,6 +48,8 @@ export interface SnapshotChange {
 }
 
 export interface SnapshotStore {
+  /** Include derived files in the first confirmation and its comparison key. */
+  overviews?(revision: string, changes: readonly SnapshotChange[]): Promise<SnapshotChange[]>
   /** Load a fresh complete scan, safe project paths and current permissions together. */
   load(): Promise<SnapshotState>
   /** Atomically reject stale revisions, including revoked grants and concurrent edits.
@@ -76,7 +78,9 @@ interface Options {
   completeMerge?: ReadonlySet<string>
   /** Explicit repair only. The host must preserve the exact bytes outside Records or reject. */
   rebuild?: { projectId: string; backup(revision: string, projectId: string): Promise<void> }
-  client: Pick<GitHubSync, 'fetch'>
+  client: {
+    fetch(targets: readonly string[], options: { signal?: AbortSignal }): Promise<SyncResult[]>
+  }
   store: SnapshotStore
   confirm(preview: SnapshotPreview): Promise<boolean>
   signal?: AbortSignal
@@ -310,11 +314,15 @@ export async function syncSnapshots(options: Options) {
       continue
     }
     changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    const preview =
+      changes.length && store.overviews
+        ? [...changes, ...(await store.overviews(state.revision, changes))]
+        : changes
     const key = JSON.stringify(
-      changes.map(({ projectId, path, after, targets }) => [projectId, path, after, targets]),
+      preview.map(({ projectId, path, after, targets }) => [projectId, path, after, targets]),
     )
     if ((state.firstSave || repair) && changes.length && confirmed !== key) {
-      if (!(await options.confirm(structuredClone({ changes, problems }))))
+      if (!(await options.confirm(structuredClone({ changes: preview, problems }))))
         return { status: 'cancelled', problems } as const
       confirmed = key
     }
