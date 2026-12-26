@@ -91,3 +91,4 @@ export type ClientFor<Options extends SyncOptions> = Options extends { token: st
   : Options extends { provider: infer P }
     ? GitHubSync<ForgeFor<P>>
     : GitHubSync<undefined>
+export { targetResolver } from '#src/targets'

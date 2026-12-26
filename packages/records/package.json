@@ -8,6 +8,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./targets": "./src/targets.ts",
     "./report": "./src/report.ts"
   },
   "scripts": {
@@ -22,6 +23,7 @@
     "unified": "catalog:records"
   },
   "devDependencies": {
+    "@kiroku/github-sync": "workspace:*",
     "@types/mdast": "catalog:types",
     "@types/node": "catalog:types",
     "typescript": "catalog:types"
