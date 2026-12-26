@@ -68,15 +68,6 @@ export function verifyRoot(root: SourceRoot) {
   return access(root, '', 'directory')
 }
 
-const excluded = new Set(['', '.', '..', '.git', '.venv', '__pycache__'])
-
-export function validProjectPath(path: string) {
-  return (
-    !/[\\#\0]/.test(path) &&
-    path.split('/').every((part) => !excluded.has(part.toLowerCase()) && !/^[A-Za-z]:/.test(part))
-  )
-}
-
 export async function directoryChain(root: SourceRoot, path: string) {
   const chain: string[] = []
   let current = ''

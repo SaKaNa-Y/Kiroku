@@ -6,12 +6,16 @@
   "imports": {
     "#src/*": "./src/*.ts"
   },
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./report": "./src/report.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "jsonc-parser": "catalog:records",
     "mdast-util-definitions": "catalog:records",
     "mdast-util-to-string": "catalog:records",
     "remark-parse": "catalog:records",

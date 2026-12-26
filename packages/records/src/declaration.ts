@@ -1,13 +1,19 @@
-import type { ImportDiagnostic, ImportReport, ProjectDeclaration } from '../shared/bridge'
+import type { ImportDiagnostic, ImportReport, ProjectDeclaration } from '#src/report'
 import { visit } from 'jsonc-parser'
-import { validProjectPath } from './source'
+const excluded = new Set(['', '.', '..', '.git', '.venv', '__pycache__'])
+
+export function validProjectPath(path: string) {
+  return (
+    !/[\\#\0]/.test(path) &&
+    path.split('/').every((part) => !excluded.has(part.toLowerCase()) && !/^[A-Za-z]:/.test(part))
+  )
+}
 
 export class ImportFailure extends Error {
-  constructor(
-    readonly report: ImportReport,
-    diagnostic: ImportDiagnostic,
-  ) {
+  readonly report: ImportReport
+  constructor(report: ImportReport, diagnostic: ImportDiagnostic) {
     super(diagnostic.code)
+    this.report = report
     report.diagnostics.push(diagnostic)
   }
 }
