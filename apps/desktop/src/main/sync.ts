@@ -53,7 +53,7 @@ export class RecordsSync {
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
     private readonly accounts: Pick<Accounts, 'run' | 'readBatch'> &
-      Partial<Pick<Accounts, 'backgroundDelay'>>,
+      Partial<Pick<Accounts, 'backgroundDelay' | 'destination'>>,
   ) {
     this.queue = new SyncQueue(profile)
   }
@@ -257,6 +257,19 @@ export class RecordsSync {
       if (input.grants.read && !account) {
         blocked(state, 'sign-in')
         return state
+      }
+      if (input.grants.privateSources.length) {
+        if (!state.grants.read || !input.grants.read) throw new Error('access-changed')
+        const generation = session.generation
+        await this.authorized(session, generation)
+        const check = await this.destination(session)
+        await this.authorized(session, generation)
+        if (
+          check.key !== session.destinationKey ||
+          (check.destination !== 'no-remote' &&
+            (!input.grants.verifyRemote || !check.proof || check.proof !== session.proof))
+        )
+          throw new Error('access-changed')
       }
       session.generation = randomUUID()
       session.decide?.(false)
@@ -472,16 +485,37 @@ export class RecordsSync {
       })
       .catch(() => blocked(state, 'queue'))
   }
+  private async destination(session: Session) {
+    const lookup = this.accounts.destination?.bind(this.accounts)
+    return destinationScope(
+      session.path,
+      session.state.grants.verifyRemote && lookup
+        ? (repo) => lookup(session.account, repo)
+        : undefined,
+    )
+  }
   private async round(session: Session, generation: string) {
     const { state, account } = session
     const authorize = () => this.authorized(session, generation)
     await authorize()
-    const destination = await destinationScope(session.path)
+    const destination = await this.destination(session)
+    await authorize()
+    const exposed = session.proof && destination.destination === 'public'
     state.destination = destination.destination
-    if (session.destinationKey !== destination.key) {
+    if (session.destinationKey !== destination.key || session.proof !== destination.proof) {
+      session.proof = destination.proof
       state.grants.privateSources = []
       session.observations = {}
       session.destinationKey = destination.key
+    }
+    if (exposed) {
+      state.grants.frequency = 'off'
+      state.grants.write = false
+      state.grants.commit = false
+      state.grants.archive = false
+      state.grants.verifyRemote = false
+      blocked(state, 'exposure')
+      return
     }
     const checkDestination = async () => {
       await authorize()
@@ -542,6 +576,19 @@ export class RecordsSync {
       apply: async (head, expected, changes, branch, verified) => {
         await checkDestination()
         if (session.generation !== generation) throw new Error('access-changed')
+        if (state.grants.privateSources.length && destination.destination === 'private') {
+          const current = await this.destination(session)
+          await checkDestination()
+          if (
+            !current.proof ||
+            current.proof !== destination.proof ||
+            current.key !== destination.key
+          ) {
+            state.grants.privateSources = []
+            state.destination = current.destination
+            throw new Error('access-changed')
+          }
+        }
         state.stage = 'saving'
         for (const url of changes.flatMap((change) => change.targets)) {
           const observation = verified.get(url) ?? session.observations[url]

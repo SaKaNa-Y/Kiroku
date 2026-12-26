@@ -491,3 +491,21 @@ it('shares an in-flight lookup across collections with the same verified account
   await accounts.readBatch(work.version, [target])
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it('accepts only matching GitHub destination identities under the active binding', async () => {
+  const { accounts } = await setup()
+  const work = await connect(accounts, 'work')
+  const repo = { id: 42, visibility: 'private', private: true, full_name: 'Example/Calendar' }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(repo))
+  onTestFinished(() => {
+    fetch.mockRestore()
+  })
+  expect(await accounts.destination(work.version, 'example/calendar')).toEqual({
+    id: 42,
+    visibility: 'private',
+  })
+  expect(await accounts.destination(work.version, 'example/other')).toBeUndefined()
+  expect(await accounts.destination('stale', 'example/calendar')).toBeUndefined()
+  expect(await accounts.destination(work.version, 'example/..')).toBeUndefined()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

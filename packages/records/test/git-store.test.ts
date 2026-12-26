@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createGitHubSync } from '@kiroku/github-sync'
-import { gitSnapshotStore, type GitHost } from '@kiroku/records/git'
+import { destinationScope, gitSnapshotStore, type GitHost } from '@kiroku/records/git'
 import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
 
 test('review one shared merge, commit both overviews and reopen offline', async (t) => {
@@ -168,4 +168,54 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   assert.match(git('show', 'HEAD:README.md'), /1 merged/)
   assert.equal((await run(async () => assert.fail('unexpected preview'))).status, 'unchanged')
   assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+})
+
+test('verify all effective push URLs and withhold private approval on a partial result', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-dest-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: root,
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    })
+  git('init', '-q')
+  git(
+    '-c',
+    'user.name=Calendar',
+    '-c',
+    'user.email=calendar@example.test',
+    'commit',
+    '-qm',
+    'initial',
+    '--allow-empty',
+  )
+  const calls: string[] = []
+  const lookup = async (repo: string) => {
+    calls.push(repo)
+    return { id: 42, visibility: 'private' as const }
+  }
+  assert.equal((await destinationScope(root, lookup)).destination, 'no-remote')
+  git('remote', 'add', 'origin', 'git@github.com:example/Calendar.git')
+  assert.equal((await destinationScope(root)).destination, 'unknown')
+  assert.deepEqual(calls, [])
+  const one = await destinationScope(root, lookup)
+  assert.equal(one.destination, 'private')
+  assert.deepEqual(calls, ['example/calendar'])
+  git('remote', 'add', 'mirror', 'https://github.com/example/mirror')
+  const both = await destinationScope(root, async (repo) =>
+    repo.endsWith('/mirror') ? undefined : lookup(repo),
+  )
+  assert.equal(both.destination, 'unknown')
+  assert.notEqual(both.key, one.key)
+  assert.equal(
+    (
+      await destinationScope(root, async (repo) =>
+        repo.endsWith('/mirror') ? { id: 43, visibility: 'public' } : lookup(repo),
+      )
+    ).destination,
+    'public',
+  )
+  git('remote', 'set-url', '--push', 'mirror', 'https://user@github.com/example/private')
+  assert.equal((await destinationScope(root, lookup)).destination, 'unknown')
+  assert.ok(!calls.includes('example/private'))
 })

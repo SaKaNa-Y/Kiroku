@@ -5,6 +5,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   createGitHubSync,
+  repositoryVisibility,
   type SyncResult,
   verifyCliAccount,
   verifyTokenAccount,
@@ -348,6 +349,16 @@ export class Accounts {
   // Main process only. A caller must authorize the repository before requesting a status.
   async readStatus(version: string, target: string): Promise<SyncResult | undefined> {
     return (await this.readBatch(version, [target], false))?.[0]
+  }
+
+  async destination(version: string, repo: string) {
+    const row = this.rows.find((item) => item.info.version === version)
+    if (!row || row.info.state !== 'connected') return
+    const client = this.clients.get(row.info.id)
+    if (!client || client.isPaused()) return
+    const result = await repositoryVisibility(client.provider, repo).catch(() => undefined)
+    if (this.rows.includes(row) && this.clients.get(row.info.id) === client && !client.isPaused())
+      return result
   }
 
   backgroundDelay(version: string, targets: number) {

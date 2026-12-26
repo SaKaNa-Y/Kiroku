@@ -165,17 +165,44 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
 }
 
 // Remote names and URLs stay in this process. An unresolved remote never permits private facts.
-export async function destinationScope(root: string) {
+type Lookup = (
+  repo: string,
+) => Promise<{ id: number; visibility: 'public' | 'private' } | undefined>
+export async function destinationScope(root: string, lookup?: Lookup) {
   await repository(root, 'read')
   const git = recordsGit(root)
   const names = (await git(['remote'])).toString().split('\n').filter(Boolean).sort()
   const destinations = []
+  const repos = new Set<string>()
+  let unresolved = false
   for (const name of names) {
     const urls = await git(['remote', 'get-url', '--push', '--all', '--', name])
     destinations.push([name, urls.toString('base64')])
+    const lines = urls.toString().split('\n')
+    if (lines.pop() !== '' || !lines.length) unresolved = true
+    for (const line of lines) {
+      const match =
+        /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-z0-9_-]+\/[a-z0-9_.-]+?)?(?:\.git)?\/?$/i.exec(
+          line,
+        )
+      if (!match?.[1] || /\/\.{1,2}$/.test(match[1])) unresolved = true
+      else repos.add(match[1].toLowerCase())
+    }
+  }
+  let destination: SnapshotState['destination'] = names.length ? 'unknown' : 'no-remote'
+  const ids: number[] = []
+  if (lookup && repos.size && repos.size <= 8) {
+    for (const repo of [...repos].sort()) {
+      const result = await lookup(repo)
+      if (!result) unresolved = true
+      else if (result.visibility === 'public') destination = 'public'
+      else ids.push(result.id)
+    }
+    if (!unresolved && ids.length === repos.size) destination = 'private'
   }
   return {
-    destination: names.length ? ('unknown' as const) : ('no-remote' as const),
+    destination,
+    proof: destination === 'private' ? JSON.stringify(ids) : undefined,
     key: createHash('sha256').update(JSON.stringify(destinations)).digest('hex'),
   }
 }

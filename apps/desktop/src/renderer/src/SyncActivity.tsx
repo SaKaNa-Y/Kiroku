@@ -42,6 +42,7 @@ function Access({
       setSources('')
     }
     if (!next.read || !next.managed) next.frequency = 'off'
+    if (!next.read || !next.write) next.verifyRemote = false
     if (!next.commit || !next.read) next.archive = false
     setGrants(next)
   }
@@ -86,6 +87,19 @@ function Access({
           {t('sync.grant.archive')}
         </label>
         <p>{t('sync.permissionsHint')}</p>
+        {grants.read && grants.write && state.destination !== 'no-remote' && (
+          <label>
+            <input
+              type="checkbox"
+              checked={!!grants.verifyRemote}
+              onChange={(event) => {
+                if (!event.target.checked) setSources('')
+                setGrants({ ...grants, verifyRemote: event.target.checked })
+              }}
+            />
+            {t('sync.verifyRemote')}
+          </label>
+        )}
         {permitPrivate && (
           <label className="sync-sources">
             {t('sync.private')}
@@ -177,6 +191,8 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.overview')
     case 'access-changed':
       return t('sync.problem.access')
+    case 'exposure':
+      return t('sync.problem.exposure')
     case 'archive-blocked':
       return t('sync.problem.archiveBlocked')
     case 'interrupted':

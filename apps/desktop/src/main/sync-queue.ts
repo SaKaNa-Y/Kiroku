@@ -10,6 +10,7 @@ export interface SavedSession {
   path: string
   sourceId: string
   destinationKey?: string
+  proof?: string
   state: SyncState
   confirmed: boolean
   rebound?: boolean
