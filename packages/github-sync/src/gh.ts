@@ -238,3 +238,42 @@ function cliClient(instance: string, user: string | undefined, mode: 'desktop' |
     },
   }
 }
+
+/** Personal tokens require explicit replacement after rejection. Never retry with CLI credentials. */
+export async function verifyTokenAccount(token: string) {
+  if (!/^(ghp_|github_pat_)[A-Za-z0-9_]+$/.test(token))
+    throw new TypeError('Expected a personal token.')
+  const { baseUrl } = connection('github.com')
+  const identity = await verify(baseUrl, token)
+  const provider = github({ baseUrl, readOnly: true, auth: { type: 'token', token } })
+  let paused = false
+  readers.set(provider, {
+    instance: provider.instance,
+    // A personal token cannot rotate within this provider.
+    recheck() {
+      return paused ? Promise.reject(unauthorized()) : undefined
+    },
+    async request(method, path, options) {
+      if (paused) throw unauthorized()
+      try {
+        return await provider.request(method, path, options)
+      } catch (error) {
+        if (isCredentialRejected(error)) {
+          paused = true
+          throw unauthorized()
+        }
+        throw error
+      }
+    },
+  })
+  return {
+    ...identity,
+    provider,
+    isPaused: () => paused,
+    async recheck() {
+      if (paused) throw unauthorized()
+      const next = await verify(baseUrl, token)
+      if (next.id !== identity.id || next.scopes !== identity.scopes) throw unauthorized()
+    },
+  }
+}

@@ -3,7 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { createGitHubSync, gh, isCredentialRejected, verifyCliAccount } from '@kiroku/github-sync'
+import {
+  createGitHubSync,
+  gh,
+  isCredentialRejected,
+  verifyCliAccount,
+  verifyTokenAccount,
+} from '@kiroku/github-sync'
 import type { GitHubProvider } from 'forges/github'
 
 const url = 'https://github.com/acme/demo/issues/1'
@@ -447,3 +453,30 @@ for (const scenario of ['rotation', 'rotation and 401', 'cancel first', 'cancel 
     assert.deepEqual(sent, scenario.startsWith('rotation') ? ['first', 'second'] : ['first'])
   })
 }
+
+test('shares a pending personal token read only while the credential is active', async (t) => {
+  const f = fixture(t)
+  const { provider } = await verifyTokenAccount('ghp_fixture')
+  const sync = createGitHubSync({ provider })
+  let start!: () => void
+  const started = new Promise<void>((resolve) => {
+    start = resolve
+  })
+  let release!: (response: Response) => void
+  f.status = () =>
+    new Promise((resolve) => {
+      release = resolve
+      start()
+    })
+  const first = sync.fetch(url)
+  await started
+  const joined = sync.fetch(url)
+  f.status = async () => new Response(null, { status: 401 })
+  assert.equal((await independentRead(provider)).ok, false)
+  const denied = await sync.fetch(url)
+  assert.ok(!denied.ok && denied.error.code === 'unauthorized')
+  release(new Response(null, { status: 401 }))
+  for (const result of await Promise.all([first, joined]))
+    assert.ok(!result.ok && result.error.code === 'unauthorized')
+  assert.equal(f.requests.length, 3)
+})

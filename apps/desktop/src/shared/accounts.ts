@@ -7,6 +7,13 @@ export const accountRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({ action: z.literal('list-cli') }),
   z.strictObject({ action: z.literal('verify-cli'), login, replacing: z.optional(version) }),
+  z.strictObject({
+    action: z.literal('verify-token'),
+    token: z.string().check(z.maxLength(512), z.regex(/^(ghp_|github_pat_)[A-Za-z0-9_]+$/)),
+    remember: z.optional(z.boolean()),
+    replacing: z.optional(version),
+  }),
+  z.strictObject({ action: z.literal('remove'), version, confirmed: z.literal(true) }),
   z.strictObject({ action: z.literal('cancel') }),
   z.strictObject({ action: z.literal('confirm'), preview: version }),
   z.strictObject({ action: z.literal('recheck'), version }),
@@ -18,8 +25,9 @@ export const account = z.strictObject({
   id: z.int().check(z.positive()),
   login,
   version,
-  method: z.literal('cli'),
-  state: z.enum(['connected', 'paused']),
+  method: z.enum(['cli', 'classic', 'fine-grained']),
+  sessionOnly: z.optional(z.literal(true)),
+  state: z.enum(['connected', 'paused', 'locked', 'removing']),
   notifications: z.enum(['eligible', 'unavailable', 'unknown']),
 })
 export type Account = z.infer<typeof account>
@@ -31,7 +39,20 @@ export type AccountResult =
       kind: 'preview'
       next: Account
       previous?: Account
+      liveEvents: 'unavailable' | 'unknown'
       review: 'unknown'
       repositories: 'unknown'
     }
-  | { kind: 'cancelled' | 'stale' | 'rejected' | 'unavailable' | 'wrong-account' | 'save-failed' }
+  | {
+      kind:
+        | 'cancelled'
+        | 'stale'
+        | 'rejected'
+        | 'unavailable'
+        | 'wrong-account'
+        | 'save-failed'
+        | 'storage-unavailable'
+        // Warn before quit. The previous connection may return on restart.
+        | 'deactivation-not-saved'
+        | 'cleanup-incomplete'
+    }

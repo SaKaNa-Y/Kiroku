@@ -5,32 +5,40 @@ import {
   createGitHubSync,
   type SyncResult,
   verifyCliAccount,
+  verifyTokenAccount,
   isCredentialRejected,
 } from '@kiroku/github-sync'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
 import { account, type Account, type AccountRequest, type AccountResult } from '../shared/accounts'
 import { listCliAccounts } from './github-cli'
+import { protect, unlock, type TokenStorage } from './token-storage'
 
-const binding = z.strictObject({ info: account, scopes: z.optional(z.string()) })
+const binding = z.strictObject({
+  info: account,
+  ciphertext: z.optional(z.base64()),
+  scopes: z.optional(z.string()),
+})
 type Binding = z.infer<typeof binding>
 type Verified = Awaited<ReturnType<typeof verifyCliAccount>>
 
-function describe(identity: Verified): Binding {
+function describe(identity: Verified, method: Account['method']): Binding {
   const { id, login, scopes } = identity
   const notifications =
-    scopes === undefined
-      ? 'unknown'
-      : scopes.split(',').some((s) => s === 'repo' || s === 'notifications')
-        ? 'eligible'
-        : 'unavailable'
+    method === 'fine-grained'
+      ? 'unavailable'
+      : scopes === undefined
+        ? 'unknown'
+        : scopes.split(',').some((s) => s === 'repo' || s === 'notifications')
+          ? 'eligible'
+          : 'unavailable'
   return binding.parse({
     info: {
       host: 'github.com',
       id,
       login,
       version: randomUUID(),
-      method: 'cli',
+      method,
       state: 'connected',
       notifications,
     },
@@ -42,7 +50,9 @@ export class Accounts {
   private readonly path: string
   private rows: Binding[] = []
   private loaded = false
+  private readonly unsavedRemovals = new Set<string>()
   private tail = Promise.resolve()
+  private readonly reads = new Map<number, AbortController>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -54,6 +64,7 @@ export class Accounts {
   constructor(
     profile: string,
     private readonly verify = verifyCliAccount,
+    private readonly storage?: TokenStorage,
   ) {
     this.path = join(profile, 'github-accounts.json')
   }
@@ -69,10 +80,11 @@ export class Accounts {
           if (!file.isFile()) throw new Error('Invalid account store')
           const rows = z.array(binding).parse(JSON.parse(await readFile(this.path, 'utf8')))
           if (
+            rows.some((r) => r.info.sessionOnly || (r.info.method === 'cli') !== !r.ciphertext) ||
             new Set(rows.map((r) => r.info.id)).size !== rows.length ||
             new Set(rows.map((r) => r.info.version)).size !== rows.length
           )
-            throw new Error('Duplicate account')
+            throw new Error('Invalid account store')
           this.rows = rows
         }
         this.loaded = true
@@ -90,13 +102,56 @@ export class Accounts {
     return { kind: 'accounts', accounts: this.rows.map((r) => r.info) }
   }
 
+  private async persist(rows: Binding[]) {
+    await writeFileAtomic(this.path, JSON.stringify(rows.filter((r) => !r.info.sessionOnly)), {
+      mode: 0o600,
+    })
+    this.unsavedRemovals.clear()
+  }
+
+  private retire(id: number) {
+    this.reads.get(id)?.abort()
+    this.reads.delete(id)
+    this.clients.delete(id)
+  }
+
+  private async remove(version: string): Promise<AccountResult> {
+    const row = this.rows.find((r) => r.info.version === version)
+    if (!row) return { kind: 'stale' }
+    this.retire(row.info.id)
+    this.selection = undefined
+    const inactive = { ...row, info: { ...row.info, state: 'removing' as const } }
+    this.rows = this.rows.map((r) => (r === row ? inactive : r))
+    if (
+      !row.info.sessionOnly &&
+      (row.info.state !== 'removing' || this.unsavedRemovals.has(version))
+    ) {
+      this.unsavedRemovals.add(version)
+      try {
+        await this.persist(this.rows)
+      } catch {
+        return { kind: 'deactivation-not-saved' }
+      }
+    }
+    try {
+      const remaining = this.rows.filter((r) => r !== inactive)
+      if (!row.info.sessionOnly) await this.persist(remaining)
+      this.rows = remaining
+      return this.list()
+    } catch {
+      return { kind: 'cleanup-incomplete' }
+    }
+  }
+
   private async save(next: Binding, client?: Verified): Promise<AccountResult> {
     const id = next.info.id
     const rows = this.rows.filter((r) => r.info.id !== id).concat(next)
-    await writeFileAtomic(this.path, JSON.stringify(rows), { mode: 0o600 })
+    // Switching to session access must still erase a remembered binding.
+    if (!next.info.sessionOnly || this.rows.some((r) => r.info.id === id && !r.info.sessionOnly))
+      await this.persist(rows)
     this.rows = rows
+    this.retire(id)
     if (client) this.clients.set(id, client)
-    else this.clients.delete(id)
     return this.list()
   }
 
@@ -110,6 +165,9 @@ export class Accounts {
         case 'cancel':
           this.selection = undefined
           return { kind: 'cancelled' }
+        case 'remove':
+          return await this.exclusive(() => this.remove(input.version))
+        case 'verify-token':
         case 'verify-cli':
           return await this.preview(input)
         case 'confirm':
@@ -137,23 +195,57 @@ export class Accounts {
   }
 
   private async preview(
-    input: Extract<AccountRequest, { action: 'verify-cli' }>,
+    input: Extract<AccountRequest, { action: 'verify-cli' | 'verify-token' }>,
   ): Promise<AccountResult> {
     const selection = { expires: Date.now() + 120_000 }
     this.selection = selection
     const rows = await this.exclusive(async () => this.rows)
     if (this.selection !== selection) return { kind: 'stale' }
     try {
-      const identity = await this.verify(input.login)
+      const identity =
+        input.action === 'verify-cli'
+          ? await this.verify(input.login)
+          : await verifyTokenAccount(input.token)
       if (this.selection !== selection || Date.now() >= selection.expires) return { kind: 'stale' }
-      const next = describe(identity)
+      const method =
+        input.action === 'verify-cli'
+          ? 'cli'
+          : input.token.startsWith('github_pat_')
+            ? 'fine-grained'
+            : 'classic'
+      const next = describe(identity, method)
       const previous = rows.find((r) => r.info.id === identity.id)?.info
       if (input.replacing && previous?.version !== input.replacing) return { kind: 'wrong-account' }
-      this.selection = { ...selection, candidate: next, client: identity, previous }
+      if (previous?.state === 'removing')
+        return {
+          kind: this.unsavedRemovals.has(previous.version)
+            ? 'deactivation-not-saved'
+            : 'cleanup-incomplete',
+        }
+      if (input.action === 'verify-token') {
+        if (input.remember === false) next.info.sessionOnly = true
+        else {
+          try {
+            next.ciphertext = await protect(this.storage, input.token)
+          } catch {
+            if (this.selection !== selection || Date.now() >= selection.expires)
+              return { kind: 'stale' }
+            return { kind: 'storage-unavailable' }
+          }
+        }
+      }
+      if (this.selection !== selection || Date.now() >= selection.expires) return { kind: 'stale' }
+      const pending = { ...selection, candidate: next, client: identity, previous }
+      this.selection = pending
+      const version = next.info.version
+      setTimeout(() => {
+        if (this.selection?.candidate?.info.version === version) this.selection = undefined
+      }, selection.expires - Date.now()).unref()
       return {
         kind: 'preview',
         previous,
         next: next.info,
+        liveEvents: method === 'cli' ? 'unknown' : 'unavailable',
         review: 'unknown',
         repositories: 'unknown',
       }
@@ -175,48 +267,102 @@ export class Accounts {
 
   // Main process only. A caller must authorize the repository before requesting a status.
   async readStatus(version: string, target: string): Promise<SyncResult | undefined> {
-    const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
+    const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
+    let row = await find()
     if (!row || row.info.state !== 'connected') return
-    if (!this.clients.has(row.info.id)) await this.recheck(version)
-    const client = this.clients.get(row.info.id)
+    if (!this.clients.has(row.info.id)) {
+      const outcome = await this.recheck(version)
+      if (outcome.kind === 'deactivation-not-saved')
+        throw new Error('Account paused only until restart.')
+      row = await find()
+      if (!row || row.info.state !== 'connected') return
+    }
+    const id = row.info.id
+    const client = this.clients.get(id)
     if (!client || !this.rows.includes(row)) return
-    const result = await createGitHubSync({ provider: client.provider }).fetch(target)
+    const controller = this.reads.get(id) ?? new AbortController()
+    this.reads.set(id, controller)
+    let result: SyncResult
+    try {
+      result = await createGitHubSync({ provider: client.provider }).fetch(target, {
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      throw error
+    }
     return this.exclusive(async () => {
-      if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
-      if (!result.ok && client.isPaused()) await this.pause(row)
+      if (!row || !this.rows.includes(row) || this.clients.get(id) !== client) return
+      if (!result.ok && client.isPaused()) {
+        const outcome = await this.pause(row)
+        if (outcome.kind === 'deactivation-not-saved')
+          throw new Error('Account paused only until restart.')
+      }
       return result
     })
   }
 
-  private async pause(row: Binding) {
-    this.clients.delete(row.info.id)
+  private async pause(row: Binding): Promise<AccountResult> {
+    this.retire(row.info.id)
     const paused = {
       ...row,
       info: { ...row.info, state: 'paused' as const, version: randomUUID() },
     }
     // Fail closed in this session even when the disk cannot persist the pause.
     this.rows = this.rows.map((r) => (r === row ? paused : r))
-    return this.save(paused)
+    try {
+      return await this.save(paused)
+    } catch {
+      return { kind: 'deactivation-not-saved' }
+    }
   }
 
   private async refresh(version: string): Promise<AccountResult> {
     const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
-    if (!row || row.info.state !== 'connected') return { kind: 'stale' }
+    if (!row || (row.info.state !== 'connected' && row.info.state !== 'locked'))
+      return { kind: 'stale' }
     const current = this.clients.get(row.info.id)
     let verified: Verified | undefined
+    let ciphertext = row.ciphertext
     try {
       if (current) {
         await current.recheck()
         verified = current
-      } else if (row.scopes) {
+      } else if (row.ciphertext) {
+        let unlocked
+        try {
+          unlocked = await unlock(this.storage, row.ciphertext)
+        } catch {
+          return this.exclusive(async () => {
+            if (!this.rows.includes(row)) return { kind: 'stale' }
+            if (row.info.state !== 'locked')
+              await this.save({
+                ...row,
+                info: { ...row.info, state: 'locked', version: randomUUID() },
+              })
+            return { kind: 'storage-unavailable' }
+          })
+        }
+        if (!this.rows.includes(row)) return { kind: 'stale' }
+        verified = await verifyTokenAccount(unlocked.token)
+        ciphertext = unlocked.ciphertext
+      } else if (row.info.method === 'cli' && row.scopes) {
         verified = await this.verify(row.info.login)
       }
     } catch (error) {
-      if (!isCredentialRejected(error)) return { kind: 'unavailable' }
+      if (!isCredentialRejected(error))
+        return this.exclusive(async () =>
+          this.rows.includes(row) ? { kind: 'unavailable' } : { kind: 'stale' },
+        )
     }
     return this.exclusive(async () => {
       if (!this.rows.includes(row)) return { kind: 'stale' }
       if (verified && verified.id === row.info.id && verified.scopes === row.scopes) {
+        if (ciphertext !== row.ciphertext || row.info.state === 'locked')
+          return this.save(
+            { ...row, ciphertext, info: { ...row.info, state: 'connected' } },
+            verified,
+          )
         this.clients.set(row.info.id, verified)
         return this.list()
       }
