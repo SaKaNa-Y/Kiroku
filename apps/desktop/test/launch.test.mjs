@@ -1521,9 +1521,15 @@ test(
       data: panes,
     })
     await resize(600)
+    const toolbar = page.locator('.toolbar')
+    const pin = toolbar.getByRole('button', { name: 'Pin', exact: true })
+    const unpin = toolbar.getByRole('button', { name: 'Unpin', exact: true })
+    await pin.click()
+    await unpin.waitFor()
     await page.getByRole('button', { name: 'Results', exact: true }).click()
     const focused = list.locator('button:focus')
     await focused.waitFor()
+    assert.equal(await unpin.or(pin).count(), 0)
     assert.ok(
       await focused.evaluate((row) => {
         const bounds = row.parentElement.getBoundingClientRect()
@@ -1540,8 +1546,13 @@ test(
     await page.locator('.back-results').click()
     await page.getByRole('button', { name: 'Type', exact: true }).click()
     await page.getByRole('checkbox', { name: 'Finding', exact: true }).check()
+    await list.locator('[aria-current=true]').waitFor({ state: 'detached' })
+    assert.ok(await list.isVisible())
+    assert.equal(await unpin.or(pin).count(), 0)
     await page.keyboard.press('Escape')
-    await page.locator('.toolbar').getByRole('button', { name: 'First result' }).click()
+    await unpin.click()
+    await pin.waitFor()
+    await toolbar.getByRole('button', { name: 'First result' }).click()
     await page.locator('.toolbar').getByText('1 of 3', { exact: true }).waitFor()
     assert.equal(await page.locator('.list-mismatch').count(), 0)
     // Only the refreshed list fails. Keep the active selection and real refresh path.
