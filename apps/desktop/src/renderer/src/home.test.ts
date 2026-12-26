@@ -69,3 +69,15 @@ it('returns all matching steps in source order and supports expansion during a s
   expect(visibleSteps(lines, 'scroll', false)).toEqual(lines.slice(1))
   expect(visibleSteps(lines, 'scroll', true)).toEqual(lines)
 })
+it('keeps chosen custom priorities first for the same label in either direction', () => {
+  const chosen = item('Calendar', 'High', '2025-01-01')
+  const suggested = item('Calendar', 'High', '2025-01-02', false)
+  suggested.record.recordRef = 'second'
+  for (const reverse of [false, true]) {
+    for (const view of ['actions', 'attention'] as const) {
+      expect(
+        homeRows([suggested, chosen], view, { field: 'priority', reverse }, [], '', '', labels),
+      ).toEqual([chosen, suggested])
+    }
+  }
+})
