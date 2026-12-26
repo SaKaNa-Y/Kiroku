@@ -44,6 +44,7 @@ function period(session: Session) {
 export class RecordsSync {
   private readonly sessions = new Map<string, Session>()
   private readonly queue: SyncQueue
+  private readonly retiring = new Set<Promise<void>>()
   private closing = false
   private timer?: ReturnType<typeof setInterval>
   constructor(
@@ -68,11 +69,16 @@ export class RecordsSync {
   resume() {
     this.closing = false
     clearInterval(this.timer)
-    for (const session of this.sessions.values()) {
-      if (session.pending && !session.running) this.recover(session, false)
-    }
+    this.wake()
     this.timer = setInterval(() => this.tick(), 5000)
     this.timer.unref()
+  }
+  wake() {
+    if (this.closing) return
+    for (const session of this.sessions.values()) {
+      if (session.pending && !session.running && session.state.grants.read)
+        this.recover(session, false)
+    }
   }
   private tick() {
     if (this.closing) return
@@ -92,7 +98,10 @@ export class RecordsSync {
     this.closing = true
     clearInterval(this.timer)
     for (const session of this.sessions.values()) session.decide?.(false)
-    await Promise.allSettled([...this.sessions.values()].map((session) => session.running))
+    await Promise.allSettled([
+      ...this.retiring,
+      ...[...this.sessions.values()].map((session) => session.running),
+    ])
   }
   accountChanged(version?: string) {
     for (const session of this.sessions.values()) {
@@ -102,8 +111,23 @@ export class RecordsSync {
   disconnect(id: string) {
     const session = this.sessions.get(id)
     if (!session) return
-    this.sessions.delete(id)
     session.decide?.(false)
+    session.generation = randomUUID()
+    session.next = undefined
+    session.observations = {}
+    session.state = empty(session.path)
+    const running = session.running
+    if (running) {
+      this.retiring.add(running)
+      void running.finally(() => this.retiring.delete(running))
+    }
+    if (session.pending) {
+      // Quarantine the original plan without carrying authority to a new account.
+      blocked(session.state, 'conflict')
+      this.save(session)
+      return
+    }
+    this.sessions.delete(id)
     this.queue.remove(id)
   }
   private save(session: Session) {
@@ -154,7 +178,9 @@ export class RecordsSync {
       }
       if (input.action !== 'configure' || session.running || session.pending) {
         const state = empty(root.path)
-        state.problems = [{ reason: account ? 'access-changed' : 'sign-in' }]
+        state.problems = [
+          { reason: session.pending ? 'conflict' : account ? 'access-changed' : 'sign-in' },
+        ]
         return state
       }
       this.disconnect(id)
@@ -232,6 +258,7 @@ export class RecordsSync {
     if (!pending) return
     state.stage = 'checking'
     session.running = reconcile(session, async () => {
+      await this.authorized(session, generation)
       if (
         !state.grants.managed ||
         (await destinationScope(session.path)).key !== session.destinationKey
@@ -244,6 +271,10 @@ export class RecordsSync {
           return
         if (result === 'blocked') {
           blocked(state, 'conflict')
+          return
+        }
+        if (result === 'retry' && !retry && session.manual) {
+          blocked(state, 'interrupted')
           return
         }
         if (result === 'completed') {
@@ -263,7 +294,7 @@ export class RecordsSync {
         session.next = period(session)
         this.save(session)
         if (
-          retry &&
+          (retry || !session.manual) &&
           result === 'retry' &&
           (session.manual || session.next) &&
           (state.retryAt ?? 0) <= Date.now()
@@ -354,6 +385,7 @@ export class RecordsSync {
       check: (inputs, changes, applied) => checkSyncFiles(session, inputs, changes, applied),
       apply: async (head, expected, changes, branch) => {
         await checkDestination()
+        if (session.generation !== generation) throw new Error('access-changed')
         state.stage = 'saving'
         session.pending = { head, branch, commit: expected, changes }
         this.save(session)

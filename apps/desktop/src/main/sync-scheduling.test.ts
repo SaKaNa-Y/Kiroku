@@ -241,3 +241,15 @@ it('pauses scheduled checks and refuses unsaved permissions after storage failur
   await vi.advanceTimersByTimeAsync(15 * minute)
   expect(readBatch).not.toHaveBeenCalled()
 })
+
+it('revokes access and closes pending previews on sign-out without a status poll', async () => {
+  const { sync, start, status, save } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await status()).preview).toBeDefined()
+  sync.accountChanged()
+  await sync.drain()
+  sync.resume()
+  expect((await status()).grants.read).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+})

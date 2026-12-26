@@ -231,6 +231,7 @@ else
   app.whenReady().then(async () => {
     await layout.load()
     sync.restore()
+    powerMonitor.on('resume', () => sync.wake())
     let quitting = false
     function beforeQuit(event: Electron.Event) {
       event.preventDefault()
