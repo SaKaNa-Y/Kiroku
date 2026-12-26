@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { authorizeRoot } from './source'
-import { archiveAfterSave } from './archive'
+import { archiveAfterSave, checkArchive } from './archive'
 import type { SavedSession } from './sync-queue'
 
 const url = 'https://github.com/example/calendar/pull/1'
@@ -100,13 +100,15 @@ async function setup() {
   }
   const revision = git('rev-parse', 'HEAD')
   const journal = vi.fn()
-  const run = () => archiveAfterSave(session, revision, [url], async () => {}, journal)
+  const branch = git('symbolic-ref', 'HEAD')
+  const run = () => archiveAfterSave(session, revision, branch, [url], async () => {}, journal)
   return { run, git, write, session, journal, id, dir }
 }
 it('moves verified evidence with its binary attachment in one separate commit', async () => {
   const { run, git, session, journal, id, dir } = await setup()
   expect(await run()).toMatchObject({ count: 1, commit: git('rev-parse', 'HEAD') })
   expect(journal).toHaveBeenCalledOnce()
+  expect(await checkArchive(session, async () => {})).toBe(true)
   expect(session.archivePlan?.commit).toBe(git('rev-parse', 'HEAD'))
   expect(git('rev-list', '--count', 'HEAD')).toBe('2')
   expect(git('show', 'HEAD:' + moved + '/record.md')).toContain(id)
@@ -132,4 +134,11 @@ it('requires a separate grant and excludes private observations', async () => {
   session.observations[url].visibility = 'private'
   expect(await run()).toBeUndefined()
   expect(git('rev-list', '--count', 'HEAD')).toBe('1')
+})
+
+it('rejects another branch at the same status commit', async () => {
+  const { git, run, journal } = await setup()
+  git('checkout', '-qb', 'other')
+  await expect(run()).rejects.toThrow('archive-stale')
+  expect(journal).not.toHaveBeenCalled()
 })

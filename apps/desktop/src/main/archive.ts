@@ -1,6 +1,6 @@
 import { join, posix } from 'node:path'
 import { createHash } from 'node:crypto'
-import { archiveVerified } from '@kiroku/records/git'
+import { archiveVerified, inspectArchive } from '@kiroku/records/git'
 import type { ArchivePlan } from '@kiroku/records/archive'
 import {
   checkSyncEntry,
@@ -66,6 +66,7 @@ async function check(
 export async function archiveAfterSave(
   session: SavedSession,
   revision: string,
+  branch: string,
   targets: string[],
   authorize: () => Promise<void>,
   journal: () => void,
@@ -87,6 +88,7 @@ export async function archiveAfterSave(
     sourceId: session.sourceId,
     observed,
     revision,
+    branch,
     on: new Date().toISOString().slice(0, 10),
     authorize: guard,
     check: (files, plan, applied) => check(session, files, plan, applied),
@@ -132,4 +134,19 @@ export async function archiveAfterSave(
       }
     },
   })
+}
+
+export async function checkArchive(session: SavedSession, authorize: () => Promise<void>) {
+  const pending = session.archivePlan
+  if (!pending || pending.plan.sourceId !== session.sourceId) conflict()
+  await authorize()
+  const applied = await inspectArchive(
+    session.path,
+    pending.plan,
+    pending.commit,
+    pending.branch,
+    (files, done) => check(session, files, pending.plan, done),
+  )
+  await authorize()
+  return applied
 }

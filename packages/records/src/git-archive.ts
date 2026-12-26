@@ -12,6 +12,7 @@ export interface ArchiveHost {
   root: string
   sourceId: string
   revision: string
+  branch: string
   observed: ReadonlyMap<string, SnapshotEntry>
   on: string
   authorize(): Promise<void>
@@ -28,7 +29,7 @@ function digest(bytes: Buffer | string) {
 export async function archiveVerified(host: ArchiveHost) {
   await host.authorize()
   const base = await repository(host.root)
-  if (base.head !== host.revision) throw new Error('conflict')
+  if (base.head !== host.revision || base.branch !== host.branch) throw new Error('archive-stale')
   const git = recordsGit(host.root)
   const source = await gitSource(git, base.head, 'Records')
   const collection = await readCollection(source, { expectedSourceId: host.sourceId })
@@ -83,6 +84,12 @@ export async function archiveVerified(host: ArchiveHost) {
     }
   }
   if (!requests.length) return
+  const paths = requests.map((request) => {
+    const record = collection.inventory.projects
+      .flatMap((project) => project.records)
+      .find((row) => row.uuid === request.uuid)!
+    return collection.files.get(record.recordRef)!.path.slice(0, -'record.md'.length)
+  })
   const tree = await git(['ls-tree', '-rz', base.head])
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   const files = new Map<string, string | null>()
@@ -91,6 +98,14 @@ export async function archiveVerified(host: ArchiveHost) {
   let size = 0
   for (const line of decoder.decode(tree).split('\0').filter(Boolean)) {
     const [info, path] = line.split('\t')
+    const text =
+      /\.(md|markdown)$/i.test(path) ||
+      path === 'records.json' ||
+      path.endsWith('/github-status.json')
+    if (!text && !paths.some((prefix) => path.startsWith(prefix))) {
+      files.set(path, null)
+      continue
+    }
     if (
       !info.startsWith('100644 blob ') ||
       !validProjectPath(path) ||
@@ -102,7 +117,7 @@ export async function archiveVerified(host: ArchiveHost) {
     if (size > 64 * 1024 * 1024) throw new Error('conflict')
     bytes.set(path, data)
     inputs.set(path, digest(data))
-    files.set(path, /\.(md|markdown|json)$/i.test(path) ? decoder.decode(data) : null)
+    files.set(path, text ? decoder.decode(data) : null)
   }
   const plan = await planArchive({
     sourceId: host.sourceId,

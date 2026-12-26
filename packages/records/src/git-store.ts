@@ -31,6 +31,7 @@ export interface GitHost {
     commit: string | undefined,
     changes: readonly SnapshotChange[],
     branch: string,
+    verified: ReadonlyMap<string, Observation>,
   ): Promise<void>
   complete(
     changes: readonly SnapshotChange[],
@@ -147,7 +148,7 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
       }
       const prepare = async (commit?: string) => {
         await verify(false)
-        await host.apply(base.head, commit, outputs, base.branch)
+        await host.apply(base.head, commit, outputs, base.branch, verified)
       }
       const commit = await commitSnapshots({
         root: host.root,
@@ -179,5 +180,5 @@ export async function destinationScope(root: string) {
   }
 }
 
-export { inspectSnapshotBatch } from '#src/git-recovery'
+export { inspectSnapshotBatch, inspectArchive } from '#src/git-recovery'
 export { archiveVerified } from '#src/git-archive'

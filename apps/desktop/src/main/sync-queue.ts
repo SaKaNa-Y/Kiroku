@@ -23,8 +23,14 @@ export interface SavedSession {
     commit: string
     branch: string
   }
-  archiveDue?: { revision: string; targets: string[] }
-  pending?: { head: string; branch: string; commit?: string; changes: readonly SnapshotChange[] }
+  archiveDue?: { branch: string; revision: string; targets: string[] }
+  pending?: {
+    publicResults?: SavedSession['observations']
+    head: string
+    branch: string
+    commit?: string
+    changes: readonly SnapshotChange[]
+  }
   next?: number
   attempts: number
   manual: boolean
