@@ -60,3 +60,13 @@ export function markTutorial(status: string) {
 function lastRecordKey(connection: string, project: string) {
   return 'kiroku.last-record.' + JSON.stringify([connection, project])
 }
+
+export function lastRecord(connection: string | undefined, project: string) {
+  try {
+    return connection
+      ? (localStorage.getItem(lastRecordKey(connection, project)) ?? undefined)
+      : undefined
+  } catch {
+    return undefined
+  }
+}

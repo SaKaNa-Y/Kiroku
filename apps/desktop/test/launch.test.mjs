@@ -1,3 +1,4 @@
+import { checkHome } from './home.mjs'
 import { registerGitHub } from './github.mjs'
 import { registerEvidenceCopy } from './clipboard.mjs'
 import assert from 'node:assert/strict'
@@ -273,6 +274,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   await rows.first().waitFor()
   assert.equal(await rows.count(), 6)
   assert.equal(await body.count(), 0)
+  await checkHome(page)
   for (const [name, count] of [
     ['Archived', 2],
     ['Explorations', 1],

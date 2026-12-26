@@ -76,7 +76,7 @@ export function homeRows(
   projects: string[],
   reason: Reason | '',
   query: string,
-  labels: Record<Reason, string>,
+  labels: Partial<Record<Reason, string>>,
 ) {
   return items
     .filter(({ project, record }) => {
@@ -96,7 +96,7 @@ export function homeRows(
           record.number,
           record.title ?? '',
           ...lines,
-          ...flags.map((key) => labels[key]),
+          ...flags.map((key) => labels[key] ?? key),
         ].some((value) => matches(value, query))
       )
     })
@@ -136,5 +136,15 @@ export function savePreference(key: string, value: string[] | Sort) {
     localStorage.setItem(key, JSON.stringify(value))
   } catch {
     /* In-memory changes still apply. */
+  }
+}
+
+export function overviewRows(items: HomeItem[], group: Group, expanded: boolean) {
+  const rows = homeRows(items, group, defaults[group], [], '', '', {})
+  const limit = group === 'actions' ? 10 : 5
+  return {
+    total: rows.length,
+    rows: expanded ? rows : rows.slice(0, limit),
+    remaining: Math.max(0, rows.length - limit),
   }
 }

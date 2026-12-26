@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Popover } from '@base-ui/react/popover'
 import { Reader } from './Reader'
+import { Overview, type Folder } from './Overview'
 import { Home } from './Home'
 import type { HomeItem } from './homeItems'
 import type { RecordSummary } from '../../shared/bridge'
@@ -91,12 +92,23 @@ export function Projects({
         ? projects[0]
         : undefined,
   )
-  const [page, showPage] = useState<'home' | 'reader'>(
-    !externalRecord && destination?.dashboard === 'home' ? 'home' : 'reader',
+  const [page, showPage] = useState<'home' | 'reader' | 'overview'>(
+    externalRecord
+      ? 'reader'
+      : destination?.dashboard === 'overview' && choice
+        ? 'overview'
+        : destination?.dashboard === 'home' || (destination?.project && !choice)
+          ? 'home'
+          : 'reader',
   )
+  const [visitedHome, visitHome] = useState(page === 'home')
+  const [visitedOverview, visitOverview] = useState(page === 'overview')
+  const [folder, setFolder] = useState<Folder>()
+  const directorySearch = useRef<HTMLInputElement>(null)
   const [passage, setPassage] = useState<string>()
   function setSelected(project: Project | undefined) {
     setPassage(undefined)
+    setFolder(undefined)
     showPage('reader')
     setInitial(undefined)
     select(project)
@@ -115,7 +127,7 @@ export function Projects({
     count === 1 ? t('oneRecord') : count ? t('recordCount', { count }) : t('noRecords')
 
   useEffect(() => {
-    const target = search.current ?? heading.current
+    const target = page === 'home' ? directorySearch.current : (search.current ?? heading.current)
     target?.focus()
   }, [selected?.projectId, page])
 
@@ -130,7 +142,7 @@ export function Projects({
       </section>
     )
 
-  function choices(onPick: (project: Project) => void, inMenu = false) {
+  function choices(onPick: (project: Project) => void, inMenu = false, searchRef = search) {
     const nameTerm = nameKey(inMenu ? menuQuery : query)
     const pathTerm = (inMenu ? menuQuery : query).trim().normalize().toLowerCase()
     const matches = projects.filter(
@@ -145,13 +157,13 @@ export function Projects({
     function navigate(event: KeyboardEvent<HTMLElement>) {
       if (event.nativeEvent.isComposing || event.metaKey || event.altKey || event.ctrlKey) return
       const { key, target, currentTarget } = event
-      if (target !== search.current && key === '/') {
+      if (target !== searchRef.current && key === '/') {
         event.preventDefault()
-        search.current?.focus()
+        searchRef.current?.focus()
         return
       }
       if (!matches.length) return
-      if (target === search.current && key === 'Enter') {
+      if (target === searchRef.current && key === 'Enter') {
         event.preventDefault()
         pick(matches[0])
       } else if (key === 'ArrowUp' || key === 'ArrowDown') {
@@ -169,7 +181,7 @@ export function Projects({
         <label className="project-search">
           <span className="icon i-lucide-search" aria-hidden="true" />
           <Input
-            ref={search}
+            ref={searchRef}
             type="search"
             aria-label={t('searchProjects')}
             placeholder={t('searchProjects')}
@@ -208,6 +220,7 @@ export function Projects({
 
   function home() {
     setMenu(false)
+    visitHome(true)
     setQuery('')
     showPage('home')
     rememberPage(view.connectionId, undefined, undefined, 'home')
@@ -227,16 +240,25 @@ export function Projects({
       {t('board.home')}
     </Button>
   )
-  if (page === 'home')
-    return (
+  function overview(project: Project) {
+    setMenu(false)
+    visitOverview(true)
+    select(project)
+    showPage('overview')
+    rememberPage(view.connectionId, project.projectId, undefined, 'overview')
+  }
+  const directory = visitedHome && (
+    <div className="board-page" hidden={page !== 'home'}>
       <Home
         view={view}
         open={open}
         details={details}
         allProjects={allProjects}
-        directory={choices(setSelected)}
+        directory={choices(overview, false, directorySearch)}
       />
-    )
+    </div>
+  )
+  if (!selected && page === 'home') return directory
   if (!selected)
     return (
       <section className="project-pane">
@@ -286,7 +308,8 @@ export function Projects({
                 >
                   {choices((next) => {
                     setMenu(false)
-                    setSelected(next)
+                    if (page === 'overview') overview(next)
+                    else setSelected(next)
                   }, true)}
                   {homeButton}
                 </Popover.Popup>
@@ -305,48 +328,79 @@ export function Projects({
     </>
   )
   return (
-    <Reader
-      view={view}
-      {...{ initialPassage: passage }}
-      refresh={refresh}
-      key={selected.projectId}
-      connection={view.connectionId}
-      restoreRecord={initial?.project === selected.projectId ? initial.record : undefined}
-      viewId={view.viewId}
-      projectId={selected.projectId}
-      projectPath={selected.path}
-      initialDuplicate={
-        duplicate?.projectId === selected.projectId ? duplicate.record : view.initialRecord
-      }
-      switchProject={(item) => {
-        setDuplicate(item)
-        setSelected(projects.find((p) => p.projectId === item.projectId))
-      }}
-      project={project}
-      menu={menu}
-      settings={settings}
-      back={
-        <>
-          <div className="home-navigation">
-            {extraBack}
-            {homeButton}
-            {progress?.(selected.projectId)}
-            {allProjects}
-          </div>
-          {projects.length > 1 && (
-            <Button
-              className="project-back"
-              onClick={() => {
-                rememberPage(view.connectionId)
-                setSelected(undefined)
-              }}
-            >
-              <span aria-hidden="true" className="icon i-lucide-arrow-left" />
-              {t('backToProjects')}
-            </Button>
-          )}
-        </>
-      }
-    />
+    <>
+      {directory}
+      {visitedOverview && (
+        <div className="board-page" hidden={page !== 'overview'}>
+          <Overview
+            key={selected.projectId}
+            project={selected}
+            view={view}
+            open={open}
+            title={page === 'overview' ? project : null}
+            navigation={
+              <>
+                {homeButton}
+                {progress?.(selected.projectId)}
+                {allProjects}
+              </>
+            }
+            folder={(name) => {
+              setSelected(selected)
+              setFolder(name)
+              setDuplicate(undefined)
+            }}
+          />
+        </div>
+      )}
+      {page === 'reader' && (
+        <Reader
+          view={view}
+          {...{ initialPassage: passage, initialFolder: folder }}
+          refresh={refresh}
+          key={selected.projectId}
+          connection={view.connectionId}
+          restoreRecord={initial?.project === selected.projectId ? initial.record : undefined}
+          viewId={view.viewId}
+          projectId={selected.projectId}
+          projectPath={selected.path}
+          initialDuplicate={
+            duplicate?.projectId === selected.projectId ? duplicate.record : view.initialRecord
+          }
+          switchProject={(item) => {
+            setDuplicate(item)
+            setSelected(projects.find((p) => p.projectId === item.projectId))
+          }}
+          project={project}
+          menu={menu}
+          settings={settings}
+          back={
+            <>
+              <div className="home-navigation">
+                {extraBack}
+                <Button className="home-link" onClick={() => overview(selected)}>
+                  {t('overview')}
+                </Button>
+                {homeButton}
+                {progress?.(selected.projectId)}
+                {allProjects}
+              </div>
+              {projects.length > 1 && (
+                <Button
+                  className="project-back"
+                  onClick={() => {
+                    rememberPage(view.connectionId)
+                    setSelected(undefined)
+                  }}
+                >
+                  <span aria-hidden="true" className="icon i-lucide-arrow-left" />
+                  {t('backToProjects')}
+                </Button>
+              )}
+            </>
+          }
+        />
+      )}
+    </>
   )
 }

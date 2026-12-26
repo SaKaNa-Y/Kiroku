@@ -516,7 +516,9 @@
     "suggested": "Suggested",
     "more": "Show {{count}} more",
     "less": "Show less",
-    "none": "No matching items"
+    "none": "No matching items",
+    "read": "Read more",
+    "resume": "Resume reading"
   },
   "progressTable": {
     "pin": "Pin",
