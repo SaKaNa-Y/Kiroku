@@ -1,4 +1,4 @@
-import { useVisitState, useVisitPosition, VisitContext } from './VisitState'
+import { useVisitState, useVisitPosition } from './VisitState'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -57,11 +57,6 @@ export default function RecordView({
   const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
   const [selected, setSelected] = useVisitState<EvidenceCitation | undefined>('citation', undefined)
-  const visit = useContext(VisitContext)
-  useLayoutEffect(() => {
-    visit?.slots.set('evidenceName', selected?.label || selected?.name)
-  }, [visit, selected])
-
   const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
     useContext(ReadingContext)!
   useVisitPosition(article, 'article', !showEvidence)

@@ -1,3 +1,4 @@
+import { evidenceName } from './visits'
 import type { HistoryPath, Visit } from './visits'
 import { useTranslation } from 'react-i18next'
 import { useRef, useState } from 'react'
@@ -41,7 +42,7 @@ export function HistoryMenu({ history, go }: { history: HistoryPath; go: (visit:
               {v.record.number} · {v.record.title || t('untitled')}
               <small>
                 {v.evidence
-                  ? (v.slots.get('evidenceName') as string) || t('visitUI.evidence')
+                  ? evidenceName(v) || t('visitUI.evidence')
                   : v.location || t('recordTab')}
               </small>
             </button>

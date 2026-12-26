@@ -1,4 +1,4 @@
-import { useVisitPosition } from './VisitState'
+import { useVisitPosition, VisitContext } from './VisitState'
 import { usePassage } from './usePassage'
 import { Divider, useLayout } from './ReaderLayout'
 import { ComparisonRead } from './Comparison'
@@ -165,6 +165,7 @@ function Document({
   whole: boolean
 }) {
   const { t } = useTranslation()
+  const visit = useContext(VisitContext)
   const observe = useContext(ComparisonRead)
   const [reply, setReply] = useState<Reply>()
   const [loadedView, setLoadedView] = useState('')
@@ -206,10 +207,14 @@ function Document({
               ? citation.citationId
               : '',
         )
-        onHeading(
+        const title =
           result.status === 'ok' && result.data.kind === 'markdown'
             ? (result.data.heading?.title ?? '')
-            : '',
+            : ''
+        onHeading(title)
+        visit?.slots.set(
+          'heading',
+          title && !whole ? { citationId: citation.citationId, title } : undefined,
         )
         setUnresolved(unavailableHeading)
         setLoadedView(viewId)
@@ -220,7 +225,7 @@ function Document({
     return () => {
       current = false
     }
-  }, [viewId, recordRef, citation, whole, retry, warn, onHeading, observe])
+  }, [viewId, recordRef, citation, whole, retry, warn, onHeading, observe, visit])
   const documentRoot = useRef<HTMLDivElement>(null)
   useVisitPosition(
     documentRoot,
