@@ -1,7 +1,7 @@
 import { HistoryMenu } from './HistoryMenu'
 import { VisitContext } from './VisitState'
 import { emptyPath, enter, startVisit, revisit, type Visit, type HistoryPath } from './visits'
-import type { PassageLocation } from './search'
+import type { BlockLocation, PassageLocation } from './search'
 import { Find } from './Find'
 import { rememberPage } from './workPage'
 import { createPortal } from 'react-dom'
@@ -78,7 +78,7 @@ function Detail({
   viewId: string
   record: RecordSummary
   fragment?: string
-  initialPassage?: PassageLocation
+  initialPassage?: BlockLocation
   follow: (id: string, fragment?: string) => void
   onDuplicate: (item: DuplicateRecord) => void
 }) {
@@ -130,6 +130,7 @@ function Detail({
 }
 
 interface ReaderProps {
+  initialLine?: number
   connection: string | undefined
   restoreRecord: string | undefined
   initialFolder?: Folder
@@ -146,6 +147,7 @@ interface ReaderProps {
 }
 
 export function Reader({
+  initialLine,
   connection,
   restoreRecord,
   initialFolder,
@@ -188,7 +190,9 @@ export function Reader({
     }
     return previous?.choice
   }
-  const [passage, setPassage] = useState<PassageLocation & { query: string }>()
+  const [passage, setPassage] = useState<
+    undefined | BlockLocation | (PassageLocation & { query: string })
+  >(initialLine === undefined ? undefined : { line: initialLine })
   const [fragment, setFragment] = useState<string>()
   const [choice, setSelected] = useState<RecordSummary | undefined>(
     initialDuplicate ?? sessions.get(sessionKey)?.choice,
@@ -681,7 +685,10 @@ export function Reader({
       )}
       <ReadingContext.Provider value={mode}>
         <div className="reading">
-          <Find record={selected} initialPassage={passage} />
+          <Find
+            record={selected}
+            initialPassage={passage && 'query' in passage ? passage : undefined}
+          />
           {selected && position < 0 && (
             <div className="list-mismatch" role="status">
               {t('listUI.outside')}{' '}

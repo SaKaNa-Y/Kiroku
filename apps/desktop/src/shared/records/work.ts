@@ -34,9 +34,9 @@ export function workSummary(record: RecordFacts) {
   const attention = [
     ...record.decisions
       .filter((d) => d.effective && d.choice === 'pending')
-      .map((d) => d.description ?? ''),
-    ...cases.filter((c) => c.reviewHold || conflicts(c.attempts, currentBuild)).map((c) => c.text),
-  ].filter(Boolean)
+      .map((d) => ({ text: d.description ?? '', line: d.at.line })),
+    ...cases.filter((c) => c.reviewHold || conflicts(c.attempts, currentBuild)),
+  ].filter((item) => item.text)
   return {
     date,
     priority:
@@ -45,7 +45,12 @@ export function workSummary(record: RecordFacts) {
         : undefined,
     now: now.map((a) => a.text),
     waiting: waiting.map((a) => a.text),
-    attention,
+    attention: attention.map((item) => item.text),
+    lines: {
+      actions: now.map((item) => item.line),
+      attention: attention.map((item) => item.line),
+      waiting: waiting.map((item) => item.line),
+    },
     progress: record.work?.description || reading.assessment?.text || '',
     ...(!cases.length
       ? { unknown: 'cases' as const }
