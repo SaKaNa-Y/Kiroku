@@ -32,6 +32,7 @@ export function importBridge(
 
   return {
     githubAccounts: (...args) => invoke('githubAccounts', ...args),
+    openTokenForm: (...args) => invoke('openTokenForm', ...args),
     async getGitHubCliHint(...args) {
       if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
       return invoke('getGitHubCliHint', {})

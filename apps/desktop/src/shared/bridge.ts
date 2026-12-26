@@ -21,6 +21,7 @@ export type GitHubCliHint =
   | { kind: 'unavailable' }
 
 export interface GitHubApi {
+  openTokenForm(input: { type: 'classic' | 'fine-grained' }): Promise<Result<null, CommonError>>
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
 }
@@ -139,6 +140,7 @@ type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
   githubAccounts: 'kiroku:github-accounts',
+  openTokenForm: 'kiroku:open-token-form',
   getGitHubCliHint: 'kiroku:github-cli-hint',
   calendarExample: 'kiroku:calendar-example',
   listConnections: 'kiroku:list-connections',
@@ -178,6 +180,7 @@ export interface ImportApi {
 
 export interface Requests extends ReaderApi {
   githubAccounts: GitHubApi['githubAccounts']
+  openTokenForm: GitHubApi['openTokenForm']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>
   calendarExample(input: ImportRequest & { action: ExampleAction }): Promise<ExampleResult>
   listConnections(input: Record<string, never>): Promise<Result<ConnectionList, CommonError>>

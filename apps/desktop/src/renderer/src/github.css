@@ -1,0 +1,133 @@
+.gh-settings {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 15px;
+}
+.gh-settings h3 {
+  font-size: 14px;
+  margin: 0 0 10px;
+}
+.gh-account,
+.gh-options button,
+.gh-buttons,
+.gh-back {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.gh-account {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.gh-account small,
+.gh-options small {
+  display: block;
+  color: var(--sub);
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 420;
+}
+.gh-signout,
+.gh-connect,
+.gh-buttons button,
+.gh-confirm,
+.gh-options button {
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  font-weight: 550;
+}
+.gh-signout,
+.gh-buttons button {
+  white-space: nowrap;
+}
+.gh-connect,
+.gh-options button,
+.gh-confirm {
+  width: 100%;
+}
+.popup.gh-popup {
+  width: min(400px, 94vw);
+}
+.gh-flow {
+  position: relative;
+  width: min(342px, 100%);
+  text-align: left;
+  font-size: 14px;
+}
+.gh-flow h2 {
+  margin: 20px 0;
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.gh-back {
+  color: var(--sub);
+  font-size: 13px;
+}
+.gh-options {
+  display: grid;
+  gap: 10px;
+}
+.gh-options button {
+  text-align: left;
+  padding: 14px;
+  gap: 13px;
+}
+.gh-options .icon:last-child {
+  margin-left: auto;
+}
+.gh-flow .primary {
+  background: var(--fg);
+  color: var(--base);
+}
+.gh-flow .primary small {
+  color: inherit;
+}
+.gh-settings button:enabled:hover,
+.gh-popup button:enabled:hover,
+.gh-options button:enabled:hover {
+  opacity: 0.78;
+}
+.gh-buttons {
+  justify-content: flex-end;
+}
+.gh-buttons .gh-remove,
+.gh-signout,
+.gh-flow [role='alert'],
+.gh-settings [role='alert'] {
+  color: light-dark(#ad3529, #ff9486);
+}
+.gh-popup p,
+.gh-flow p:not(.token-form p) {
+  margin-block: 14px;
+  line-height: 1.5;
+}
+.gh-flow .token-form p {
+  margin: 0;
+}
+.gh-review strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 810px) {
+  .gh-popup:has(.token-form) {
+    min-height: 465px;
+    left: calc(50% - 190px);
+  }
+  .gh-popup:has(.with-guide) {
+    left: 50%;
+    width: 780px;
+    min-height: 465px;
+  }
+  .gh-flow .token-guide {
+    position: absolute;
+    left: 380px;
+    top: 0;
+  }
+}
+@media (max-width: 809px) {
+  .gh-flow .token-guide {
+    margin-top: 20px;
+  }
+}

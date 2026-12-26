@@ -1,3 +1,4 @@
+import { registerGitHub } from './github.mjs'
 import { registerEvidenceCopy } from './clipboard.mjs'
 import assert from 'node:assert/strict'
 import {
@@ -57,6 +58,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'getLayout',
     'saveLayout',
     'githubAccounts',
+    'openTokenForm',
     'getGitHubCliHint',
     'calendarExample',
     'listConnections',
@@ -1519,4 +1521,5 @@ test(
   },
 )
 
+registerGitHub()
 registerEvidenceCopy(launchApp, false)

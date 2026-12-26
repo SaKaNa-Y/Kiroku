@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -39,30 +39,80 @@ async function connect(accounts: Accounts, login: string) {
   return result.next
 }
 
-it('pins each confirmed identity across restart and pauses a reassigned login independently', async () => {
+it('pins the confirmed identity across restart and pauses a reassigned login', async () => {
   const { accounts, verify, dir, file } = await setup()
   const work = await connect(accounts, 'work')
-  const personal = await connect(accounts, 'personal')
   expect(await readFile(file, 'utf8')).not.toContain('sentinel')
   const restart = new Accounts(dir, verify)
   expect(await restart.run({ action: 'list' })).toEqual({
     kind: 'accounts',
-    accounts: [work, personal],
+    accounts: [work],
   })
-  expect(verify).toHaveBeenCalledTimes(2)
+  expect(verify).toHaveBeenCalledTimes(1)
   verify.mockRejectedValueOnce(new Error('offline'))
   expect(await restart.run({ action: 'recheck', version: work.version })).toEqual({
     kind: 'unavailable',
   })
   const original = verify.getMockImplementation()!
-  verify.mockImplementationOnce(async (login) => ({ ...(await original(login)), id: 3 }))
+  const preview = await restart.run({ action: 'verify-cli', login: 'work' })
+  if (preview.kind !== 'preview') throw new Error(preview.kind)
   const check = () => restart.run({ action: 'recheck', version: work.version })
+  verify.mockImplementationOnce(async (login) => ({ ...(await original(login)), id: 3 }))
   await Promise.all([check(), check()])
+  expect(await restart.run({ action: 'confirm', preview: preview.next.version })).toEqual({
+    kind: 'stale',
+  })
   expect(verify).toHaveBeenCalledTimes(4)
   expect(verify).toHaveBeenLastCalledWith('work')
   expect(await new Accounts(dir, verify).run({ action: 'list' })).toMatchObject({
-    accounts: [personal, { id: 1, state: 'paused' }],
+    accounts: [{ id: 1, state: 'paused' }],
   })
+})
+
+it('rejects a superseded preview and requires sign-out to change users', async () => {
+  const { accounts, dir, verify } = await setup()
+  const first = await accounts.run({ action: 'verify-cli', login: 'work' })
+  if (first.kind !== 'preview') throw new Error(first.kind)
+  const personal = await connect(accounts, 'personal')
+  expect(await accounts.run({ action: 'confirm', preview: first.next.version })).toEqual({
+    kind: 'stale',
+  })
+  expect(await accounts.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'wrong-account',
+  })
+  const restored = new Accounts(dir, verify)
+  expect(await restored.run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [personal] })
+  expect(
+    await restored.run({ action: 'remove', version: personal.version, confirmed: true }),
+  ).toEqual({ kind: 'accounts', accounts: [] })
+  const work = await connect(restored, 'work')
+  expect(await new Accounts(dir, verify).run({ action: 'list' })).toEqual({
+    kind: 'accounts',
+    accounts: [work],
+  })
+})
+
+it('preserves an ambiguous store without choosing or exposing a login', async () => {
+  const { accounts, dir, verify, file } = await setup()
+  const work = await connect(accounts, 'work')
+  const other = await setup()
+  await connect(other.accounts, 'personal')
+  const data = JSON.stringify([
+    ...JSON.parse(await readFile(file, 'utf8')),
+    ...JSON.parse(await readFile(other.file, 'utf8')),
+  ])
+  await writeFile(file, data)
+  const restored = new Accounts(dir, verify)
+  verify.mockClear()
+  expect(await restored.run({ action: 'list' })).toEqual({ kind: 'save-failed' })
+  expect(await restored.run({ action: 'recheck', version: work.version })).toEqual({
+    kind: 'save-failed',
+  })
+  expect(await restored.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'save-failed',
+  })
+  expect(verify).not.toHaveBeenCalled()
+  expect(await readFile(file, 'utf8')).toBe(data)
 })
 
 it('ignores cancelled verification, a different replacement and a late rejection', async () => {
@@ -98,7 +148,6 @@ it('ignores cancelled verification, a different replacement and a late rejection
 it('rejects a delayed response without pausing the CLI credential that recovered', async () => {
   const { dir } = await setup()
   const accounts = new Accounts(dir)
-  const { writeFile } = await import('node:fs/promises')
   const install = (token: string) =>
     writeFile(join(dir, 'gh'), '#!/bin/sh\necho ' + token, { mode: 0o700 })
   await install('first')
@@ -144,7 +193,6 @@ it('rejects a delayed response without pausing the CLI credential that recovered
 
 it('persists a pause only when verification fails during 401 recovery', async () => {
   const { dir } = await setup()
-  const { writeFile } = await import('node:fs/promises')
   const install = (work: string) =>
     writeFile(
       join(dir, 'gh'),
@@ -175,12 +223,11 @@ esac
   })
   const accounts = new Accounts(dir)
   const work = await connect(accounts, 'work')
-  const personal = await connect(accounts, 'personal')
   denyProbe = true
   const check = { action: 'recheck', version: work.version } as const
   expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
   denyProbe = false
-  expect(await accounts.run(check)).toEqual({ kind: 'accounts', accounts: [work, personal] })
+  expect(await accounts.run(check)).toEqual({ kind: 'accounts', accounts: [work] })
   await install('second')
   denyProbe = true
   const target = 'https://github.com/example/project/issues/1'
@@ -190,7 +237,7 @@ esac
   })
   const restart = new Accounts(dir)
   expect(await restart.run({ action: 'list' })).toMatchObject({
-    accounts: [personal, { id: 1, state: 'paused' }],
+    accounts: [{ id: 1, state: 'paused' }],
   })
   denyProbe = false
   fetch.mockClear()

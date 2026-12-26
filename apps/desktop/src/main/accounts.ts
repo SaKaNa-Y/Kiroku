@@ -50,7 +50,7 @@ export class Accounts {
   private readonly path: string
   private rows: Binding[] = []
   private loaded = false
-  private readonly unsavedRemovals = new Set<string>()
+  private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
   private readonly reads = new Map<number, AbortController>()
   private readonly clients = new Map<number, Verified>()
@@ -80,9 +80,8 @@ export class Accounts {
           if (!file.isFile()) throw new Error('Invalid account store')
           const rows = z.array(binding).parse(JSON.parse(await readFile(this.path, 'utf8')))
           if (
-            rows.some((r) => r.info.sessionOnly || (r.info.method === 'cli') !== !r.ciphertext) ||
-            new Set(rows.map((r) => r.info.id)).size !== rows.length ||
-            new Set(rows.map((r) => r.info.version)).size !== rows.length
+            rows.length > 1 ||
+            rows.some((r) => r.info.sessionOnly || (r.info.method === 'cli') !== !r.ciphertext)
           )
             throw new Error('Invalid account store')
           this.rows = rows
@@ -98,15 +97,28 @@ export class Accounts {
     return result
   }
 
+  async drain() {
+    let pending
+    do {
+      pending = this.tail
+      await pending
+    } while (pending !== this.tail)
+    return { deactivationNotSaved: this.unsavedDeactivations.size > 0 }
+  }
+
   private list(): AccountResult {
-    return { kind: 'accounts', accounts: this.rows.map((r) => r.info) }
+    return {
+      kind: 'accounts',
+      accounts: this.rows.map((r) => r.info),
+      ...(this.unsavedDeactivations.size ? { deactivationNotSaved: true as const } : {}),
+    }
   }
 
   private async persist(rows: Binding[]) {
     await writeFileAtomic(this.path, JSON.stringify(rows.filter((r) => !r.info.sessionOnly)), {
       mode: 0o600,
     })
-    this.unsavedRemovals.clear()
+    this.unsavedDeactivations.clear()
   }
 
   private retire(id: number) {
@@ -124,9 +136,9 @@ export class Accounts {
     this.rows = this.rows.map((r) => (r === row ? inactive : r))
     if (
       !row.info.sessionOnly &&
-      (row.info.state !== 'removing' || this.unsavedRemovals.has(version))
+      (row.info.state !== 'removing' || this.unsavedDeactivations.has(version))
     ) {
-      this.unsavedRemovals.add(version)
+      this.unsavedDeactivations.add(version)
       try {
         await this.persist(this.rows)
       } catch {
@@ -145,11 +157,11 @@ export class Accounts {
 
   private async save(next: Binding, client?: Verified): Promise<AccountResult> {
     const id = next.info.id
-    const rows = this.rows.filter((r) => r.info.id !== id).concat(next)
+    const current = this.rows[0]
+    if (current && current.info.id !== id) return { kind: 'wrong-account' }
     // Switching to session access must still erase a remembered binding.
-    if (!next.info.sessionOnly || this.rows.some((r) => r.info.id === id && !r.info.sessionOnly))
-      await this.persist(rows)
-    this.rows = rows
+    if (!next.info.sessionOnly || (current && !current.info.sessionOnly)) await this.persist([next])
+    this.rows = [next]
     this.retire(id)
     if (client) this.clients.set(id, client)
     return this.list()
@@ -182,7 +194,7 @@ export class Accounts {
             )
               return { kind: 'stale' }
             this.selection = undefined
-            const current = this.rows.find((r) => r.info.id === next.info.id)
+            const current = this.rows[0]
             if (current?.info.version !== pending.previous?.version) return { kind: 'stale' }
             return this.save(next, pending.client)
           })
@@ -214,11 +226,15 @@ export class Accounts {
             ? 'fine-grained'
             : 'classic'
       const next = describe(identity, method)
-      const previous = rows.find((r) => r.info.id === identity.id)?.info
-      if (input.replacing && previous?.version !== input.replacing) return { kind: 'wrong-account' }
+      const previous = rows[0]?.info
+      if (
+        (previous && previous.id !== identity.id) ||
+        (input.replacing && previous?.version !== input.replacing)
+      )
+        return { kind: 'wrong-account' }
       if (previous?.state === 'removing')
         return {
-          kind: this.unsavedRemovals.has(previous.version)
+          kind: this.unsavedDeactivations.has(previous.version)
             ? 'deactivation-not-saved'
             : 'cleanup-incomplete',
         }
@@ -313,6 +329,7 @@ export class Accounts {
     try {
       return await this.save(paused)
     } catch {
+      this.unsavedDeactivations.add(paused.info.version)
       return { kind: 'deactivation-not-saved' }
     }
   }

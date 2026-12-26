@@ -5,6 +5,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SessionDiagnostics } from './SessionDiagnostics'
+import { GitHubSettings } from './GitHubSettings'
 import './settings.css'
 
 export function Settings({
@@ -62,6 +63,7 @@ export function Settings({
             <>
               <Dialog.Title>{t('settings')}</Dialog.Title>
               {children}
+              <GitHubSettings />
               {problem && (
                 <div className={'notice ' + problem} role="alert">
                   <span

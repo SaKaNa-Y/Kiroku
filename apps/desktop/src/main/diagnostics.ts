@@ -21,6 +21,7 @@ const failures: Record<
   getRecord: 'RECORD_FAILED',
   revealEvidence: 'EVIDENCE_FAILED',
   openEvidence: 'EVIDENCE_FAILED',
+  openTokenForm: 'LINK_FAILED',
   openWebLink: 'LINK_FAILED',
 }
 

@@ -66,11 +66,9 @@ async function connect(accounts: Accounts, token: string, remember?: boolean) {
   return preview.next
 }
 
-it('keeps session access out of storage, preserves locked ciphertext and rotates the key after unlock', async () => {
-  const { accounts, api, storage, restart, disk, cli } = await fixture()
+it('preserves locked ciphertext and rotates the key after unlock', async () => {
+  const { accounts, storage, restart, disk, cli } = await fixture()
   const saved = await connect(accounts, classic)
-  api.id = 2
-  await connect(accounts, fine, false)
   expect(storage.encryptStringAsync).toHaveBeenCalledTimes(1)
   const before = await disk()
   expect(before).not.toContain('sentinel')
@@ -85,7 +83,6 @@ it('keeps session access out of storage, preserves locked ciphertext and rotates
   if (locked.kind !== 'accounts') throw new Error(locked.kind)
   expect(locked.accounts[0]!.state).toBe('locked')
   expect(JSON.parse(await disk())[0].ciphertext).toBe(JSON.parse(before)[0].ciphertext)
-  api.id = 1
   storage.decryptStringAsync.mockResolvedValueOnce({ result: classic, shouldReEncrypt: true })
   expect(
     await restored.run({ action: 'recheck', version: locked.accounts[0]!.version }),
@@ -136,36 +133,38 @@ it('previews access loss and leaves the existing connection intact until confirm
   expect(await accounts.run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [replaced] })
 })
 
-it('pauses only a rejected account across restarts without retrying or clearing another account', async () => {
+it('pauses a rejected token across restarts without retrying or switching accounts', async () => {
   const { accounts, api, fetch, restart } = await fixture()
-  const one = await connect(accounts, classic)
-  api.id = 2
-  const two = await connect(accounts, fine)
+  const original = await connect(accounts, classic)
   api.status = 403
-  expect(await accounts.readStatus(one.version, target)).toMatchObject({
+  expect(await accounts.readStatus(original.version, target)).toMatchObject({
     error: { code: 'forbidden' },
   })
   api.status = 401
   fetch.mockClear()
-  expect(await accounts.readStatus(one.version, target)).toMatchObject({
+  expect(await accounts.readStatus(original.version, target)).toMatchObject({
     error: { code: 'unauthorized' },
   })
   expect(fetch).toHaveBeenCalledTimes(1)
   const restored = restart()
   expect(await restored.run({ action: 'list' })).toMatchObject({
-    accounts: [two, { id: 1, state: 'paused' }],
+    accounts: [{ id: 1, state: 'paused' }],
   })
-  expect(await restored.readStatus(one.version, target)).toBeUndefined()
+  expect(await restored.readStatus(original.version, target)).toBeUndefined()
   api.status = 200
+  api.id = 2
+  expect(await restored.run({ action: 'verify-token', token: fine, remember: false })).toEqual({
+    kind: 'wrong-account',
+  })
   api.id = 1
   const replacement = await connect(restored, classic)
-  expect(await restored.run({ action: 'remove', version: one.version, confirmed: true })).toEqual({
-    kind: 'stale',
-  })
+  expect(
+    await restored.run({ action: 'remove', version: original.version, confirmed: true }),
+  ).toEqual({ kind: 'stale' })
   expect(
     await restored.run({ action: 'remove', version: replacement.version, confirmed: true }),
-  ).toEqual({ kind: 'accounts', accounts: [two] })
-  expect(await restart().run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [two] })
+  ).toEqual({ kind: 'accounts', accounts: [] })
+  expect(await restart().run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [] })
 })
 
 it('blocks reads after failed removal and allows cleanup to be retried', async () => {
@@ -174,7 +173,14 @@ it('blocks reads after failed removal and allows cleanup to be retried', async (
   const remove = () => accounts.run({ action: 'remove', version, confirmed: true })
   await rename(dir, dir + '-moved')
   try {
-    expect(await remove()).toEqual({ kind: 'deactivation-not-saved' })
+    const pending = accounts.drain()
+    const removal = remove()
+    expect(await pending).toEqual({ deactivationNotSaved: true })
+    expect(await removal).toEqual({ kind: 'deactivation-not-saved' })
+    expect(await accounts.run({ action: 'list' })).toMatchObject({
+      accounts: [{ state: 'removing' }],
+      deactivationNotSaved: true,
+    })
     expect(await accounts.run({ action: 'verify-token', token: classic })).toEqual({
       kind: 'deactivation-not-saved',
     })
@@ -186,6 +192,7 @@ it('blocks reads after failed removal and allows cleanup to be retried', async (
     accounts: [{ state: 'connected' }],
   })
   expect(await remove()).toEqual({ kind: 'accounts', accounts: [] })
+  expect(await accounts.drain()).toEqual({ deactivationNotSaved: false })
   expect(await disk()).toBe('[]')
 })
 
@@ -262,7 +269,9 @@ it('reports when a rejected token could only be paused for this process', async 
     })
     expect(await accounts.run({ action: 'list' })).toMatchObject({
       accounts: [{ state: 'paused' }],
+      deactivationNotSaved: true,
     })
+    expect(await accounts.drain()).toEqual({ deactivationNotSaved: true })
   } finally {
     await rename(dir + '-moved', dir)
   }
@@ -316,7 +325,7 @@ it.each(['keep', 'remove', 'replace'])(
 )
 
 it('connects, replaces and pauses session tokens without writing an account file', async () => {
-  const { accounts, api, restart, disk } = await fixture()
+  const { accounts, api, restart, disk, storage } = await fixture()
   await connect(accounts, classic, false)
   const { version } = await connect(accounts, fine, false)
   api.status = 401
@@ -324,6 +333,7 @@ it('connects, replaces and pauses session tokens without writing an account file
     kind: 'accounts',
     accounts: [{ state: 'paused', sessionOnly: true }],
   })
+  expect(storage.encryptStringAsync).not.toHaveBeenCalled()
   await expect(disk()).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await restart().run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [] })
 })

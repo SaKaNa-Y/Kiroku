@@ -1,0 +1,184 @@
+.token-form {
+  width: 100%;
+  max-width: 342px;
+  font-weight: 550;
+}
+.token-label,
+.token-guide-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.token-label span,
+.token-storage p,
+.token-guide li,
+.token-guide [role='alert'] {
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.45;
+}
+.token-field {
+  margin-top: 9px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 14px;
+  color: var(--sub);
+  background: var(--base);
+  border: 1px solid color-mix(in srgb, var(--fg) 36%, transparent);
+  border-radius: 9px;
+}
+.token-field:focus-within {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
+}
+.token-field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-weight: 450;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  outline: none;
+}
+.token-field button {
+  width: 44px;
+  height: 44px;
+}
+.token-storage {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 20px 0 24px;
+}
+.token-storage input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--fg);
+}
+.token-storage p {
+  grid-column: 2;
+}
+.token-verify {
+  width: 100%;
+  height: 46px;
+  background: var(--fg);
+  color: var(--base);
+  border-radius: 10px;
+}
+.token-verify:disabled {
+  background: var(--plate);
+  color: var(--sub);
+  opacity: 1;
+}
+.token-help {
+  margin-top: 20px;
+  width: 100%;
+  border-top: 1px solid var(--line);
+  padding: 14px 0 8px;
+}
+.token-help .icon:last-child {
+  margin-left: auto;
+}
+.token-help[aria-expanded='true'] .icon:last-child {
+  transform: rotate(180deg);
+}
+.token-guide {
+  width: 332px;
+  max-width: 100%;
+  max-height: 400px;
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  padding: 0 6px 6px 26px;
+}
+.token-guide[hidden] {
+  display: none;
+}
+.token-guide-title h2 {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.token-guide-title button {
+  width: 30px;
+  height: 30px;
+  color: var(--sub);
+  border-radius: 6px;
+}
+.token-types {
+  display: flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--plate);
+  margin-top: 14px;
+}
+.token-types button {
+  flex: 1;
+  height: 29px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.token-types [aria-pressed='true'] {
+  background: var(--base);
+  box-shadow: 0 1px 4px #0002;
+}
+.token-guide ol {
+  margin: 16px 0;
+  list-style: none;
+  padding: 0;
+  counter-reset: step;
+}
+.token-guide li {
+  position: relative;
+  padding-left: 34px;
+  counter-increment: step;
+}
+.token-guide li + li {
+  margin-top: 11px;
+}
+/* Size the step to the longer translation so the creation button stays in place. */
+.token-guidance {
+  display: grid;
+}
+.token-guidance span {
+  grid-area: 1 / 1;
+}
+.token-guidance [aria-hidden='true'] {
+  visibility: hidden;
+}
+.token-guide li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  width: 22px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+.token-guide strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--fg);
+}
+.token-create {
+  width: 100%;
+  height: 40px;
+  border: 1px solid color-mix(in srgb, var(--fg) 36%, transparent);
+  border-radius: 9px;
+  font-weight: 550;
+}
+.token-guide-title button:hover,
+.token-create:hover {
+  background: var(--soft);
+}
+.token-guide [role='alert'] {
+  margin-top: 8px;
+}

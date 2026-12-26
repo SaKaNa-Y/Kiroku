@@ -29,6 +29,7 @@ export function registerImports(
   calendar?: Calendar,
   activated: () => Promise<boolean> = async () => false,
   accounts?: Accounts,
+  openTokenForm?: (url: string) => Promise<void>,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -56,6 +57,27 @@ export function registerImports(
       }
     })
   }
+  handle(
+    'openTokenForm',
+    z.strictObject({ type: z.enum(['classic', 'fine-grained']) }),
+    async ({ type }, frame) => {
+      if (
+        !openTokenForm ||
+        !(await activated()) ||
+        frame.detached ||
+        frame !== contents.mainFrame ||
+        frame.url !== entry
+      )
+        return fail('ACCESS_DENIED')
+      // Only the main process chooses the destination. Never append the submitted token.
+      await openTokenForm(
+        type === 'classic'
+          ? 'https://github.com/settings/tokens/new?description=Kiroku'
+          : 'https://github.com/settings/personal-access-tokens/new?name=Kiroku&issues=read&pull_requests=read',
+      )
+      return { status: 'ok' as const, data: null }
+    },
+  )
   handle('githubAccounts', accountRequest, async (request) => {
     if (!accounts) return fail('INTERNAL')
     return { status: 'ok' as const, data: await accounts.run(request) }
