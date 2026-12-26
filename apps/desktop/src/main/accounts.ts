@@ -1,3 +1,4 @@
+import { nextVerification, type VerificationPlan } from '../shared/verification'
 import { AvatarCache } from './avatar'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
@@ -59,7 +60,7 @@ export class Accounts {
   private loaded = false
   private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
-  private readonly reads = new Map<number, AbortController>()
+  private readonly activity = new Map<number, AbortController>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -106,13 +107,18 @@ export class Accounts {
   }
 
   async drain() {
-    await this.tail
+    let pending
+    do {
+      pending = this.tail
+      await pending
+    } while (pending !== this.tail)
     return { deactivationNotSaved: this.unsavedDeactivations.size > 0 }
   }
 
-  private list(): AccountResult {
+  private list(restore = false): AccountResult {
     return {
       kind: 'accounts',
+      ...(restore && this.plan ? { plan: this.plan } : {}),
       accounts: this.rows.map((r) => r.info),
       ...(this.unsavedDeactivations.size ? { deactivationNotSaved: true as const } : {}),
     }
@@ -126,8 +132,9 @@ export class Accounts {
   }
 
   private retire(id: number) {
-    this.reads.get(id)?.abort()
-    this.reads.delete(id)
+    this.plan = undefined
+    this.activity.get(id)?.abort()
+    this.activity.delete(id)
     this.clients.delete(id)
   }
 
@@ -169,7 +176,10 @@ export class Accounts {
     if (!next.info.sessionOnly || (current && !current.info.sessionOnly)) await this.persist([next])
     this.rows = [next]
     this.retire(id)
-    if (client) this.clients.set(id, client)
+    if (client) {
+      this.clients.set(id, client)
+      this.plan = nextVerification(next.info, false)
+    }
     return this.list()
   }
 
@@ -197,8 +207,10 @@ export class Accounts {
         }
         case 'list-cli':
           return listCliAccounts()
-        case 'list':
-          return await this.exclusive(async () => this.list())
+        case 'list': {
+          if (input.restore) await Promise.allSettled(this.pending.values())
+          return await this.exclusive(async () => this.list(input.restore))
+        }
         case 'cancel':
           this.selection = undefined
           return { kind: 'cancelled' }
@@ -224,7 +236,7 @@ export class Accounts {
             return this.save(next, pending.client)
           })
         case 'recheck':
-          return await this.recheck(input.version)
+          return await this.recheck(input.version, input.manual)
       }
     } catch {
       return { kind: 'save-failed' }
@@ -238,6 +250,9 @@ export class Accounts {
     this.selection = selection
     const rows = await this.exclusive(async () => this.rows)
     if (this.selection !== selection) return { kind: 'stale' }
+    // Replacement previews must verify the same GitHub user, who shares the API budget.
+    const retryAt = rows[0]?.info.retryAt
+    if (retryAt && retryAt > Date.now()) return { kind: 'rate-limited', retryAt }
     try {
       const identity =
         input.action === 'verify-cli'
@@ -292,16 +307,35 @@ export class Accounts {
       }
     } catch (error) {
       if (this.selection !== selection) return { kind: 'stale' }
+      const failure = verificationFailure(error)
+      if (failure.status === 'rate-limited') {
+        const row = rows[0]
+        // Only attribute a failed preview to the saved login when its identity is known.
+        if (
+          row?.info.method === 'cli' &&
+          input.action === 'verify-cli' &&
+          row.info.login.toLowerCase() === input.login.toLowerCase()
+        ) {
+          await this.exclusive(async () => {
+            if (!this.rows.includes(row) || row.info.state !== 'connected') return
+            row.info = { ...row.info, ...failure }
+            if (!row.info.sessionOnly) await this.persist(this.rows)
+          })
+        }
+        return { kind: 'rate-limited', retryAt: failure.retryAt }
+      }
       return { kind: isCredentialRejected(error) ? 'rejected' : 'unavailable' }
     }
   }
 
+  // Window recreation must not reset the retry budget. A new process starts fresh.
+  private plan?: VerificationPlan
   private readonly pending = new Map<string, Promise<AccountResult>>()
 
-  private recheck(version: string) {
+  private recheck(version: string, manual = false) {
     const existing = this.pending.get(version)
     if (existing) return existing
-    const check = this.refresh(version).finally(() => this.pending.delete(version))
+    const check = this.refresh(version, manual).finally(() => this.pending.delete(version))
     this.pending.set(version, check)
     return check
   }
@@ -321,8 +355,8 @@ export class Accounts {
     const id = row.info.id
     const client = this.clients.get(id)
     if (!client || !this.rows.includes(row)) return
-    const controller = this.reads.get(id) ?? new AbortController()
-    this.reads.set(id, controller)
+    const controller = this.activity.get(id) ?? new AbortController()
+    this.activity.set(id, controller)
     let result: SyncResult
     try {
       result = await createGitHubSync({ provider: client.provider }).fetch(target, {
@@ -346,6 +380,7 @@ export class Accounts {
   private async pause(
     row: Binding,
     status: 'rejected' | 'cli-missing' = 'rejected',
+    retryAt?: number,
   ): Promise<AccountResult> {
     this.retire(row.info.id)
     const paused = {
@@ -354,7 +389,7 @@ export class Accounts {
         ...row.info,
         state: 'paused' as const,
         status,
-        retryAt: undefined,
+        retryAt,
         version: randomUUID(),
       },
     }
@@ -368,17 +403,19 @@ export class Accounts {
     }
   }
 
-  private async refresh(version: string): Promise<AccountResult> {
+  private async refresh(version: string, manual: boolean): Promise<AccountResult> {
     const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     if (!row || (row.info.state !== 'connected' && row.info.state !== 'locked'))
       return { kind: 'stale' }
     if (row.info.retryAt && row.info.retryAt > Date.now()) return { kind: 'unavailable' }
+    const controller = this.activity.get(row.info.id) ?? new AbortController()
+    this.activity.set(row.info.id, controller)
     const current = this.clients.get(row.info.id)
     let verified: Verified | undefined
     let ciphertext = row.ciphertext
     try {
       if (current) {
-        await current.recheck()
+        await current.recheck(controller.signal)
         verified = current
       } else if (row.ciphertext) {
         let unlocked
@@ -405,16 +442,17 @@ export class Accounts {
         verified = await verifyTokenAccount(unlocked.token)
         ciphertext = unlocked.ciphertext
       } else if (row.info.method === 'cli' && row.scopes) {
-        verified = await this.verify(row.info.login, true)
+        verified = await this.verify(row.info.login, true, controller.signal)
       }
     } catch (error) {
       const failure = verificationFailure(error)
       return this.exclusive(async () => {
         if (!this.rows.includes(row)) return { kind: 'stale' }
         if (failure.status === 'rejected' || failure.status === 'cli-missing')
-          return this.pause(row, failure.status)
+          return this.pause(row, failure.status, 'retryAt' in failure ? failure.retryAt : undefined)
         // No change of credential. Keep any authorized reads and the last verified identity.
         row.info = { ...row.info, state: 'connected', retryAt: undefined, ...failure }
+        this.plan = nextVerification(row.info, manual, this.plan)
         if (failure.status === 'rate-limited' && !row.info.sessionOnly)
           await this.persist(this.rows)
         return { kind: 'unavailable' }
@@ -436,6 +474,7 @@ export class Accounts {
         if (!info.sessionOnly) await this.persist([{ ...row, ciphertext, info }])
         row.ciphertext = ciphertext
         row.info = info
+        this.plan = nextVerification(info, manual, this.plan)
         this.clients.set(row.info.id, verified)
         return this.list()
       }

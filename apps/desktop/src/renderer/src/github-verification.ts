@@ -1,7 +1,6 @@
 import type { Account } from '../../shared/accounts'
 
-const hour = 60 * 60_000
-const retries = [30_000, 120_000, 300_000]
+import { hour, nextVerification, type VerificationPlan } from '../../shared/verification'
 
 type Options = {
   visible: boolean
@@ -15,7 +14,7 @@ export class VerificationSchedule {
   private pending?: Promise<void>
   private timer?: ReturnType<typeof setTimeout>
   private due?: number
-  private retry = 0
+  private previous?: VerificationPlan
   private shown: boolean
   private connected: boolean
 
@@ -29,17 +28,19 @@ export class VerificationSchedule {
     this.account = undefined
     this.pending = undefined
     this.due = undefined
-    this.retry = 0
+    this.previous = undefined
   }
 
   // Only external changes (restore, sign-in, replacement or removal) reset this schedule.
-  set(account?: Account, startup = false) {
+  set(account?: Account, startup = false, previous?: VerificationPlan) {
     this.dispose()
-    this.options.exhausted(false)
+    this.options.exhausted(previous?.exhausted ?? false)
+    this.previous = previous
     this.account = account
     if (account?.state !== 'connected') return
     this.due =
-      startup && !account.sessionOnly ? Date.now() : (account.verifiedAt ?? Date.now()) + hour
+      previous?.due ??
+      (startup && !account.sessionOnly ? Date.now() : (account.verifiedAt ?? Date.now()) + hour)
     this.plan()
   }
 
@@ -58,7 +59,7 @@ export class VerificationSchedule {
 
   wake() {
     const account = this.account
-    if (!account || this.retry > 0) return
+    if (!account || this.previous?.retry) return
     if (
       account.state === 'locked' ||
       (account.state === 'connected' &&
@@ -94,7 +95,6 @@ export class VerificationSchedule {
       (account.retryAt ?? 0) > Date.now()
     )
       return
-    const scheduled = this.due
     clearTimeout(this.timer)
     this.due = undefined
     const pending = this.options.verify(account, manual).then((latest) => {
@@ -104,29 +104,13 @@ export class VerificationSchedule {
       this.account = latest
       this.due = undefined
       if (latest?.state !== 'connected') {
-        this.retry = 0
+        this.previous = undefined
         this.options.exhausted(false)
         return
       }
-      const now = Date.now()
-      const temporary = latest.status === 'unreachable' || latest.status === 'unavailable'
-      if (temporary && manual && this.retry > 0 && scheduled !== undefined) {
-        this.due = scheduled
-        this.plan()
-        return
-      }
-      if (!temporary) {
-        this.retry = 0
-        this.options.exhausted(false)
-      } else if (this.retry >= retries.length) this.options.exhausted(true)
-      if (latest.status === 'rate-limited')
-        this.due = (latest.retryAt ?? 0) > now ? latest.retryAt : now + 60_000
-      else if (temporary && !manual && this.retry < retries.length)
-        this.due = now + retries[this.retry++]
-      else if (latest.status !== 'offline') {
-        this.retry = 0
-        this.due = now + hour
-      }
+      this.previous = nextVerification(latest, manual, this.previous)
+      this.options.exhausted(this.previous.exhausted)
+      if (latest.status !== 'offline') this.due = this.previous.due
       this.plan()
     })
     this.pending = pending

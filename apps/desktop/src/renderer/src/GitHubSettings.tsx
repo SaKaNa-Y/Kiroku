@@ -37,24 +37,28 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
   const {
     account,
     setAccount,
-    ready,
-    verify,
     offline,
-    checking,
+    ready,
     reload,
+    checking,
+    verify,
     failed,
     unsaved,
     unverified,
-    interactive,
     exhausted,
+    interactive,
   } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
   function reason(current: Account) {
+    if (current.state === 'paused' && current.retryAt)
+      return t('gh.limit', { time: new Date(current.retryAt).toLocaleString() })
     if (current.state !== 'connected') return
     if (offline || current.status === 'offline') return t('gh.offline')
+    if (unverified === 'save-failed') return t('gh.failed')
     switch (current.status) {
+      case 'failed':
       case 'unreachable':
         return t('gh.unavailable')
       case 'unavailable':
@@ -94,6 +98,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
   return (
     <section className="gh-settings">
       <h3>GitHub</h3>
+      {!ready && !failed && <span role="status">{t('gh.working')}</span>}
       {ready &&
         (account ? (
           <>
@@ -108,17 +113,21 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                 </small>
               </div>
               <small>
-                {account.state === 'connected'
-                  ? checking || busy
-                    ? t('gh.working')
-                    : message
-                      ? t('gh.attention')
-                      : t('gh.connected')
-                  : account.state === 'removing'
-                    ? t('gh.removing')
-                    : account.state === 'locked'
-                      ? t('gh.locked')
-                      : t('gh.paused')}
+                {checking ? (
+                  <span role="status">{t('gh.working')}</span>
+                ) : account.state === 'connected' ? (
+                  message ? (
+                    t('gh.attention')
+                  ) : (
+                    t('gh.connected')
+                  )
+                ) : account.state === 'removing' ? (
+                  t('gh.removing')
+                ) : account.state === 'locked' ? (
+                  t('gh.locked')
+                ) : (
+                  t('gh.paused')
+                )}
               </small>
             </div>
             {account.verifiedAt && (
@@ -155,7 +164,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                 <>
                   <button
                     className="gh-change"
-                    disabled={busy}
+                    disabled={busy || checking}
                     onClick={manage ?? (() => setFlow('connect'))}
                   >
                     {account.state === 'connected'
@@ -196,7 +205,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
       {unsaved ? (
         <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
       ) : (
-        error && <p role="alert">{error}</p>
+        (error || account?.state === 'removing') && <p role="alert">{error || t('gh.cleanup')}</p>
       )}
       {flow && (
         <Dialog.Root
@@ -247,8 +256,8 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
 }
 
 export function GitHubShortcut() {
+  const { account, ready, checking, offline, exhausted, interactive } = useGitHub()
   const [open, setOpen] = useState(false)
-  const { account, ready, offline, exhausted } = useGitHub()
   const [, showSettings] = useSettingsDialog()
   const { t } = useTranslation()
   if (!ready) return null
@@ -263,20 +272,25 @@ export function GitHubShortcut() {
               {account.state === 'paused' && <small>{t('gh.reconnect')}</small>}
               {account.state === 'locked' && <small>{t('gh.locked')}</small>}
             </span>
-            {(account.state !== 'connected' ||
-              offline ||
-              exhausted ||
-              account.status === 'rate-limited') && (
-              <span
-                className={
-                  account.state === 'locked'
-                    ? 'icon i-lucide-lock'
-                    : account.state === 'connected' && !exhausted
-                      ? 'gh-dot'
-                      : 'icon i-lucide-triangle-alert'
-                }
-                aria-label={t('gh.attention')}
-              />
+
+            {checking && interactive ? (
+              <span role="status">{t('gh.working')}</span>
+            ) : (
+              (account.state !== 'connected' ||
+                offline ||
+                exhausted ||
+                account.status === 'rate-limited') && (
+                <span
+                  className={
+                    account.state === 'locked'
+                      ? 'icon i-lucide-lock'
+                      : account.state === 'connected' && !exhausted
+                        ? 'gh-dot'
+                        : 'icon i-lucide-triangle-alert'
+                  }
+                  aria-label={t('gh.attention')}
+                />
+              )
             )}
           </>
         ) : (

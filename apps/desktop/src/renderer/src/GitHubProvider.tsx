@@ -10,12 +10,12 @@ type Status = {
   checking?: boolean
   ready: boolean
   failed?: boolean
-  unverified?: boolean
+  unverified?: 'unavailable' | 'save-failed'
   unsaved?: boolean
 }
 const Context = createContext<
   | (Status & {
-      setAccount: (account?: Account, unsaved?: boolean, unverified?: boolean) => void
+      setAccount: (account?: Account, unsaved?: boolean) => void
       avatar?: string
       offline: boolean
       exhausted: boolean
@@ -56,9 +56,13 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
     let asleep = false
     async function verify(account: Account, manual: boolean) {
       const serial = revision.current
-      setStatus((previous) => ({ ...previous, checking: true }))
+      setStatus((previous) => ({ ...previous, checking: true, interactive: manual }))
       try {
-        const checked = await requestAccount({ action: 'recheck', version: account.version })
+        const checked = await requestAccount({
+          action: 'recheck',
+          version: account.version,
+          manual,
+        })
         const latest =
           checked.kind === 'accounts' ? checked : await requestAccount({ action: 'list' })
         if (!active || serial !== revision.current) return
@@ -75,7 +79,9 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
                 : 'cached',
             ready: true,
             unsaved: latest.deactivationNotSaved === true,
-            unverified: checked.kind === 'unavailable' || checked.kind === 'save-failed',
+            ...(checked.kind === 'unavailable' || checked.kind === 'save-failed'
+              ? { unverified: checked.kind }
+              : {}),
           })
           return next
         }
@@ -83,7 +89,7 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
         // Keep the confirmed identity if the desktop bridge is unavailable.
       }
       if (!active || serial !== revision.current) return
-      setStatus((previous) => ({ ...previous, checking: false, unverified: true }))
+      setStatus((previous) => ({ ...previous, checking: false, unverified: 'unavailable' }))
       return { ...account, status: 'unreachable' as const }
     }
     const timer = new VerificationSchedule({
@@ -110,7 +116,7 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
     window.addEventListener('offline', network)
     async function restore() {
       const serial = revision.current
-      const result = await requestAccount({ action: 'list' })
+      const result = await requestAccount({ action: 'list', restore: true })
       if (!active || serial !== revision.current) return
       if (result.kind !== 'accounts') {
         setStatus({ ready: false, failed: true })
@@ -119,11 +125,10 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
       const account = result.accounts[0]
       setStatus({
         account,
-
         ready: true,
         unsaved: result.deactivationNotSaved === true,
       })
-      timer.set(account, true)
+      timer.set(account, true, result.plan)
     }
     void restore()
     return () => {
@@ -135,11 +140,11 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('offline', network)
     }
   }, [attempt])
-  function setAccount(account?: Account, unsaved = false, unverified = false) {
+  function setAccount(account?: Account, unsaved = false) {
     revision.current++
     setPicture(undefined)
     schedule.current?.set(account)
-    setStatus({ ready: true, account, unsaved, unverified, avatarMode: 'refresh' })
+    setStatus({ ready: true, account, unsaved, avatarMode: 'refresh' })
   }
   return (
     <Context.Provider

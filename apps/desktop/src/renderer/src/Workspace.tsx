@@ -396,6 +396,9 @@ export function Workspace({
       aria-label={t('open')}
       title={t('open')}
     >
+      <span className="launch-icon" aria-hidden>
+        <span className="icon i-lucide-folder-open" />
+      </span>
       {t('open')}
       <span aria-hidden="true" className="icon i-lucide-arrow-right" />
     </Button>
@@ -478,6 +481,9 @@ export function Workspace({
                   showSignIn(true)
                 }}
               >
+                <span className="launch-icon" aria-hidden>
+                  <span className="icon i-lucide-github" />
+                </span>
                 {t('gh.connect')}
                 <span className="icon i-lucide-arrow-right" aria-hidden />
               </button>

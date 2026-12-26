@@ -103,15 +103,50 @@ esac
         }
       })
       await click('.gh-recheck')
-      await page.locator('.gh-settings [role=alert]').waitFor()
+      const alert = page.locator('.gh-settings [role=alert]')
+      await alert.filter({ hasText: /Check your connection|请检查网络/ }).waitFor()
       const result = await page.evaluate(() => window.kiroku.githubAccounts({ action: 'list' }))
       const saved = result.data.accounts[0]
       assert.equal(saved.status, 'unreachable')
       assert.equal(saved.state, 'connected')
       assert.ok(saved.verifiedAt > 0)
+      const timestamp = await page.evaluate(
+        (time) => new Date(time).toLocaleString(),
+        saved.verifiedAt,
+      )
+      assert.ok((await page.locator('.gh-verified').innerText()).includes(timestamp))
+      await page.context().setOffline(true)
+      await alert.filter({ hasText: /Offline|当前离线/ }).waitFor()
+      await page.context().setOffline(false)
+      // Network recovery starts a quiet automatic retry after the manual failure.
+      const quiet = page.locator('.gh-settings p[role=status]')
+      await quiet.filter({ hasText: /Check your connection|请检查网络/ }).waitFor()
+      await page.locator('.gh-recheck:enabled').waitFor()
+      assert.equal(await alert.count(), 0)
       await page.keyboard.press('Escape')
       await click('.gear')
-      await page.locator('.gh-settings [role=alert]').waitFor()
+      await quiet.waitFor()
+
+      if (process.platform === 'darwin') {
+        const plan = (window) =>
+          window.evaluate(
+            async () =>
+              (await window.kiroku.githubAccounts({ action: 'list', restore: true })).data.plan,
+          )
+        const pending = await plan(page)
+        assert.equal(pending.retry, 1)
+        const next = app.waitForEvent('window', { timeout: 6000 })
+        await app.evaluate(({ app, BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0].destroy()
+          app.emit('activate')
+        })
+        const reopened = await next
+        reopened.setDefaultTimeout(6000)
+        await reopened.locator('.gh-profile').first().waitFor()
+        await reopened.locator('.gear').first().click()
+        await reopened.locator('.gh-settings p[role=status]').waitFor()
+        assert.deepEqual(await plan(reopened), pending)
+      }
     },
   )
 
@@ -131,13 +166,24 @@ esac
       await first.locator('.rows button').filter({ hasText: /002/ }).first().click()
       await first.locator('.gear:visible').first().click()
       await first.locator('.gh-connect').waitFor()
-      const next = await (await restart()).firstWindow()
+      const restarted = await restart()
+      const next = await restarted.firstWindow()
       next.setDefaultTimeout(6000)
       await next.locator('.gh-exit').waitFor()
       assert.match(await next.locator('.rows [aria-current=true]').first().innerText(), /002/)
       assert.equal(await next.locator('.gh-tip,.preferences').count(), 0)
-      await next.locator('.gh-exit').click()
-      await next.locator('.gh-launch').waitFor()
+      await restarted.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].setSize(600, 590),
+      )
+      await next.locator('.back-results').click()
+      await next.locator('.rows').first().waitFor()
+      const list = await (await restart()).firstWindow()
+      list.setDefaultTimeout(6000)
+      await list.locator('.rows button').filter({ hasText: /002/ }).first().waitFor()
+      assert.equal(await list.locator('.back-results').count(), 0)
+      assert.equal(await list.locator('.rows [aria-current=true]').count(), 0)
+      await list.locator('.gh-exit').click()
+      await list.locator('.gh-launch').waitFor()
     },
   )
 
@@ -259,12 +305,21 @@ esac
       await field.fill(value)
       await page.locator('.token-form button[type=submit]').click()
     }
-    await startChange()
+    await page.locator('.gh-change').click()
+    await page.locator('.gh-options .primary').click()
+    assert.match(
+      await page.locator('.gh-flow [role=alert]').innerText(),
+      /Check GitHub CLI|请检查 GitHub CLI/,
+    )
+    assert.deepEqual(await list(), connected)
+    await page.locator('.gh-pat').click()
+    await remember.uncheck()
     await verify('ghp_other')
     await page.locator('.gh-flow [role=alert]').waitFor()
     assert.deepEqual(await list(), connected)
     await verify(token)
     await page.locator('.gh-confirm').waitFor()
+    assert.match(await page.locator('.gh-review').innerText(), /token connection|令牌连接/)
     await page.keyboard.press('Escape')
     await page.locator('.gh-popup').waitFor({ state: 'hidden' })
     assert.deepEqual(await list(), connected)
@@ -277,11 +332,30 @@ esac
     assert.equal(updated[0].id, 42)
     assert.notEqual(updated[0].version, connected.data.accounts[0].version)
     await app.evaluate(() => {
-      globalThis.fetch = async () => new Response(null, { status: 401 })
+      const original = globalThis.fetch
+      const pending = Promise.withResolvers()
+      globalThis.fetch = async () => {
+        globalThis.fetch = original
+        return pending.promise
+      }
+      globalThis.rejectToken = () => pending.resolve(new Response(null, { status: 401 }))
     })
     await page.locator('.gh-recheck').click()
-    await page.locator('.gh-settings p').waitFor()
+    await page.locator('.preferences .entry').click()
+    await page.locator('.preferences .back').click()
+    await page.locator('.gh-settings [role=status]').waitFor()
+    assert.equal(await page.locator('.gh-recheck').isDisabled(), true)
+    await app.evaluate(() => globalThis.rejectToken())
+    assert.match(
+      await page.locator('.gh-settings p').innerText(),
+      /Kiroku paused access with this token|此令牌暂时无法使用/,
+    )
     assert.equal((await list()).data.accounts[0].state, 'paused')
+    await startChange()
+    await verify(token)
+    await page.locator('.gh-confirm').click()
+    await page.locator('.gh-popup').waitFor({ state: 'hidden' })
+    assert.equal((await list()).data.accounts[0].state, 'connected')
     await page.locator('.gh-signout').click()
     await page.locator('.gh-remove').click()
     await page.locator('.gh-connect').waitFor()

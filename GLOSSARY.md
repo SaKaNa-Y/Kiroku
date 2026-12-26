@@ -30,6 +30,10 @@ _Avoid_ Workspace, example collection
 An existing **Records** collection someone brings to Kiroku from elsewhere. It may belong to the same person as a **Personal collection**.\
 _Avoid_ Remote repository, shared collection
 
+**Access mode**\
+The owner's choice of what Kiroku may maintain in a **Records** collection on this device. **Read-only** permits browsing without changing the collection. **Managed** permits only the maintenance actions the owner enables.\
+_Avoid_ Collection origin, file permissions, GitHub access
+
 **Skill**\
 A named method for doing a kind of work. A **Skill** can change between uses.\
 _Avoid_ Run, workflow step
@@ -176,6 +180,14 @@ _Avoid_ Archived record, completed action, dismissed system alert, GitHub Done
 A verified GitHub account a reader has chosen to use in Kiroku. The reader can connect without a **Records** collection. Each collection needs separate permission to use the connection.\
 _Avoid_ Workspace account, collection identity
 
+**GitHub connection status**\
+What Kiroku currently knows about access through a **GitHub connection**. The chosen identity stays the same while access is being checked, temporarily unavailable or awaiting reconnection.\
+_Avoid_ Login identity, repository permission
+
+**GitHub credential**\
+A way to access GitHub on behalf of a **GitHub connection**. A verified CLI login or personal access token can provide this access.\
+_Avoid_ Separate account, collection permission
+
 **GitHub Inbox**\
 A reader's view of notifications and conversations for a **GitHub connection**. Readers can open a pull request for review without an **Active collection**. One notification can cover several updates to an issue or pull request, and a linked **Primary record** can explain why the change matters.\
 _Avoid_ Project activity, personal reminders, remote status
@@ -255,8 +267,16 @@ The state a host reported for a specific pull request or issue at a particular t
 _Avoid_ Verification result, review permission, resolution
 
 **Shared status snapshot**\
-A dated observation of **Remote status** saved with a **Project** for all **Primary records** that refer to the same pull request or issue.\
-_Avoid_ Live status, verification result
+A dated observation of the **Remote status** of one pull request or issue, saved for a **Project**. Several **Primary records** can use that observation while each retains its own **Delivery** role.\
+_Avoid_ Live status, verification result, personal notification
+
+**Local refresh**\
+A fresh view of the **Active collection** from files already on the device. It can show changes saved by another writer while offline.\
+_Avoid_ Records sync, GitHub status check
+
+**Records sync**\
+An authorized update of a **Records** collection from the **Remote status** of linked pull requests or issues. One round can refresh overview entries for several **Primary records** while preserving every **Check**.\
+_Avoid_ One-time lookup, local refresh, GitHub Inbox
 
 **Status tracking**\
 Repeated checks of **Remote status** for the **Records Inbox**. A **Next action** that awaits a merge and a reader's choice to follow a pull request or issue are independent reasons to track it.\
@@ -289,6 +309,14 @@ _Avoid_ Latest version, previous run
 **Applicability judgment**\
 A judgment about which claims an earlier **Check** can still support on a specified target or in a different environment.\
 _Avoid_ Rerun, new result
+
+**Reuse policy**\
+The rule that determines when an earlier **Check** may count for a **Case** on a different target. It can require confirmation or specify **Reuse conditions**.\
+_Avoid_ Verification result, archive permission
+
+**Reuse condition**\
+A requirement set in advance for applying a passing **Check** to the same **Case** on another target. A condition can remain unconfirmed when the evidence is incomplete.\
+_Avoid_ Passing result, waiver, archive permission
 
 **Reused result**\
 An earlier **Check** result that a documented comparison or **Applicability judgment** supports using for a particular **Case** on another target. The original execution stays attached to the build that was tested.\

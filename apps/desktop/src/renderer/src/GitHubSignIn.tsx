@@ -72,6 +72,10 @@ export function GitHubSignIn({
       done(result.accounts[0])
       return
     }
+    if (result.kind === 'rate-limited') {
+      setError(t('gh.limit', { time: new Date(result.retryAt).toLocaleString() }))
+      return
+    }
     if (result.kind === 'preview') {
       if (result.previous?.version !== current?.version) {
         operation.pending = false
@@ -94,7 +98,9 @@ export function GitHubSignIn({
         : result.kind === 'storage-unavailable'
           ? t('gh.storageError')
           : result.kind === 'rejected'
-            ? t('gh.rejected')
+            ? request.action === 'verify-cli'
+              ? t('gh.cliFailed')
+              : t('gh.rejected')
             : result.kind === 'wrong-account'
               ? t('gh.mismatch')
               : result.kind === 'save-failed'
