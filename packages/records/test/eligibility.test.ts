@@ -158,7 +158,10 @@ test('compare only identified conditions and retain holds across passing retries
     assert.deepEqual(item.diagnostics, [])
     const result = evaluateRecord(item, evidence)
     assert.equal(result.cases[0].status, status)
-    assert.equal(result.actions[0].status, 'held')
+    // The review hold does not prevent the reader from repeating the steps.
+    assert.equal(result.actions[0].status, 'due')
+    const heldActions = new Set([item.nextActions[0].at.line])
+    assert.equal(evaluateRecord(item, { ...evidence, heldActions }).actions[0].status, 'held')
     assert.ok(result.blockers.includes('hold'))
     assert.equal(result.eligible, false)
   }
@@ -290,4 +293,18 @@ test('distinguish a full commit from a PR head, another repository, or an unpinn
     pass,
   ])
   assert.equal(evaluateRecord(unresolved, evidence).cases[0].status, 'unknown')
+})
+
+test('respect stops and distinguish record pauses from limits on product commits', () => {
+  for (const [choice, expected] of [
+    ['`stopped` `id=stop` Stop work.', 'held'],
+    ['`paused` `id=pause` Pause work.', 'held'],
+    ['`paused` `id=limit` `scope=product-commit` Keep edits local.', 'due'],
+  ]) {
+    const item = record(['- **Decision** ' + choice], [fix, wait])
+    assert.deepEqual(item.diagnostics, [])
+    const result = evaluateRecord(item, evidence)
+    assert.equal(result.actions[0].status, expected)
+    assert.equal(result.eligible, false)
+  }
 })
