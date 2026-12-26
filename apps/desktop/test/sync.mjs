@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const target = 'https://github.com/example/calendar/pull/1'
+
+async function repository(root) {
+  await mkdir(root)
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim()
+  git('init', '-q')
+  git('config', 'user.name', 'Calendar')
+  git('config', 'user.email', 'calendar@example.test')
+  await writeFile(
+    join(root, 'records.json'),
+    JSON.stringify({
+      type: 'records',
+      schemaVersion: 1,
+      id: 'sample',
+      projects: [{ id: 'app', path: 'calendar' }],
+    }),
+  )
+  for (const [i, role] of ['fix', 'reference', 'reproduction'].entries()) {
+    const path = join(root, 'calendar', 'findings', '00' + (i + 1) + '-cost')
+    await mkdir(path, { recursive: true })
+    await writeFile(
+      join(path, 'record.md'),
+      [
+        '# Calendar cost ' + (i + 1),
+        '## Current summary',
+        '- **ID** `' + crypto.randomUUID() + '`',
+        '- **Assessment** `confirmed` Cost.',
+        '- **Delivery** `' + role + '` `external` [Change](' + target + ').',
+      ].join('\n'),
+    )
+  }
+  await writeFile(
+    join(root, 'calendar/github-status.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      targets: { [target]: { state: 'open', isDraft: false, observedAt: '2026-04-06T09:08:07Z' } },
+    }),
+  )
+  git('add', '.')
+  git('commit', '-qm', 'initial')
+  await writeFile(join(root, 'note'), 'staged')
+  git('add', 'note')
+  await writeFile(join(root, 'note'), 'editing')
+  return git
+}
+
+export function registerSync(fixture) {
+  test(
+    'preview, cancel and save one shared merge from the bilingual Sync menu',
+    { timeout: 45000 },
+    async (t) => {
+      const { app, token, home, restart } = await fixture(t)
+      const path = join(home, 'records')
+      const git = await repository(path)
+      const initial = git('status', '--porcelain')
+      const page = await app.firstWindow()
+      page.setDefaultTimeout(8000)
+      await app.evaluate(
+        ({ BrowserWindow, dialog }, { path, target }) => {
+          // Hidden windows lack native focus. Keep the IPC user activation check.
+          BrowserWindow.getAllWindows()[0].webContents.isFocused = () => true
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+          const identity = globalThis.fetch
+          globalThis.lookups = []
+          globalThis.fetch = async (url, init) => {
+            if (String(url) !== 'https://api.github.com/graphql') return identity(url, init)
+            const { variables } = JSON.parse(init.body)
+            globalThis.lookups.push(variables)
+            const date = '2026-04-07T09:08:07Z'
+            return Response.json({
+              data: {
+                t0: {
+                  visibility: 'PUBLIC',
+                  target: {
+                    __typename: 'PullRequest',
+                    number: 1,
+                    url: target,
+                    title: 'Calendar cost',
+                    state: 'MERGED',
+                    isDraft: false,
+                    updatedAt: date,
+                    closedAt: date,
+                    mergedAt: date,
+                    mergeCommit: { oid: 'a'.repeat(40) },
+                  },
+                },
+              },
+            })
+          }
+        },
+        { path, target },
+      )
+      const language = async (value) => {
+        await page.evaluate(
+          (language) => window.kiroku.preferences({ kind: 'set', language }),
+          value,
+        )
+        await page.waitForFunction((language) => document.documentElement.lang === language, value)
+      }
+      const lookups = () => app.evaluate(() => globalThis.lookups)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      const sync = page.locator('.sync-controls > button').first()
+      const ready = page.locator('.sync-progress b')
+      await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+      await language('en')
+      await page.locator('.gear').click()
+      await page.locator('.gh-connect').click()
+      await page.locator('.gh-pat').click()
+      await page.locator('.token-form input[type=password]').fill(token)
+      await page.locator('.token-form input[type=checkbox]').uncheck()
+      await page.locator('.token-verify').click()
+      await page.locator('.gh-confirm').click()
+      await page.locator('.gh-signout').waitFor()
+      await page.keyboard.press('Escape')
+      await button('Open Existing Collection').click()
+      await button('Sync activity').click()
+      assert.deepEqual(
+        await page.evaluate(() =>
+          window.kiroku.sync({ action: 'start', viewId: crypto.randomUUID(), path: 'forbidden' }),
+        ),
+        { status: 'error', error: { code: 'INVALID_REQUEST' } },
+      )
+      const grants = page.locator('.sync-access input[type=checkbox]')
+      await grants.first().waitFor()
+      assert.deepEqual(await grants.evaluateAll((items) => items.map((item) => item.checked)), [
+        false,
+        false,
+        false,
+        false,
+      ])
+      await page.keyboard.press('Escape')
+      await button('Sync').click()
+      await grants.first().waitFor()
+      assert.deepEqual(await lookups(), [])
+      // A settings form cannot grant access when another window has focus.
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0].webContents.isFocused = () => false
+      })
+      await grants.first().check()
+      await button('Save settings').click()
+      await page.getByText('Cannot load sync activity. Check access to this collection.').waitFor()
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0].webContents.isFocused = () => true
+      })
+      await grants.first().waitFor()
+      assert.equal(await grants.first().isChecked(), false)
+      for (const grant of await grants.all()) await grant.check()
+      await button('Save settings').click()
+      await page.locator('.sync-options:not([open])').waitFor()
+      assert.deepEqual(await lookups(), [])
+      assert.equal(git('status', '--porcelain'), initial)
+      await page.keyboard.press('Escape')
+      await button('Sync').click()
+      await button('Save all changes').waitFor()
+      assert.equal(await page.locator('.sync-file').count(), 3)
+      assert.deepEqual(await lookups(), [{ owner0: 'example', name0: 'calendar', number0: 1 }])
+      await sync.click()
+      await button('Cancel').click()
+      await ready.getByText('Ready', { exact: true }).waitFor()
+      assert.equal(git('rev-list', '--count', 'HEAD'), '1')
+      assert.equal(git('status', '--porcelain'), initial)
+      assert.equal((await lookups()).length, 1)
+      await page.keyboard.press('Escape')
+      await button('Sync').click()
+      await button('Save all changes').waitFor()
+      await language('zh-Hans')
+      await button('同步活动').waitFor()
+      await page.getByText('预览首次保存', { exact: true }).waitFor()
+      await button('保存全部更改').click()
+      const saved = page.locator('.sync-summary code').first()
+      await saved.waitFor()
+      assert.equal(await saved.getAttribute('title'), git('rev-parse', 'HEAD'))
+      assert.equal((await lookups()).length, 2)
+      assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+      assert.equal(
+        git('diff', '--name-only', 'HEAD^', 'HEAD'),
+        'README.md\ncalendar/README.md\ncalendar/github-status.json',
+      )
+      assert.equal(git('status', '--porcelain'), initial)
+      assert.equal(git('show', ':note'), 'staged')
+      assert.equal(await readFile(join(path, 'note'), 'utf8'), 'editing')
+      assert.equal(
+        JSON.parse(git('show', 'HEAD:calendar/github-status.json')).targets[target].state,
+        'merged',
+      )
+      assert.equal(git('show', 'HEAD:calendar/README.md').split('merged at ').length - 1, 3)
+      assert.match(git('show', 'HEAD:README.md'), /1 merged/)
+      await page.keyboard.press('Escape')
+      await button('刷新集合').click()
+      await button('同步').click()
+      await page.locator('.sync-summary').first().getByText('已检查 0 项 · 更改 0 项').waitFor()
+      assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+      assert.equal((await lookups()).length, 2)
+      // The session credential disappears on quit. Reopen the same collection offline.
+      const next = await restart()
+      const offline = await next.firstWindow()
+      offline.setDefaultTimeout(8000)
+      await offline.locator('.rows button').first().waitFor()
+      for (const number of [1, 2, 3]) {
+        await offline
+          .locator('.rows button')
+          .filter({ hasText: 'Calendar cost ' + number })
+          .click()
+        await offline
+          .getByRole('heading', { name: 'Calendar cost ' + number, exact: true })
+          .first()
+          .waitFor()
+        await offline
+          .locator('.saved-status')
+          .filter({ hasText: /example\/calendar PR #1.*已合并/ })
+          .first()
+          .waitFor()
+      }
+      assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+      assert.equal(git('status', '--porcelain'), initial)
+    },
+  )
+}

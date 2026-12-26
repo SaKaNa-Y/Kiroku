@@ -49,7 +49,7 @@ export default function RecordView({
   fragment,
   onDuplicate,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { observe, reading } = useComparisons(detail)
   const [missing, setMissing] = useState<string>()
   const progress = reading.currentBuild
@@ -284,6 +284,20 @@ export default function RecordView({
           </span>
         )}
       </div>
+      {detail.saved?.map((item) => (
+        <div className="saved-status" key={item.repo + '/' + item.kind + item.number}>
+          {t('savedStatus.description', {
+            repo: item.repo,
+            kind: t(`savedStatus.${item.kind}`),
+            number: item.number,
+            state: t(`savedStatus.${item.isDraft ? 'draft' : item.state}`),
+            date: new Intl.DateTimeFormat(i18n.language, {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            }).format(new Date(item.observedAt)),
+          })}
+        </div>
+      ))}
       {summary.map(
         (text, index) =>
           text && (

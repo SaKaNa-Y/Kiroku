@@ -1,0 +1,185 @@
+.sync-controls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.sync-controls button {
+  gap: 5px;
+  padding-inline: 6px;
+}
+.toolbar .sync-arrow {
+  padding-inline: 4px;
+}
+.sync-arrow .icon {
+  width: 14px;
+}
+.sync-badge {
+  min-width: 17px;
+  padding-inline: 4px;
+  background: light-dark(#925519, #f6c387);
+  color: var(--base);
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+}
+.sync-popup {
+  width: min(388px, 94vw);
+  max-height: min(80vh, var(--available-height));
+  overflow: auto;
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow:
+    0 10px 36px #0002,
+    0 2px 5px #0001;
+}
+.sync-popup header,
+.sync-progress,
+.sync-schedule {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sync-popup h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.sync-popup button,
+.sync-popup select,
+.sync-popup textarea {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: var(--base);
+  color: var(--fg);
+  font: inherit;
+}
+.sync-popup header button {
+  border: none;
+  padding: 5px;
+  color: var(--sub);
+}
+.sync-popup button:hover:enabled {
+  background: var(--plate);
+}
+.sync-popup .sync-primary {
+  background: var(--fg);
+  color: var(--base);
+}
+.sync-popup .sync-primary:hover:enabled {
+  background: var(--fg);
+  opacity: 0.85;
+}
+.sync-popup summary {
+  cursor: pointer;
+  font-weight: 540;
+}
+.sync-popup :is(b, strong) {
+  font-weight: 560;
+}
+.sync-popup small,
+.sync-popup p {
+  display: block;
+  font-size: 12px;
+  color: var(--sub);
+}
+.sync-progress {
+  padding-block: 8px;
+  color: var(--sub);
+}
+.sync-progress b {
+  margin-right: auto;
+  color: var(--fg);
+}
+.sync-progress small {
+  width: 100%;
+}
+.sync-popup :is(.sync-options, .sync-review, .sync-summary) {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.sync-summary small:first-of-type {
+  float: right;
+}
+.sync-summary div {
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.sync-problems,
+.sync-file[data-revised='true'],
+.sync-popup [role='alert'] {
+  color: light-dark(#80430e, #ffd09b);
+}
+.sync-problems {
+  padding: 10px;
+  list-style: none;
+  border-radius: 8px;
+  background: light-dark(#fff4e3, #32251c);
+  margin: 2px 0 10px;
+}
+.sync-problems li + li {
+  margin-top: 8px;
+}
+.sync-file {
+  margin-block: 8px;
+}
+.sync-file pre {
+  padding: 8px;
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+  color: var(--fg);
+  background: var(--soft);
+  font-size: 12px;
+  border-radius: 6px;
+}
+.sync-access {
+  margin-top: 10px;
+}
+.sync-access fieldset {
+  padding: 0;
+  border: none;
+  margin: 12px 0 0;
+}
+.sync-access legend {
+  font-weight: 560;
+  padding: 0;
+}
+.sync-access label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-block: 8px;
+}
+.sync-access input {
+  margin: 0;
+  accent-color: var(--fg);
+}
+.sync-access .sync-sources {
+  display: grid;
+  gap: 4px;
+}
+.sync-sources textarea {
+  width: 100%;
+  resize: vertical;
+  font-size: 12px;
+}
+@media (width < 680px) {
+  .toolbar .sync-controls button {
+    padding-inline: 4px;
+  }
+  .sync-controls {
+    font-size: 12px;
+  }
+}

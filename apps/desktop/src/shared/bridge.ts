@@ -1,3 +1,4 @@
+import type { SyncRequest, SyncState } from './sync'
 import type {
   Progress,
   ImportReport,
@@ -34,6 +35,7 @@ export interface GitHubApi {
 
 export interface DesktopBridge
   extends ImportApi, ReaderApi, GitHubApi, PreferenceBridge, DiagnosticsBridge {
+  sync(input: SyncRequest): Promise<Result<SyncState, CommonError>>
   getLayout: () => Promise<Result<ReaderLayout, CommonError>>
   saveLayout: (layout: ReaderLayout) => Promise<Result<ReaderLayout, CommonError>>
   getSystemLanguage: () => Promise<LanguageResult>
@@ -85,6 +87,7 @@ export type ImportRequest = { importId: string }
 type CancelResult = Result<{ accepted: boolean }, CommonError>
 
 export const channels = {
+  sync: 'kiroku:sync',
   githubAccounts: 'kiroku:github-accounts',
   openTokenForm: 'kiroku:open-token-form',
   getGitHubCliHint: 'kiroku:github-cli-hint',
@@ -127,6 +130,7 @@ export interface ImportApi {
 }
 
 export interface Requests extends ReaderApi {
+  sync: DesktopBridge['sync']
   githubAccounts: GitHubApi['githubAccounts']
   openTokenForm: GitHubApi['openTokenForm']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>
@@ -277,6 +281,14 @@ export interface DuplicateRecord {
 }
 
 export interface RecordDetail {
+  saved?: {
+    repo: string
+    number: string
+    kind: 'issue' | 'pull_request'
+    state: 'open' | 'merged' | 'closed'
+    isDraft?: boolean
+    observedAt: string
+  }[]
   webLinks?: WebLink[]
   outline: Outline
   duplicates?: DuplicateRecord[]

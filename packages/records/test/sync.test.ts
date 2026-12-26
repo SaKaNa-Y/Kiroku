@@ -585,3 +585,27 @@ test('keep conflicting evidence across retries when the last reference moves', a
   assert.equal(f.entry('1')?.mergeCommit, sha)
   assert.equal(f.entry('2')?.mergeCommit, sha)
 })
+
+test('background checks follow required merges and leave reference issues for manual sync', async () => {
+  const wait = parseRecord({
+    recordRef: crypto.randomUUID(),
+    number: '002',
+    directory: 'findings',
+    text: [
+      '# Upcoming change',
+      '## Current summary',
+      '- **ID** `' + crypto.randomUUID() + '`',
+      '- **Assessment** `confirmed` Calendar.',
+      '- **Next action** `after-merge` Check [the fix](' + pr + ').',
+    ].join('\n'),
+  })
+  const f = fixture([record(issue), wait])
+  f.respond(pr, 'OPEN')
+  f.respond(issue, 'OPEN')
+  await syncSnapshots({ ...f, background: true, confirm: async () => true })
+  assert.deepEqual(f.requests, [pr])
+  assert.equal(f.entry('0', issue), undefined)
+  f.requests.length = 0
+  await f.run()
+  assert.deepEqual(f.requests.sort(), [issue, pr].sort())
+})

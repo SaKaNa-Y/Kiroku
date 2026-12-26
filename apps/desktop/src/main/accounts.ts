@@ -61,6 +61,7 @@ export class Accounts {
   private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
   private readonly activity = new Map<number, AbortController>()
+  private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -342,9 +343,19 @@ export class Accounts {
 
   // Main process only. A caller must authorize the repository before requesting a status.
   async readStatus(version: string, target: string): Promise<SyncResult | undefined> {
+    return (await this.readBatch(version, [target], false))?.[0]
+  }
+
+  async readBatch(
+    version: string,
+    targets: readonly string[],
+    shared = true,
+    signal?: AbortSignal,
+  ): Promise<SyncResult[] | undefined> {
     const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     let row = await find()
     if (!row || row.info.state !== 'connected') return
+    if (signal?.aborted) return
     if (!this.clients.has(row.info.id)) {
       const outcome = await this.recheck(version)
       if (outcome.kind === 'deactivation-not-saved')
@@ -354,21 +365,25 @@ export class Accounts {
     }
     const id = row.info.id
     const client = this.clients.get(id)
-    if (!client || !this.rows.includes(row)) return
+    if (!client || !this.rows.includes(row) || signal?.aborted) return
     const controller = this.activity.get(id) ?? new AbortController()
     this.activity.set(id, controller)
-    let result: SyncResult
+    let result: SyncResult[]
     try {
-      result = await createGitHubSync({ provider: client.provider }).fetch(target, {
-        signal: controller.signal,
+      const reader =
+        (shared ? this.readers.get(client) : undefined) ??
+        createGitHubSync({ provider: client.provider })
+      if (shared) this.readers.set(client, reader)
+      result = await reader.fetch(targets, {
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       })
     } catch (error) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || signal?.aborted) return
       throw error
     }
     return this.exclusive(async () => {
       if (!row || !this.rows.includes(row) || this.clients.get(id) !== client) return
-      if (!result.ok && client.isPaused()) {
+      if (result.some((item) => !item.ok) && client.isPaused()) {
         const outcome = await this.pause(row)
         if (outcome.kind === 'deactivation-not-saved')
           throw new Error('Account paused only until restart.')

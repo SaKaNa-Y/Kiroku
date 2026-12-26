@@ -21,6 +21,7 @@ import { Button } from '@base-ui/react/button'
 import { Dialog } from '@base-ui/react/dialog'
 import { CollectionMenu } from './CollectionMenu'
 import Refresh from './Refresh'
+import Sync from './Sync'
 import { ProjectRoutes } from './ProjectRoutes'
 import { ExampleDialog } from './ExampleDialog'
 import { Wave } from './Wave'
@@ -558,6 +559,14 @@ export function Workspace({
           </Dialog.Portal>
         </Dialog.Root>
         <div className="reader-tools" ref={layout.setBeforeRefresh} />
+        {!unavailable && (
+          <Sync
+            key={session + '/' + (account?.version ?? '') + '/' + account?.state}
+            view={view}
+            disabled={busy || !!unsaved}
+            refresh={() => void refreshView(true)}
+          />
+        )}
         <Refresh
           failure={revoked && warning?.code !== 'IMPORT_FAILED' ? { code: 'STALE_VIEW' } : warning}
           unavailable={unavailable}

@@ -445,3 +445,46 @@ it('updates a renamed PAT profile only for the same numeric account', async () =
     accounts: [{ state: 'paused', login: 'renamed', name: 'New Name' }],
   })
 })
+
+it('shares an in-flight lookup across collections with the same verified account', async () => {
+  const { accounts } = await setup()
+  const work = await connect(accounts, 'work')
+  const pending = deferred<void>()
+  const target = 'https://github.com/example/calendar/issues/1'
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    await pending.promise
+    return Response.json({
+      data: {
+        t0: {
+          visibility: 'PUBLIC',
+          target: {
+            __typename: 'Issue',
+            number: 1,
+            title: 'Dates',
+            closedAt: null,
+            state: 'OPEN',
+            updatedAt: '2026-01-01T00:00:00Z',
+            url: target,
+          },
+        },
+      },
+    })
+  })
+  onTestFinished(() => {
+    fetch.mockRestore()
+  })
+  const first = accounts.readBatch(work.version, [target])
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  const second = accounts.readBatch(work.version, [target])
+  const controller = new AbortController()
+  const cancelled = accounts.readBatch(work.version, [target], true, controller.signal)
+  await accounts.drain()
+  controller.abort()
+  pending.resolve()
+  expect(await cancelled).toBeUndefined()
+  for (const result of await Promise.all([first, second]))
+    expect(result).toMatchObject([{ ok: true, data: { url: target } }])
+  expect(fetch).toHaveBeenCalledOnce()
+  await accounts.readBatch(work.version, [target])
+  expect(fetch).toHaveBeenCalledTimes(2)
+})

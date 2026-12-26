@@ -281,3 +281,9 @@
   margin-bottom: 12px;
   overflow-wrap: anywhere;
 }
+.saved-status {
+  flex: none;
+  overflow-wrap: anywhere;
+  color: var(--sub);
+  font-size: 12px;
+}

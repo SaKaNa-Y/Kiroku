@@ -4,7 +4,7 @@ import { channels } from '../shared/bridge'
 
 export function importBridge(
   ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>,
-): ImportApi & ReaderApi & GitHubApi {
+): ImportApi & ReaderApi & GitHubApi & Pick<Requests, 'sync'> {
   let active: string | undefined
 
   async function invoke<K extends keyof Requests>(
@@ -31,6 +31,7 @@ export function importBridge(
   }
 
   return {
+    sync: (...args) => invoke('sync', ...args),
     githubAccounts: (...args) => invoke('githubAccounts', ...args),
     openTokenForm: (...args) => invoke('openTokenForm', ...args),
     async getGitHubCliHint(...args) {

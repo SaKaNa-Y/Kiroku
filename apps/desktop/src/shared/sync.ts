@@ -1,0 +1,73 @@
+import * as z from 'zod/mini'
+
+const viewId = z.uuidv4()
+const preview = z.uuidv4()
+export const syncGrants = z
+  .strictObject({
+    managed: z.boolean(),
+    read: z.boolean(),
+    write: z.boolean(),
+    commit: z.boolean(),
+    frequency: z.enum(['off', 'auto', '5', '15', '30', '60']),
+    privateSources: z
+      .array(
+        z
+          .string()
+          .check(
+            z.regex(/^https:\/\/github\.com\/[A-Za-z0-9_-]+\/(?!\.{1,2}$)[A-Za-z0-9_.-]+$/),
+            z.maxLength(256),
+          ),
+      )
+      .check(z.maxLength(100)),
+  })
+  .check(
+    z.refine(
+      (grants) =>
+        (!grants.write || grants.managed) &&
+        (!grants.commit || grants.write) &&
+        (!grants.privateSources.length || grants.write) &&
+        (grants.frequency === 'off' || (grants.managed && grants.read)),
+    ),
+  )
+export type SyncGrants = z.infer<typeof syncGrants>
+export const syncRequest = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('status'), viewId }),
+  z.strictObject({ action: z.literal('start'), viewId }),
+  z.strictObject({ action: z.literal('retry'), viewId }),
+  z.strictObject({ action: z.literal('configure'), viewId, grants: syncGrants }),
+  z.strictObject({ action: z.literal('confirm'), viewId, preview }),
+  z.strictObject({ action: z.literal('cancel'), viewId, preview }),
+])
+export type SyncRequest = z.infer<typeof syncRequest>
+
+export interface SyncSummary {
+  at: number
+  checked: number
+  changed: number
+  commit?: string
+}
+
+export interface SyncState {
+  grants: SyncGrants
+  folder: string
+  stage: 'idle' | 'checking' | 'saving' | 'preview' | 'blocked' | 'failed' | 'waiting'
+  pending: number
+  checked?: number
+  retryAt?: number
+  latestManual?: SyncSummary
+  latestChange?: SyncSummary
+  preview?: {
+    id: string
+    revised?: boolean
+    changes: {
+      projectId: string
+      path: string
+      before: string | null
+      after: string | null
+      targets: string[]
+      revised?: boolean
+    }[]
+  }
+  problems?: { reason: string; url?: string; projectId?: string }[]
+  destination?: 'public' | 'private' | 'no-remote' | 'unknown'
+}
