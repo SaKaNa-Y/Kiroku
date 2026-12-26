@@ -88,6 +88,8 @@
     "totals": "Checked {{checked}} · Changed {{changed}}",
     "localCommit": "Local commit",
     "problem": {
+      "scheduleBusy": "Another process is already syncing this folder. Stop it and retry to take over automatic sync.",
+      "writeBusy": "Another process is writing to this folder. Try again in a moment.",
       "archiveUnverified": "The archive needs fresh merge details. Retry to check GitHub again.",
       "exposure": "This destination is now public. Writes have stopped. Check previously saved files and Git history before sharing.",
       "archiveBlocked": "Check the archive folders and pending edits. The status commit is safe.",

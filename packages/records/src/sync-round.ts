@@ -52,6 +52,9 @@ export async function runSync(options: RoundOptions) {
   const cancelled = () => ({ status: 'cancelled', scope: 'sync', commits, problems: [] }) as const
   try {
     signal?.throwIfAborted()
+    if ((await host.recover?.(signal)) === 'blocked')
+      return { status: 'blocked', commits, problems: [{ reason: 'conflict' }] } as const
+    signal?.throwIfAborted()
     const result = await syncSnapshots({
       ...options,
       client: {

@@ -37,7 +37,7 @@ export type SyncOptions = (
   | { token: string; provider?: never }
   | { provider: RequestProvider; token?: never }
 ) & {
-  /** Share a backoff across callers when a rate limit has no deadline. */
+  /** Share fallback backoff across callers and return token rate limits without waiting. */
   backoffOnLimit?: boolean
   onBudget?: (budget: { remaining: number; cost: number; resetAt: number }) => void
 }

@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { acquireSyncLock } from '@kiroku/records/sync'
 import { parseRecord, resolveInventory } from '@kiroku/records'
 import {
   destinationScope,
@@ -16,6 +17,10 @@ import { SyncQueue } from './sync-queue'
 import { reconcile } from './sync-recovery'
 import { RecordsSync } from './sync'
 
+vi.mock('@kiroku/records/sync', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@kiroku/records/sync')>()),
+  acquireSyncLock: vi.fn(async () => async () => {}),
+}))
 vi.mock('./sync-recovery', () => ({ reconcile: vi.fn() }))
 vi.mock('./sync-files', () => ({ applySyncFiles: async () => {} }))
 vi.mock('./source', () => ({ verifyRoot: async () => {} }))
@@ -367,6 +372,9 @@ it('keeps manual issue lookups on retry after a provider deadline', async () => 
   readBatch.mockResolvedValue([limited, { ...limited, input: issue }])
   await start()
   await vi.advanceTimersByTimeAsync(minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
   expect(readBatch).toHaveBeenCalledTimes(2)
   expect(readBatch).toHaveBeenLastCalledWith(
     expect.any(String),
@@ -625,11 +633,12 @@ it('bounds automatic retries for transient failures and keeps manual-only sync o
     await vi.advanceTimersByTimeAsync(seconds * 1000)
   }
   expect(await status()).toMatchObject({
-    stage: 'blocked',
+    stage: 'waiting',
+    retryAt: Date.now() + 2 * minute,
     problems: [{ url, reason: 'network_error' }],
   })
   await vi.advanceTimersByTimeAsync(30 * minute)
-  expect(readBatch).toHaveBeenCalledTimes(7)
+  expect(readBatch).toHaveBeenCalledTimes(22)
 })
 
 it.each(['auto', '5'] as const)(
@@ -674,10 +683,20 @@ it('shows the actual automatic retry and allows a manual read after switching of
   expect(readBatch).toHaveBeenCalledTimes(3)
 })
 
-it('backs off for secondary limits without timing hints', async () => {
+it('uses the provider backoff for secondary limits', async () => {
   const { configure, readBatch, retry, status } = await setup()
-  readBatch.mockResolvedValue([
-    { ok: false, ref: null, input: url, error: { code: 'rate_limited', message: 'Wait' } },
+  let attempts = 0
+  readBatch.mockImplementation(async () => [
+    {
+      ok: false,
+      ref: null,
+      input: url,
+      error: {
+        code: 'rate_limited',
+        message: 'Wait',
+        retryAt: new Date(Date.now() + ++attempts * minute),
+      },
+    },
   ])
   await configure('auto')
   await vi.advanceTimersByTimeAsync(2 * minute)
@@ -690,7 +709,7 @@ it('backs off for secondary limits without timing hints', async () => {
   expect((await status()).retryAt).toBe(Date.now() + 2 * minute)
 })
 
-it('bounds repeated provider deadlines and keeps the final deadline on explicit retry', async () => {
+it('respects repeated provider deadlines and keeps the final deadline on explicit retry', async () => {
   const { configure, readBatch, retry, status, restart } = await setup()
   readBatch.mockImplementation(async () => [
     {
@@ -705,16 +724,16 @@ it('bounds repeated provider deadlines and keeps the final deadline on explicit 
   await restart()
   await vi.advanceTimersByTimeAsync(3 * minute)
   expect(await status()).toMatchObject({
-    stage: 'blocked',
+    stage: 'waiting',
     problems: [{ url, reason: 'rate_limited' }],
   })
-  expect((await status()).retryScheduled).toBe(false)
+  expect((await status()).retryScheduled).toBe(true)
   await retry()
   await vi.advanceTimersByTimeAsync(2 * minute)
-  expect(readBatch).toHaveBeenCalledTimes(6)
+  expect(readBatch).toHaveBeenCalledTimes(8)
   await retry()
   await vi.advanceTimersByTimeAsync(0)
-  expect(readBatch).toHaveBeenCalledTimes(7)
+  expect(readBatch).toHaveBeenCalledTimes(8)
   expect((await status()).stage).toBe('waiting')
 })
 
@@ -1092,4 +1111,47 @@ it('keeps unrelated read warnings after empty and blocked manual archive checks'
   await vi.advanceTimersByTimeAsync(0)
   expect((await test.status()).problems).toEqual([{ reason: 'archive-blocked' }, ...problems!])
   expect(test.readBatch).toHaveBeenCalledOnce()
+})
+
+it('does not resume an automatic write when another process owns scheduling', async () => {
+  const test = await interrupt()
+  const row = test.queue.all()[0]
+  row.manual = false
+  row.state.grants.frequency = 'auto'
+  test.queue.put(row)
+  vi.mocked(reconcile).mockClear()
+  vi.mocked(acquireSyncLock).mockResolvedValueOnce(undefined)
+  await test.restart()
+  expect(reconcile).not.toHaveBeenCalled()
+  expect((await test.status()).problems?.[0]?.reason).toBe('schedule-busy')
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(reconcile).toHaveBeenCalledOnce()
+})
+
+it('notifies observers when an interrupted write cannot be reconciled', async () => {
+  const test = await interrupt()
+  vi.mocked(reconcile).mockResolvedValue('blocked')
+  await test.restart()
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.queue.all()[0].state.stage).toBe('blocked')
+  expect(listener).toHaveBeenCalledWith(test.id)
+  unsubscribe()
+})
+
+it('isolates malformed observations from neighboring stored sessions', async () => {
+  const { queue, id } = await setup()
+  const saved = queue.all().find((row) => row.connection === id)!
+  queue.put({ ...saved, connection: 'broken', observations: JSON.parse('{"u":null}') })
+  queue.put({ ...saved, connection: 'valid' })
+  expect(
+    queue
+      .all()
+      .map((row) => row.connection)
+      .sort(),
+  ).toEqual([id, 'valid'].sort())
 })

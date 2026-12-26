@@ -72,7 +72,7 @@ function cancelled(scope: Cancelled['scope'], commits: Commit[] = []): Cancelled
 export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
   private readonly host: SchedulerHost<Result, Snapshot, Preview>
   private readonly delays: readonly number[]
-  private readonly observers = new Map<string, Set<() => void>>()
+  private readonly observers = new Map<string | undefined, Set<(id: string) => void>>()
   private readonly queues = new Map<string, Job<Result>[]>()
   private readonly owners = new Map<string, Promise<Release | undefined>>()
   private readonly enabled = new Set<string>()
@@ -99,8 +99,8 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
     if (authorization === this.host.authorization(id)) return preview
   }
 
-  subscribe(id: string, listener: () => void) {
-    const listeners = this.observers.get(id) ?? new Set()
+  subscribe(id: string | undefined, listener: (changed: string) => void) {
+    const listeners = this.observers.get(id) ?? new Set<(id: string) => void>()
     this.observers.set(id, listeners)
     listeners.add(listener)
     return () => {
@@ -116,9 +116,12 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
   }
 
   private notify(id: string) {
-    for (const listener of [...(this.observers.get(id) ?? [])]) {
+    for (const listener of [
+      ...(this.observers.get(id) ?? []),
+      ...(this.observers.get(undefined) ?? []),
+    ]) {
       try {
-        listener()
+        listener(id)
       } catch (error) {
         this.host.onError?.(id, error)
       }
