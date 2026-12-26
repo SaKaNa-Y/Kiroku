@@ -32,9 +32,12 @@ export interface RequestProvider {
   ): Promise<ForgeResponse<unknown>>
 }
 
-export type SyncOptions =
+export type SyncOptions = (
   | { token: string; provider?: never }
   | { provider: RequestProvider; token?: never }
+) & {
+  onBudget?: (budget: { remaining: number; cost: number; resetAt: number }) => void
+}
 
 export type TargetRef = ResolvedThreadRef & { forge: 'github'; kind: 'pull_request' | 'issue' }
 

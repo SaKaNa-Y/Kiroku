@@ -455,6 +455,11 @@ it('shares an in-flight lookup across collections with the same verified account
     await pending.promise
     return Response.json({
       data: {
+        rateLimit: {
+          remaining: 15,
+          cost: 1,
+          resetAt: new Date(Date.now() + 3600000).toISOString(),
+        },
         t0: {
           visibility: 'PUBLIC',
           target: {
@@ -481,6 +486,8 @@ it('shares an in-flight lookup across collections with the same verified account
   for (const result of await Promise.all([first, second]))
     expect(result).toMatchObject([{ ok: true, data: { url: target } }])
   expect(fetch).toHaveBeenCalledOnce()
+  expect(accounts.backgroundDelay(work.version, 1)).toBeGreaterThan(600000)
+  expect(accounts.backgroundDelay(work.version, 251)).toBeGreaterThan(3500000)
   await accounts.readBatch(work.version, [target])
   expect(fetch).toHaveBeenCalledTimes(2)
 })

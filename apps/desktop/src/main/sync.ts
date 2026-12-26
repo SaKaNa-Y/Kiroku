@@ -50,7 +50,8 @@ export class RecordsSync {
   constructor(
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
-    private readonly accounts: Pick<Accounts, 'run' | 'readBatch'>,
+    private readonly accounts: Pick<Accounts, 'run' | 'readBatch'> &
+      Partial<Pick<Accounts, 'backgroundDelay'>>,
   ) {
     this.queue = new SyncQueue(profile)
   }
@@ -457,10 +458,36 @@ export class RecordsSync {
     state.problems = [...result.problems]
     session.next = period(session)
     if (result.status === 'stale' || result.status === 'blocked') blocked(state, 'conflict')
+    const temporary = result.problems.some(({ reason }) =>
+      ['network_error', 'timeout', 'rate_limited'].includes(reason),
+    )
+    if (!temporary) session.attempts = 0
+    if (state.stage === 'idle' && !session.manual && temporary && !state.retryAt) {
+      const delay = [5, 15, 30, 60, 300][session.attempts++]
+      if (delay) state.retryAt = Date.now() + delay * 1000
+      else {
+        blocked(state, result.problems[0].reason)
+        session.next = undefined
+      }
+    }
     if (state.retryAt && state.retryAt > Date.now()) {
       state.stage = 'waiting'
       state.pending = 1
       session.next = state.grants.frequency === 'off' ? undefined : state.retryAt
+    }
+    if (session.next && state.grants.frequency === 'auto') {
+      const demand = [...this.sessions.values()].reduce(
+        (sum, other) =>
+          sum +
+          (other.account === account && other.state.grants.frequency !== 'off'
+            ? Math.max(1, other.state.checked ?? 0)
+            : 0),
+        0,
+      )
+      session.next = Math.max(
+        session.next,
+        Date.now() + (this.accounts.backgroundDelay?.(account, demand) ?? 0),
+      )
     }
   }
 }

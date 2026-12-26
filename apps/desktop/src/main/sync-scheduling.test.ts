@@ -253,3 +253,23 @@ it('revokes access and closes pending previews on sign-out without a status poll
   expect((await status()).grants.read).toBe(false)
   expect(save).not.toHaveBeenCalled()
 })
+
+it('bounds automatic retries for transient failures and keeps manual-only sync off', async () => {
+  const { configure, start, status, readBatch } = await setup()
+  readBatch.mockResolvedValue([
+    { ok: false, ref: null, input: url, error: { code: 'network_error', message: 'Offline' } },
+  ])
+  await configure('off')
+  await start()
+  await vi.advanceTimersByTimeAsync(30 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+  await configure('auto')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  for (const seconds of [5, 15, 30, 60, 300]) {
+    expect((await status()).retryAt).toBe(Date.now() + seconds * 1000)
+    await vi.advanceTimersByTimeAsync(seconds * 1000)
+  }
+  expect((await status()).stage).toBe('blocked')
+  await vi.advanceTimersByTimeAsync(30 * minute)
+  expect(readBatch).toHaveBeenCalledTimes(7)
+})

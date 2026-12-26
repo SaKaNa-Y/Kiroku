@@ -61,6 +61,10 @@ export class Accounts {
   private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
   private readonly activity = new Map<number, AbortController>()
+  private readonly budgets = new WeakMap<
+    Verified,
+    { remaining: number; cost: number; resetAt: number }
+  >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
@@ -346,6 +350,18 @@ export class Accounts {
     return (await this.readBatch(version, [target], false))?.[0]
   }
 
+  backgroundDelay(version: string, targets: number) {
+    const row = this.rows.find((r) => r.info.version === version)
+    const client = row && this.clients.get(row.info.id)
+    const budget = client && this.budgets.get(client)
+    if (!budget) return 0
+    const window = Math.max(0, budget.resetAt - Date.now())
+    const cost = Math.max(1, Math.ceil(targets / 50)) * budget.cost
+    // Leave ten points for explicit reads when scheduling the next round.
+    const rounds = Math.floor((budget.remaining - 10) / cost)
+    return Math.ceil(window / Math.max(1, rounds))
+  }
+
   async readBatch(
     version: string,
     targets: readonly string[],
@@ -370,7 +386,10 @@ export class Accounts {
     try {
       const reader =
         (shared ? this.readers.get(client) : undefined) ??
-        createGitHubSync({ provider: client.provider })
+        createGitHubSync({
+          provider: client.provider,
+          onBudget: (budget) => this.budgets.set(client, budget),
+        })
       if (shared) this.readers.set(client, reader)
       result = await reader.fetch(targets, {
         signal: controller.signal,

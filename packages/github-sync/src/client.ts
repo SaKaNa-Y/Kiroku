@@ -64,7 +64,7 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
       try {
         const outcomes =
           read === undefined
-            ? await readStatus(provider, refs, { signal }, limit)
+            ? await readStatus(provider, refs, { signal }, limit, options.onBudget)
             : await read(provider, refs, { signal })
         return new Map(outcomes.map((result) => [threadKey(result.ref), result]))
       } catch (cause) {
