@@ -1,10 +1,14 @@
 import { Dialog } from '@base-ui/react/dialog'
-import { useEffect, useState } from 'react'
+import { type RefObject, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../../shared/accounts'
 import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
-export function GitHubSettings() {
+export function GitHubSettings({
+  verificationRef,
+}: {
+  verificationRef: RefObject<ReturnType<typeof requestAccount> | null>
+}) {
   const { t } = useTranslation()
   const [account, setAccount] = useState<Account>()
   const [ready, setReady] = useState(false)
@@ -13,26 +17,34 @@ export function GitHubSettings() {
   const [flow, setFlow] = useState<'connect' | 'remove'>()
   useEffect(() => {
     let active = true
-    void requestAccount({ action: 'list' }).then((result) => {
+    async function restore() {
+      const check = await verificationRef.current
+      if (!active) return
+      const result = await requestAccount({ action: 'list' })
       if (!active) return
       if (result.kind !== 'accounts') {
         setError(t('gh.failed'))
         return
       }
-      if (result.deactivationNotSaved)
-        setError(result.accounts[0]?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved'))
-      setAccount(result.accounts[0])
+      const current = result.accounts[0]
+      setAccount(current)
       setReady(true)
-      if (result.accounts[0]?.state === 'removing')
+      if (current?.state === 'removing')
         setError(result.deactivationNotSaved ? t('gh.unsaved') : t('gh.cleanup'))
-    })
+      else if (result.deactivationNotSaved) setError(t('gh.pauseFailed'))
+      else if (check?.kind === 'unavailable') setError(t('gh.unavailable'))
+      else if (check?.kind === 'save-failed') setError(t('gh.failed'))
+    }
+    void restore()
     return () => {
       active = false
     }
-  }, [t])
+  }, [t, verificationRef])
   async function retry(current: Account) {
     setBusy(true)
-    const check = await requestAccount({ action: 'recheck', version: current.version })
+    verificationRef.current = requestAccount({ action: 'recheck', version: current.version })
+    const check = await verificationRef.current
+    verificationRef.current = null
     const result = check.kind === 'accounts' ? check : await requestAccount({ action: 'list' })
     if (result.kind === 'accounts') setAccount(result.accounts[0])
     setError(
@@ -70,6 +82,7 @@ export function GitHubSettings() {
   return (
     <section className="gh-settings">
       <h3>GitHub</h3>
+      {!ready && !error && <span role="status">{t('gh.working')}</span>}
       {ready &&
         (account ? (
           <>

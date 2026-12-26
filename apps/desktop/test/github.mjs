@@ -88,12 +88,21 @@ export function registerGitHub() {
       await field.fill(value)
       await page.locator('.token-form button[type=submit]').click()
     }
-    await startChange()
+    await page.locator('.gh-change').click()
+    await page.locator('.gh-options .primary').click()
+    assert.match(
+      await page.locator('.gh-flow [role=alert]').innerText(),
+      /Check GitHub CLI|请检查 GitHub CLI/,
+    )
+    assert.deepEqual(await list(), connected)
+    await page.locator('.gh-pat').click()
+    await remember.uncheck()
     await verify('ghp_other')
     await page.locator('.gh-flow [role=alert]').waitFor()
     assert.deepEqual(await list(), connected)
     await verify(token)
     await page.locator('.gh-confirm').waitFor()
+    assert.match(await page.locator('.gh-review').innerText(), /token connection|令牌连接/)
     await page.keyboard.press('Escape')
     await page.locator('.gh-popup').waitFor({ state: 'hidden' })
     assert.deepEqual(await list(), connected)
@@ -106,11 +115,29 @@ export function registerGitHub() {
     assert.equal(updated[0].id, 42)
     assert.notEqual(updated[0].version, connected.data.accounts[0].version)
     await app.evaluate(() => {
-      globalThis.fetch = async () => new Response(null, { status: 401 })
+      const original = globalThis.fetch
+      const pending = Promise.withResolvers()
+      globalThis.fetch = async () => {
+        globalThis.fetch = original
+        return pending.promise
+      }
+      globalThis.rejectToken = () => pending.resolve(new Response(null, { status: 401 }))
     })
     await page.locator('.gh-recheck').click()
-    await page.locator('.gh-settings p').waitFor()
+    await page.locator('.preferences .entry').click()
+    await page.locator('.preferences .back').click()
+    await page.locator('.gh-settings [role=status]').waitFor()
+    await app.evaluate(() => globalThis.rejectToken())
+    assert.match(
+      await page.locator('.gh-settings p').innerText(),
+      /Kiroku paused access with this token|此令牌暂时无法使用/,
+    )
     assert.equal((await list()).data.accounts[0].state, 'paused')
+    await startChange()
+    await verify(token)
+    await page.locator('.gh-confirm').click()
+    await page.locator('.gh-popup').waitFor({ state: 'hidden' })
+    assert.equal((await list()).data.accounts[0].state, 'connected')
     await page.locator('.gh-signout').click()
     await page.locator('.gh-remove').click()
     await page.locator('.gh-connect').waitFor()

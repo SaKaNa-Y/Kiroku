@@ -94,7 +94,9 @@ export function GitHubSignIn({
         : result.kind === 'storage-unavailable'
           ? t('gh.storageError')
           : result.kind === 'rejected'
-            ? t('gh.rejected')
+            ? request.action === 'verify-cli'
+              ? t('gh.cliFailed')
+              : t('gh.rejected')
             : result.kind === 'wrong-account'
               ? t('gh.mismatch')
               : result.kind === 'save-failed'
