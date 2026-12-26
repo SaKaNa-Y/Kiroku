@@ -82,3 +82,11 @@ it('ranks a summary above a repeated history match without reordering equal hits
     '001',
   ])
 })
+it('distinguishes two matching table cells on one source line', () => {
+  const [hit] = searchRecords(
+    [record('1', 'Example', '| A | B |\n| --- | --- |\n| train first | train second |')],
+    'train',
+  )
+  expect(hit.excerpts).toHaveLength(2)
+  expect(new Set(hit.excerpts.map((b) => b.column)).size).toBe(2)
+})

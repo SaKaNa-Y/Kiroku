@@ -1,3 +1,4 @@
+import { checkResumeWork } from './resume-work.mjs'
 import { checkHome } from './home.mjs'
 import { registerGitHub } from './github.mjs'
 import { registerEvidenceCopy } from './clipboard.mjs'
@@ -286,6 +287,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   assert.equal(await rows.count(), 6)
   assert.equal(await body.count(), 0)
   await checkHome(page)
+  await checkResumeWork(page)
   for (const [name, count] of [
     ['Archived', 2],
     ['Explorations', 1],
@@ -454,6 +456,11 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     .waitFor()
   await page.getByRole('searchbox').fill('rail')
   await page.getByRole('searchbox').press('Enter')
+  await page
+    .locator('.overview-content')
+    .getByRole('button', { name: /记录.*1/ })
+    .first()
+    .click()
   await rows.filter({ hasText: 'Oak Street' }).click()
   await body.getByText(/Oak Street disappears/).waitFor()
   assert.equal(await sidebar.isVisible(), false)

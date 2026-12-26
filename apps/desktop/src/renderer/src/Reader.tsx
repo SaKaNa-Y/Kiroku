@@ -15,7 +15,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { ListControls } from './ListControls'
-import { defaults, type ListState } from './recordList'
+import { defaults, listRows, type ListState } from './recordList'
 import { Fragment } from 'react'
 import { Excerpts, useProjectSearch } from './ProjectSearch'
 import './reader.css'
@@ -127,6 +127,7 @@ function Detail({
 }
 
 interface ReaderProps {
+  returnTo?: ReactNode
   view?: CollectionView
   connection: string | undefined
   restoreRecord: string | undefined
@@ -145,6 +146,7 @@ interface ReaderProps {
 }
 
 export function Reader({
+  returnTo,
   view,
   connection,
   restoreRecord,
@@ -167,7 +169,7 @@ export function Reader({
   const width = useWindowWidth()
   const [titles, setTitles] = useState(false)
   const historyKey = JSON.stringify([connection ?? viewId, projectId])
-  const [history, setHistory] = useState(() => histories.get(historyKey) ?? emptyPath())
+
   const [browsing, browse] = useState(false)
   const [focus, setFocus] = useState(false)
   const rowsRef = useRef<HTMLDivElement>(null)
@@ -175,9 +177,16 @@ export function Reader({
     initialFolder ?? (initialDuplicate?.lifecycle === 'archived' ? 'archive' : 'records'),
   )
   const scope = (key: Folder) => JSON.stringify([connection ?? viewId, projectId, key])
-  const sessionKey = scope(folder)
+  const [direct, setDirect] = useState(!!returnTo)
+  const sessionKey = direct ? 'direct:' + scope(folder) : scope(folder)
+  const [history, setHistory] = useState(() => {
+    const stored = histories.get(historyKey) ?? emptyPath()
+    const previous = sessions.get(sessionKey)?.visit
+    return previous && !initialDuplicate && !restoreRecord ? revisit(stored, previous) : stored
+  })
   const [state, setState] = useState(() => sessions.get(sessionKey)?.state ?? defaults(folder))
   function changeFolder(key: Folder) {
+    setDirect(false)
     setFolder(key)
     const previous = sessions.get(scope(key))
     setState(previous?.state ?? defaults(key))
@@ -216,6 +225,7 @@ export function Reader({
     if (initialDuplicate && result?.status === 'ok')
       document.querySelector('.rows [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
   }, [initialDuplicate, result])
+  const initialView = useRef(viewId)
   const [listedView, setListedView] = useState(viewId)
   const restore = useRef(initialDuplicate ? undefined : restoreRecord)
   const focusOnOpen = useRef(false)
@@ -243,6 +253,10 @@ export function Reader({
           }
         }
         setResult(reply)
+        if (viewId !== initialView.current) {
+          setPassage(undefined)
+          initialView.current = viewId
+        }
         setListedView(viewId)
       }
     })
@@ -310,8 +324,14 @@ export function Reader({
     )
   useEffect(() => {
     if (result?.status === 'ok' && listedView === viewId)
-      rememberPage(connection, projectId, browsing ? undefined : selected?.uuid)
-  }, [connection, projectId, browsing, selected?.uuid, result, listedView, viewId])
+      rememberPage(
+        connection,
+        projectId,
+        browsing ? undefined : selected?.uuid,
+        undefined,
+        direct ? undefined : folder,
+      )
+  }, [connection, projectId, browsing, selected?.uuid, result, listedView, viewId, folder, direct])
   const ambiguous =
     choice && (!choice.uuid || items.some((item) => item.duplicateUuid === choice.uuid))
   if (selected && choice !== selected) {
@@ -380,7 +400,8 @@ export function Reader({
     list.addEventListener('scroll', remember)
     return () => list.removeEventListener('scroll', remember)
   }, [compact, selectedId, listVisible, folder])
-  function selectRow(record: RecordSummary, fromList = true, line?: number) {
+  function selectRow(record: RecordSummary, fromList = true, line?: string) {
+    setDirect(false)
     setPassage(line ? 'line:' + line : undefined)
     if (line) setSource(false)
     setFragment(undefined)
@@ -411,6 +432,33 @@ export function Reader({
       target?.focus({ preventScroll: true })
     })
   }
+  const listHeader = (
+    <>
+      <h2>{labels[folder]}</h2>
+      {result?.status === 'ok' && (
+        <span>
+          {' '}
+          {state.query.trim()
+            ? t('resultPosition', { position: rows.length, total: listRows(items, state).length })
+            : rows.length}
+        </span>
+      )}
+      {source && !narrow && (
+        <Button
+          className="title-toggle"
+          aria-label={titleLabel}
+          title={titleLabel}
+          aria-expanded={titles}
+          onClick={() => setTitles(!titles)}
+        >
+          <span
+            aria-hidden="true"
+            className={titles ? 'icon i-lucide-chevrons-left' : 'icon i-lucide-list'}
+          />
+        </Button>
+      )}
+    </>
+  )
   const mode = {
     focus: focusing,
     toggleFocus() {
@@ -458,7 +506,8 @@ export function Reader({
               <span className="icon i-lucide-panel-left" aria-hidden="true" />
             </Button>
 
-            {narrow && reading && selected && !focusing && (
+            {direct && returnTo}
+            {!direct && narrow && reading && selected && !focusing && (
               <Button ref={resultsButton} className="back-results" onClick={showResults}>
                 <span className="icon i-lucide-chevron-left" aria-hidden="true" />
                 {t('resultsNav')}
@@ -475,6 +524,7 @@ export function Reader({
       {beforeRefresh &&
         narrow &&
         reading &&
+        !direct &&
         position >= 0 &&
         !focusing &&
         createPortal(
@@ -556,30 +606,15 @@ export function Reader({
         />
       )}
       <div className="results" data-index={compact}>
-        <header>
-          <h2>{labels[folder]}</h2>
-          {result?.status === 'ok' && <span>{rows.length}</span>}
-          {source && !narrow && (
-            <Button
-              className="title-toggle"
-              aria-label={titleLabel}
-              title={titleLabel}
-              aria-expanded={titles}
-              onClick={() => setTitles(!titles)}
-            >
-              <span
-                aria-hidden="true"
-                className={titles ? 'icon i-lucide-chevrons-left' : 'icon i-lucide-list'}
-              />
-            </Button>
-          )}
-        </header>
-        {result?.status === 'ok' && !compact && (
+        {result?.status === 'ok' && !compact ? (
           <ListControls
+            header={listHeader}
             key={folder}
             state={state}
             update={(patch) => setState({ ...state, ...patch })}
           />
+        ) : (
+          <header>{listHeader}</header>
         )}
         {incomplete && <p role="status">{t('projectQuery.incomplete')}</p>}
         {!result || loading ? (
@@ -683,7 +718,7 @@ export function Reader({
       <ReadingContext.Provider value={mode}>
         <div className="reading">
           <Find record={selected} initialPassage={passage} query={state.query} />
-          {selected && position < 0 && (
+          {!direct && selected && position < 0 && (
             <div className="list-mismatch" role="status">
               {t('listUI.outside')}{' '}
               {rows.length > 0 && (

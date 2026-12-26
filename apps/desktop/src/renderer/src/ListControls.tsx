@@ -2,9 +2,11 @@ import { useTranslation } from 'react-i18next'
 import { fields, type Field, type ListState } from './recordList'
 import { useState } from 'react'
 export function ListControls({
+  header,
   state,
   update,
 }: {
+  header: React.ReactNode
   state: ListState
   update: (patch: Partial<ListState>) => void
 }) {
@@ -43,6 +45,24 @@ export function ListControls({
   const count = extra.filter((k) => state[k].length && !(k === 'outcome' && suspended)).length
   return (
     <div className="list-controls">
+      <header>
+        {header}{' '}
+        {(['sort', 'filters'] as const).map((k) => (
+          <button
+            key={k}
+            aria-label={t(`listUI.${k}`)}
+            title={t(`listUI.${k}`)}
+            aria-expanded={panel === k}
+            onClick={() => setPanel(panel === k ? undefined : k)}
+          >
+            <span
+              aria-hidden
+              className={k === 'sort' ? 'icon i-lucide-arrow-up-down' : 'icon i-lucide-list-filter'}
+            />
+            {k === 'filters' && count > 0 ? ' ' + count : ''}
+          </button>
+        ))}
+      </header>
       <input
         className="project-query"
         aria-label={t('projectQuery.search')}
@@ -72,16 +92,12 @@ export function ListControls({
             </option>
           ))}
         </select>
-        {(['type', 'sort', 'filters'] as const).map((k) => (
-          <button
-            key={k}
-            aria-expanded={panel === k}
-            onClick={() => setPanel(panel === k ? undefined : k)}
-          >
-            {t(`listUI.${k}`)}
-            {k === 'filters' && count > 0 ? ' ' + count : ''}
-          </button>
-        ))}
+        <button
+          aria-expanded={panel === 'type'}
+          onClick={() => setPanel(panel === 'type' ? undefined : 'type')}
+        >
+          {t('listUI.type')}
+        </button>{' '}
       </div>
       {panel === 'sort' && (
         <div>
@@ -109,6 +125,7 @@ export function ListControls({
       )}
       {panel === 'type' && options('type')}
       {panel === 'filters' && extra.map(options)}
+      {suspended && state.outcome.length > 0 && <p>{t('listUI.noOutcome')}</p>}
       <div>
         {(['type', ...extra] as const).flatMap((k) =>
           state[k].map((v) => (

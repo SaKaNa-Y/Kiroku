@@ -45,13 +45,16 @@ export function useProjectSearch(items: RecordSummary[], viewId: string, state: 
   }
 }
 
-export function Excerpts({ blocks, open }: { blocks: Excerpt[]; open: (line: number) => void }) {
+export function Excerpts({ blocks, open }: { blocks: Excerpt[]; open: (line: string) => void }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   return (
     <div className="excerpts">
       {blocks.slice(0, expanded ? undefined : 2).map((b) => (
-        <button key={b.line} onClick={() => open(b.line)}>
+        <button
+          key={b.line + ':' + b.column}
+          onClick={() => open(b.column ? b.line + ':' + b.column : String(b.line))}
+        >
           <strong>{b.label}</strong>
           {b.text}
         </button>

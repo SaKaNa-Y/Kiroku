@@ -61,9 +61,10 @@ export default function RecordView({
   useLayoutEffect(() => {
     visit?.slots.set('evidenceName', selected?.label || selected?.name)
   }, [visit, selected])
-  useVisitPosition(article, 'article')
+
   const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
     useContext(ReadingContext)!
+  useVisitPosition(article, 'article', !showEvidence)
   useFocusChapters(article, focus, detail.recordRef)
   usePassage(article)
   const [previous, setPrevious] = useVisitState('citations', detail.citations)
@@ -95,6 +96,26 @@ export default function RecordView({
     },
     [follow, detail, setShowEvidence, setSelected, setWhole],
   )
+  const openedLink = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!initialPassage?.startsWith('citation:') || openedLink.current === initialPassage) return
+    openedLink.current = initialPassage
+    const offset = Number(initialPassage.slice(9))
+    const citation = detail.citations.find((item) => item.start === offset)
+    if (citation) {
+      const button = original.current?.querySelector<HTMLButtonElement>(
+        `[data-citation="${CSS.escape(citation.citationId)}"]`,
+      )
+      if (button) {
+        button.click()
+        return
+      }
+    }
+    const line = detail.text.slice(0, offset).split('\n').length
+    original.current
+      ?.querySelector<HTMLElement>(`[data-search-line="${line}"], [data-line="${line}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }, [initialPassage, detail])
   function links(ids?: string[]) {
     return ids?.map((id) => {
       const item = detail.citations.find((c) => c.citationId === id)
@@ -206,10 +227,12 @@ export default function RecordView({
 
   useLayoutEffect(() => {
     if (!initialPassage || !article.current || fragment) return
-    const line = /^line:(\d+)$/.exec(initialPassage)?.[1]
+    const [, line, column] = /^line:(\d+)(?::(\d+))?$/.exec(initialPassage) ?? []
     const destination = line
       ? original.current?.querySelector<HTMLElement>(
-          `[data-search-line="${line}"],[data-line="${line}"]`,
+          column
+            ? `[data-search-line="${line}"][data-search-column="${column}"]`
+            : `[data-search-line="${line}"],[data-line="${line}"]`,
         )
       : Array.from(
           article.current.querySelectorAll<HTMLElement>(

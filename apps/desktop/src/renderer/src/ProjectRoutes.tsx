@@ -19,7 +19,11 @@ export function ProjectRoutes(props: ComponentProps<typeof Projects>) {
       return { project: destination.project }
   })
   const [from, setFrom] = useState<Table>()
-  const [external, setExternal] = useState<{ projectId: string; record: RecordSummary }>()
+  const [external, setExternal] = useState<{
+    projectId: string
+    record: RecordSummary
+    passage?: string
+  }>()
   function show(next: Table) {
     rememberPage(view.connectionId, next.project, undefined, next.project ? 'progress' : 'all')
     setTable(next)
@@ -31,41 +35,65 @@ export function ProjectRoutes(props: ComponentProps<typeof Projects>) {
       </button>
     )
   }
-  if (table)
-    return (
-      <Progress
-        view={view}
-        projectId={table.project}
-        onBack={() => {
-          const origin = table.origin?.connection === view.connectionId ? table.origin : undefined
-          setPage(origin)
-          if (!origin?.record) setExternal(undefined)
-          rememberPage(view.connectionId, origin?.project, origin?.record, origin?.dashboard)
-          setTable(undefined)
-        }}
-        onOpen={(projectId, record) => {
-          setFrom(table)
-          setExternal({ projectId, record })
-          setPage(undefined)
-          setTable(undefined)
-        }}
-      />
-    )
-  return (
+  const keepDashboard = (table ?? from)?.origin?.dashboard
+  const board = keepDashboard === 'home' || keepDashboard === 'overview'
+  const primary = (
     <Projects
       {...props}
-      destination={page}
+      destination={board ? (table ?? from)?.origin : page}
       progress={link}
       allProjects={link()}
-      externalRecord={external}
-      extraBack={
-        from && (
-          <button className="home-link" onClick={() => show(from)}>
-            {t('progressTable.back')} ·{' '}
-            {from.project ? t('progressTable.progress') : t('progressTable.all')}
-          </button>
-        )
-      }
     />
+  )
+  return (
+    <>
+      {(board || (!external && !table)) && (
+        <div className="route-host" hidden={!!external || !!table}>
+          {primary}
+        </div>
+      )}
+      {table ? (
+        <Progress
+          view={view}
+          projectId={table.project}
+          onBack={() => {
+            const origin = table.origin?.connection === view.connectionId ? table.origin : undefined
+            setPage(origin)
+            setExternal(undefined)
+            setFrom(undefined)
+            rememberPage(
+              view.connectionId,
+              origin?.project,
+              origin?.record,
+              origin?.dashboard,
+              origin?.folder,
+            )
+            setTable(undefined)
+          }}
+          onOpen={(projectId, record, passage) => {
+            setFrom(table)
+            setExternal({ projectId, record, passage })
+            setPage(undefined)
+            setTable(undefined)
+          }}
+        />
+      ) : external ? (
+        <Projects
+          {...props}
+          destination={page}
+          progress={link}
+          allProjects={link()}
+          externalRecord={external}
+          extraBack={
+            from && (
+              <button className="home-link" onClick={() => show(from)}>
+                {t('progressTable.back')} ·{' '}
+                {from.project ? t('progressTable.progress') : t('progressTable.all')}
+              </button>
+            )
+          }
+        />
+      ) : null}
+    </>
   )
 }

@@ -92,12 +92,26 @@ export default memo(function Body({
               data-heading={node?.position?.start.offset}
             />
           ),
-          p: ({ node, ...props }) => <p {...props} data-search-line={node?.position?.start.line} />,
+          p: ({ node, ...props }) => (
+            <p
+              {...props}
+              data-search-column={node?.position?.start.column}
+              data-search-line={node?.position?.start.line}
+            />
+          ),
           td: ({ node, ...props }) => (
-            <td {...props} data-search-line={node?.position?.start.line} />
+            <td
+              {...props}
+              data-search-column={node?.position?.start.column}
+              data-search-line={node?.position?.start.line}
+            />
           ),
           th: ({ node, ...props }) => (
-            <th {...props} data-search-line={node?.position?.start.line} />
+            <th
+              {...props}
+              data-search-column={node?.position?.start.column}
+              data-search-line={node?.position?.start.line}
+            />
           ),
           li: ({ node, ...props }) => <li {...props} data-line={node?.position?.start.line} />,
           a: ({ node, children }) => {

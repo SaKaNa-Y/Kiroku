@@ -458,6 +458,7 @@
   "exampleCreate": "Create Example",
   "exampleBack": "Back",
   "listUI": {
+    "noOutcome": "Active records have no archive outcome.",
     "lifecycle": "Lifecycle",
     "active": "Active",
     "archived": "Archived",

@@ -232,3 +232,6 @@
   z-index: 6;
   pointer-events: none;
 }
+.route-host:not([hidden]) {
+  display: contents;
+}

@@ -10,6 +10,7 @@ export interface Excerpt {
   label: string
   text: string
   line: number
+  column?: number
 }
 interface Passage extends Excerpt {
   summary: boolean
@@ -55,6 +56,7 @@ function passages(record: Searchable) {
         label,
         text,
         line: node.position!.start.line,
+        column: node.type === 'tableCell' ? node.position!.start.column : undefined,
         summary,
         lower: text.toLowerCase(),
       })
@@ -79,6 +81,7 @@ function snippet(passage: Passage, terms: string[]): Excerpt {
   return {
     label,
     line,
+    column: passage.column,
     text: (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''),
   }
 }

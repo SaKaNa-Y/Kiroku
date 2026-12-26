@@ -75,7 +75,7 @@ export function Projects({
 }: {
   allProjects?: ReactNode
   progress?: (projectId: string) => ReactNode
-  externalRecord?: { projectId: string; record: RecordSummary }
+  externalRecord?: { projectId: string; record: RecordSummary; passage?: string }
   extraBack?: ReactNode
   refresh: () => void
   view: CollectionView
@@ -103,10 +103,12 @@ export function Projects({
   )
   const [visitedHome, visitHome] = useState(page === 'home')
   const [visitedOverview, visitOverview] = useState(page === 'overview')
-  const [folder, setFolder] = useState<Folder>()
+  const [folder, setFolder] = useState<Folder | undefined>(destination?.folder)
   const directorySearch = useRef<HTMLInputElement>(null)
-  const [passage, setPassage] = useState<string>()
+  const [origin, setOrigin] = useState<'home' | 'overview'>()
+  const [passage, setPassage] = useState<string | undefined>(externalRecord?.passage)
   function setSelected(project: Project | undefined) {
+    setOrigin(undefined)
     setPassage(undefined)
     setFolder(undefined)
     showPage('reader')
@@ -227,6 +229,7 @@ export function Projects({
   }
   function open(item: HomeItem, text?: string) {
     setSelected(item.project)
+    setOrigin(page === 'overview' ? 'overview' : 'home')
     setPassage(text)
     setDuplicate({
       projectId: item.project.projectId,
@@ -308,8 +311,7 @@ export function Projects({
                 >
                   {choices((next) => {
                     setMenu(false)
-                    if (page === 'overview') overview(next)
-                    else setSelected(next)
+                    overview(next)
                   }, true)}
                   {homeButton}
                 </Popover.Popup>
@@ -356,6 +358,15 @@ export function Projects({
       {page === 'reader' && (
         <Reader
           view={view}
+          returnTo={
+            origin === 'home' ? (
+              homeButton
+            ) : origin === 'overview' ? (
+              <Button onClick={() => overview(selected)}>{t('overview')}</Button>
+            ) : (
+              extraBack
+            )
+          }
           {...{ initialPassage: passage, initialFolder: folder }}
           refresh={refresh}
           key={selected.projectId}
@@ -377,7 +388,6 @@ export function Projects({
           back={
             <>
               <div className="home-navigation">
-                {extraBack}
                 <Button className="home-link" onClick={() => overview(selected)}>
                   {t('overview')}
                 </Button>

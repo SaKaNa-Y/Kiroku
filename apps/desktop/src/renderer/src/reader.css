@@ -587,3 +587,22 @@
   display: block;
   opacity: 0.75;
 }
+.results .list-controls header {
+  padding: 0;
+  gap: 4px;
+  min-height: 34px;
+}
+.list-controls h2 {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.list-controls header button {
+  display: flex;
+  align-items: center;
+  border: 0;
+}
+.list-controls header .icon {
+  font-size: 14px;
+}

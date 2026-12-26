@@ -26,6 +26,7 @@ function item(id: string, level: string, date: string, chosen = true): HomeItem 
         verification: '',
         progress: '',
         delivery: '',
+        deliveryLinks: [],
         attention: [],
         priority: level ? { level, chosen } : undefined,
       },

@@ -75,7 +75,7 @@ export function PinButton({
 interface ProgressProps {
   view: CollectionView
   projectId?: string
-  onOpen: (projectId: string, record: RecordSummary) => void
+  onOpen: (projectId: string, record: RecordSummary, passage?: string) => void
   onBack: () => void
 }
 
@@ -301,7 +301,12 @@ function ProjectTable({
               progress: [...indicators(record).map((key) => t(key)), work?.progress]
                 .filter(Boolean)
                 .join('\n'),
-              verification: work?.verification || t('progressTable.unknown'),
+              verification:
+                work && 'unknown' in work && work.unknown === 'target'
+                  ? t('targetUnknown')
+                  : work && 'unknown' in work && work.unknown === 'cases'
+                    ? t('noCases')
+                    : work?.verification || t('progressTable.unknown'),
               next: work
                 ? [
                     ...work.now,
@@ -486,7 +491,21 @@ function ProjectTable({
                               <Highlight value={text.record} query={query} />
                             </button>
                           ) : (
-                            <Highlight value={text[col.field] || '—'} query={query} />
+                            <>
+                              <Highlight value={text[col.field] || '—'} query={query} />
+                              {col.field === 'delivery' &&
+                                record.work?.deliveryLinks.map((link) => (
+                                  <button
+                                    className="progress-open"
+                                    key={link.start}
+                                    onClick={() =>
+                                      onOpen(project.projectId, record, 'citation:' + link.start)
+                                    }
+                                  >
+                                    {link.label}
+                                  </button>
+                                ))}
+                            </>
                           )}
                         </td>
                       ))}

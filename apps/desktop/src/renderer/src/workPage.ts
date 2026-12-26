@@ -1,5 +1,6 @@
 type Dashboard = 'home' | 'overview' | 'progress' | 'all'
 export type WorkPage = {
+  folder?: import('./Overview').Folder
   dashboard?: Dashboard
   connection: string
   project?: string
@@ -13,6 +14,11 @@ export function lastPage(): WorkPage | undefined {
     if (typeof value?.connection !== 'string') return
     return {
       connection: value.connection,
+      folder: ['records', 'findings', 'explorations', 'improvements', 'archive'].includes(
+        value.folder,
+      )
+        ? value.folder
+        : undefined,
       dashboard: ['home', 'overview', 'progress', 'all'].includes(value.dashboard)
         ? value.dashboard
         : undefined,
@@ -28,10 +34,11 @@ export function rememberPage(
   project?: string,
   record?: string,
   dashboard?: Dashboard,
+  folder?: WorkPage['folder'],
 ) {
   try {
     if (connection) {
-      localStorage.setItem(key, JSON.stringify({ connection, project, record, dashboard }))
+      localStorage.setItem(key, JSON.stringify({ connection, project, record, dashboard, folder }))
       if (project && record) localStorage.setItem(lastRecordKey(connection, project), record)
     } else localStorage.removeItem(key)
   } catch {
