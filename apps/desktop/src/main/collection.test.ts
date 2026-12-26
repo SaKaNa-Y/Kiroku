@@ -566,6 +566,20 @@ async function reader(root: string) {
   return { workspace, viewId, list }
 }
 
+it('projects current work only when requested and keeps conditional steps separate', async () => {
+  const { workspace, viewId } = await reader(await copy())
+  const reply = await workspace.listRecords({ viewId, projectId: 'example-calendar', work: true })
+  if (reply.status !== 'ok') throw new Error(reply.error.code)
+  const get = (number: string) => reply.data.find((row) => row.number === number)!.work!
+  expect(get('004').now).toHaveLength(1)
+  expect(get('004').waiting).toHaveLength(1)
+  expect(get('004').date).toMatch(/03-17$/)
+  expect(get('002').verification).toBe('—')
+  expect(get('003').verification).toBe('—')
+  expect(get('007').now).toEqual([])
+  expect(get('005').attention.length).toBeGreaterThan(0)
+})
+
 it('lists only summary fields and reads the exact original Markdown on demand', async () => {
   const root = await copy()
   const { workspace, viewId, list } = await reader(root)

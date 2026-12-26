@@ -197,6 +197,8 @@ export interface Requests extends ReaderApi {
 }
 
 export interface RecordSummary {
+  work?: ReturnType<typeof import('./records/work').workSummary>
+
   recordRef: string
   uuid?: string
   duplicateUuid?: string
@@ -356,6 +358,7 @@ export interface ReaderApi {
     target: EvidenceTarget
   }): Promise<Result<EvidencePreview, EvidenceError>>
   listRecords(input: {
+    work?: boolean
     viewId: string
     projectId: string
   }): Promise<Result<RecordSummary[], ViewError>>
