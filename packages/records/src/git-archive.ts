@@ -9,6 +9,9 @@ import { validProjectPath } from '#src/declaration'
 import { readSnapshot, targetUrl, type SnapshotEntry } from '#src/snapshot'
 
 export interface ArchiveHost {
+  /** The caller can stop waiting before mutation. Authorization remains mandatory throughout. */
+  caller?: AbortSignal
+  waitMs?: number
   root: string
   sourceId: string
   revision: string
@@ -181,6 +184,9 @@ export async function archiveVerified(host: ArchiveHost) {
     final.set(change.path, digest(change.after))
   }
   const commit = await commitSnapshots({
+    authorize: () => host.authorize(),
+    waitMs: host.waitMs,
+    caller: host.caller,
     root: host.root,
     base,
     changes,
@@ -190,6 +196,7 @@ export async function archiveVerified(host: ArchiveHost) {
       await host.authorize()
       await host.check(inputs, plan, false)
       await host.authorize()
+      host.caller?.throwIfAborted()
       await host.apply(plan, commit, base.branch)
     },
     async verify() {

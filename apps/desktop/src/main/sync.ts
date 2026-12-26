@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
   archiveBase,
@@ -7,7 +7,7 @@ import {
   gitSnapshotStore,
   type GitHost,
 } from '@kiroku/records/git'
-import { syncSnapshots, type SnapshotPreview, type SnapshotState } from '@kiroku/records/sync'
+import { runSync, type SnapshotPreview } from '@kiroku/records/sync'
 import type { SyncRequest, SyncState } from '../shared/sync'
 import type { ActiveCollection } from './collection'
 import type { Connections } from './connections'
@@ -69,11 +69,6 @@ function archiveBlocked(state: SyncState, error: unknown) {
   const problems = state.problems?.filter((item) => !item.reason.startsWith('archive-')) ?? []
   blocked(state, reason)
   state.problems?.push(...problems)
-}
-function baseline(state: SnapshotState) {
-  const hash = createHash('sha256')
-  for (const item of state.files) hash.update(JSON.stringify(item))
-  return hash.digest('hex')
 }
 function period(session: Session) {
   const { frequency } = session.state.grants
@@ -889,21 +884,17 @@ export class RecordsSync {
       },
     }
     let prior: SnapshotPreview | undefined
-    const result = await syncSnapshots({
+    const result = await runSync({
       signal,
       background: !session.manual,
-      store: gitSnapshotStore(host),
-      retry: {
-        read: (current) => {
-          const cached = session.unsaved
-          return new Map(
-            cached && cached.baseline === baseline(current) ? Object.entries(cached.results) : [],
-          )
-        },
-        remember: (current, verified) => {
+      store: gitSnapshotStore,
+      host,
+      cache: {
+        read: () => session.unsaved,
+        write: (saved) => {
           if (session.generation !== generation) throw new Error('access-changed')
-          session.unsaved = { baseline: baseline(current), results: Object.fromEntries(verified) }
-          this.save(session)
+          session.unsaved = saved
+          if (saved) this.save(session)
         },
       },
       client: {
@@ -951,7 +942,8 @@ export class RecordsSync {
       },
     })
     if (session.generation !== generation) return
-    if (result.status !== 'stale' && result.status !== 'blocked') session.unsaved = undefined
+    if (result.status === 'failed') throw result.error
+    if (result.status === 'busy') return blocked(state, 'sync-busy')
     const summary: import('../shared/sync').SyncSummary = {
       at: Date.now(),
       checked: state.checked ?? 0,
