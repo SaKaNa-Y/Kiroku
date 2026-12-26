@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./git": "./src/git-store.ts",
+    "./eligibility": "./src/eligibility.ts",
     "./sync": "./src/sync.ts",
     "./targets": "./src/targets.ts",
     "./report": "./src/report.ts"

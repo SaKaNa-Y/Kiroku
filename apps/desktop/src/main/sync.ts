@@ -8,6 +8,7 @@ import type { Connections } from './connections'
 import type { Accounts } from './accounts'
 import { verifyRoot } from './source'
 import { applySyncFiles, checkSyncFiles } from './sync-files'
+import { mergeReminders } from './merge-reminders'
 import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
 
@@ -67,6 +68,12 @@ export class RecordsSync {
           blocked(session.state, 'conflict')
         if (session.manual && session.state.stage === 'waiting') session.next = undefined
         if (session.pending) session.pending.id ??= randomUUID()
+        // Recovery can restore unsaved results. Neither cache grants private access after restart.
+        for (const cache of [session.observations, session.unsaved?.results]) {
+          if (!cache) continue
+          for (const [url, value] of Object.entries(cache))
+            if (value.visibility !== 'public') delete cache[url]
+        }
         this.sessions.set(session.connection, session)
       }
     } catch {
@@ -330,7 +337,11 @@ export class RecordsSync {
       }
     const retryAt = state.stage === 'waiting' && session.next ? this.due(session) : state.retryAt
     const retryScheduled = state.stage === 'waiting' && !!session.next
-    return structuredClone({ ...state, retryAt, retryScheduled, dismissible })
+    const reminders =
+      input.action === 'status' && state.stage === 'idle'
+        ? mergeReminders(active, session)
+        : undefined
+    return structuredClone({ ...state, retryAt, retryScheduled, dismissible, reminders })
   }
   private recover(session: Session, retry: boolean) {
     const { pending, generation, state } = session
@@ -528,6 +539,9 @@ export class RecordsSync {
           )
           if (!values) throw new Error('sign-in')
           await authorize()
+          // A preview can be cancelled or interrupted before complete() installs fresh evidence.
+          // Retire only the targets we rechecked, including any that lost access.
+          for (const url of targets) delete session.observations[url]
           state.checked = (state.checked ?? 0) + values.length
           for (const item of values)
             if (!item.ok && item.error.retryAt)

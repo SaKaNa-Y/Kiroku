@@ -9,6 +9,9 @@
     "merged": "Merged"
   },
   "sync": {
+    "followUp": "Records follow-up",
+    "readyWait": "Ready after merge",
+    "closedWait": "Closed without merging · Review the plan",
     "start": "Sync",
     "activity": "Sync activity",
     "complete": "Synced",

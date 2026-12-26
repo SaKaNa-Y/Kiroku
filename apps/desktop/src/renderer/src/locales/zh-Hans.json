@@ -9,6 +9,9 @@
     "merged": "已合并"
   },
   "sync": {
+    "followUp": "记录待办",
+    "readyWait": "已合并，可以继续",
+    "closedWait": "未合并就已关闭，请检查计划",
     "start": "同步",
     "activity": "同步活动",
     "complete": "已同步",
