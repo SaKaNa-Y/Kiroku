@@ -1,0 +1,206 @@
+import { execFile } from 'node:child_process'
+import {
+  copyFile,
+  lstat,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
+import { join } from 'node:path'
+import { validProjectPath } from '#src/declaration'
+
+export type Change = { path: string; before: string | null; after: string | null }
+
+export function recordsGit(root: string, index?: string) {
+  return (args: string[], input?: string) =>
+    new Promise<Buffer>((resolve, reject) => {
+      const child = execFile(
+        process.platform === 'darwin' ? '/usr/bin/git' : 'git',
+        [
+          '--no-pager',
+          '--literal-pathspecs',
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'core.fsmonitor=false',
+          '-c',
+          'core.splitIndex=false',
+          '-c',
+          'gc.auto=0',
+          '-c',
+          'maintenance.auto=false',
+          '-c',
+          'commit.gpgSign=false',
+          ...args,
+        ],
+        {
+          cwd: root,
+          encoding: 'buffer',
+          maxBuffer: 64 * 1024 * 1024,
+          timeout: 30000,
+          env: {
+            PATH: '/usr/bin:/bin',
+            HOME: process.env.HOME,
+            GIT_ALLOW_PROTOCOL: '',
+            GIT_NO_LAZY_FETCH: '1',
+            GIT_NO_REPLACE_OBJECTS: '1',
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_OPTIONAL_LOCKS: '0',
+            ...(index ? { GIT_INDEX_FILE: index } : {}),
+          },
+        },
+        (error, stdout) =>
+          error ? reject(new Error('Git could not complete ' + args[0] + '.')) : resolve(stdout),
+      )
+      child.stdin?.on('error', reject)
+      child.stdin?.end(input)
+    })
+}
+
+async function exists(path: string) {
+  try {
+    await lstat(path)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+export async function repository(root: string) {
+  const git = recordsGit(root)
+  const directory = join(root, '.git')
+  if (
+    !(await lstat(directory)).isDirectory() ||
+    (await realpath(root)) !== root ||
+    (await git(['rev-parse', '--show-toplevel'])).toString() !== root + '\n'
+  )
+    throw new Error('Select the root of a Records repository.')
+  for (const file of [
+    'MERGE_HEAD',
+    'rebase-apply',
+    'rebase-merge',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+    'sequencer',
+    'BISECT_START',
+  ]) {
+    if (await exists(join(directory, file)))
+      throw new Error('Finish the current Git operation first.')
+  }
+  const branch = (await git(['symbolic-ref', 'HEAD'])).toString().trim()
+  const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).toString().trim()
+  if (!branch.startsWith('refs/heads/') || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head))
+    throw new Error('Select a local branch.')
+  return { head, branch }
+}
+
+interface Batch {
+  root: string
+  base: { head: string; branch: string }
+  changes: readonly Change[]
+  // The host owns working files, durable recovery and authorization checks.
+  prepare(commit: string): Promise<void>
+  verify(): Promise<void>
+}
+
+export async function commitSnapshots({ root, base, changes, prepare, verify }: Batch) {
+  if (!changes.length) return
+  const git = recordsGit(root)
+  async function checkBase() {
+    const current = await repository(root)
+    if (base.head !== current.head || base.branch !== current.branch)
+      throw new Error('The Records branch changed.')
+  }
+  await checkBase()
+  const directory = join(root, '.git')
+  const index = join(directory, 'index')
+  if (!(await lstat(index)).isFile()) throw new Error('Check the Git index.')
+  const lock = index + '.lock'
+  const scratch = await mkdtemp(join(directory, 'kiroku-'))
+  const candidate = recordsGit(root, join(scratch, 'candidate'))
+  const nextIndex = join(scratch, 'next')
+  const next = recordsGit(root, nextIndex)
+  let locked = false
+  try {
+    const handle = await open(lock, 'wx', 0o600)
+    locked = true
+    await handle.close()
+    const original = await readFile(index)
+    await copyFile(index, nextIndex)
+    if ((await next(['ls-files', '--unmerged', '-z'])).length)
+      throw new Error('Resolve Git conflicts first.')
+    await candidate(['read-tree', base.head])
+    const seen = new Set<string>()
+    let entries = ''
+    for (const { path, before, after } of changes) {
+      const key = path.normalize('NFD').toLowerCase()
+      if (
+        !validProjectPath(path) ||
+        !/(?:^|\/)README\.md$|\/github-status\.json$/.test(path) ||
+        seen.has(key) ||
+        before === after
+      )
+        throw new Error('Invalid sync output.')
+      seen.add(key)
+      const old =
+        before === null
+          ? ''
+          : '100644 ' +
+            (await git(['hash-object', '--stdin'], before)).toString().trim() +
+            ' 0\t' +
+            path +
+            '\0'
+      for (const read of [candidate, next]) {
+        if (!(await read(['ls-files', '--stage', '-z', '--', path])).equals(Buffer.from(old)))
+          throw new Error('A sync output changed in Git.')
+      }
+      const oid =
+        after === null
+          ? '0'.repeat(base.head.length)
+          : (await git(['hash-object', '-w', '--stdin'], after)).toString().trim()
+      entries += (after === null ? '0' : '100644') + ' ' + oid + '\t' + path + '\0'
+    }
+    for (const update of [candidate, next])
+      await update(['update-index', '-z', '--index-info'], entries)
+    const tree = (await candidate(['write-tree'])).toString().trim()
+    const commit = (
+      await git([
+        'commit-tree',
+        tree,
+        '-p',
+        base.head,
+        '-m',
+        'chore(records): refresh GitHub status and overviews',
+      ])
+    )
+      .toString()
+      .trim()
+    await writeFile(lock, await readFile(nextIndex))
+    await checkBase()
+    await prepare(commit)
+    await checkBase()
+    if (!(await readFile(index)).equals(original)) throw new Error('The Git index changed.')
+    await verify()
+    await checkBase()
+    await git(['update-ref', '--no-deref', base.branch, commit, base.head])
+    await rename(lock, index)
+    locked = false
+    const result = await repository(root)
+    if (
+      result.head !== commit ||
+      result.branch !== base.branch ||
+      !(await readFile(index)).equals(await readFile(nextIndex))
+    )
+      throw new Error('Check the saved Records commit.')
+    return commit
+  } finally {
+    if (locked) await unlink(lock)
+    await rm(scratch, { recursive: true, force: true })
+  }
+}
