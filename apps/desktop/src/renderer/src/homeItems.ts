@@ -35,7 +35,7 @@ function tier(level?: string) {
   return /^P[0-3]$/.test(level) ? 0 : 1
 }
 
-export function compareHome(a: HomeItem, b: HomeItem, sort: Sort) {
+function compareHome(a: HomeItem, b: HomeItem, sort: Sort) {
   const sign = sort.reverse ? -1 : 1
   const x = a.record
   const y = b.record
