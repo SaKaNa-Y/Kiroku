@@ -135,13 +135,11 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                 {t('gh.verified', { time: new Date(account.verifiedAt).toLocaleString() })}
               </small>
             )}
-            {message && !error && (
-              <p role={interactive || exhausted ? 'alert' : 'status'}>{message}</p>
-            )}
+            {message && <p role={interactive || exhausted ? 'alert' : 'status'}>{message}</p>}
             {account.state === 'paused' && (
               <p>{account.method === 'cli' ? t('gh.cliPaused') : t('gh.tokenPaused')}</p>
             )}
-            {manage && account.state !== 'removing' && (
+            {manage && account.state === 'connected' && (
               <button
                 className="gh-link"
                 onClick={async () => {
@@ -149,7 +147,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                     action: 'open-profile',
                     version: account.version,
                   })
-                  if (result.kind !== 'opened') setError(t('gh.linkFailed'))
+                  setError(result.kind === 'opened' ? '' : t('gh.linkFailed'))
                 }}
               >
                 {t('gh.profile')} <span className="icon i-lucide-arrow-up-right" aria-hidden />

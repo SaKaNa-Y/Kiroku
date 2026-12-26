@@ -81,14 +81,14 @@ export function registerImports(
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')
     if (request.action === 'open-profile') {
+      if (!openExternal || !(await activated())) return fail('ACCESS_DENIED')
       const result = await accounts.run({ action: 'list' })
       const account = result.kind === 'accounts' ? result.accounts[0] : undefined
       if (
         !account ||
         account.version !== request.version ||
-        account.state === 'removing' ||
-        !openExternal ||
-        !(await activated()) ||
+        // A paused account can retain a login that now belongs to someone else.
+        account.state !== 'connected' ||
         frame.detached ||
         frame !== contents.mainFrame ||
         frame.url !== entry

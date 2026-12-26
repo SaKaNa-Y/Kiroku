@@ -232,6 +232,53 @@ esac
           await page.locator('.preferences').waitFor({ state: 'hidden' })
           await click('nav .gh-profile')
           await page.locator('.gh-details').waitFor()
+          await app.evaluate(({ shell }) => {
+            globalThis.profileLinks = []
+            shell.openExternal = async (url) => {
+              globalThis.profileLinks.push(url)
+              if (globalThis.profileLinks.length === 1) throw new Error('Browser unavailable')
+            }
+            const original = globalThis.fetch
+            globalThis.fetch = async () => {
+              globalThis.fetch = original
+              return new Response(null, { status: 503 })
+            }
+          })
+          await click('.gh-details .gh-recheck')
+          const service = page.getByText(/GitHub is temporarily unavailable|GitHub 暂时不可用/)
+          const linkError = page.getByText(
+            /Could not open the GitHub profile|无法打开 GitHub 个人资料/,
+          )
+          await service.waitFor()
+          await click('.gh-details .gh-link')
+          await linkError.waitFor()
+          assert.ok(await service.isVisible())
+          await click('.gh-details .gh-link')
+          await linkError.waitFor({ state: 'hidden' })
+          assert.ok(await service.isVisible())
+
+          // The same login now resolves to a different numeric identity.
+          await app.evaluate(() => {
+            const original = globalThis.fetch
+            globalThis.fetch = async () => {
+              globalThis.fetch = original
+              return Response.json({ id: 43, login: 'example-reader' })
+            }
+          })
+          await click('.gh-details .gh-recheck')
+          await page.locator('.gh-details .gh-link').waitFor({ state: 'detached' })
+          const denied = await page.evaluate(async () => {
+            const { data } = await window.kiroku.githubAccounts({ action: 'list' })
+            const { state, version } = data.accounts[0]
+            const active = navigator.userActivation.isActive
+            const result = await window.kiroku.githubAccounts({ action: 'open-profile', version })
+            return [state, active, result.error?.code]
+          })
+          assert.deepEqual(denied, ['paused', true, 'ACCESS_DENIED'])
+          assert.deepEqual(
+            await app.evaluate(() => globalThis.profileLinks),
+            Array(2).fill('https://github.com/example-reader'),
+          )
           await page.keyboard.press('Escape')
           await page.locator('.gh-details').waitFor({ state: 'hidden' })
           assert.match(await selected.innerText(), /001/)
