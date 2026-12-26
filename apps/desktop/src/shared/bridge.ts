@@ -1,3 +1,9 @@
+import type {
+  Progress,
+  ImportReport,
+  ImportDiagnostic,
+  ProjectDeclaration,
+} from '@kiroku/records/report'
 import type { AccountRequest, AccountResult } from './accounts'
 import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
@@ -36,76 +42,9 @@ export interface DesktopBridge
 export type Result<T, E> = { status: 'ok'; data: T } | { status: 'error'; error: E }
 export type CommonError = { code: 'INVALID_REQUEST' | 'ACCESS_DENIED' | 'INTERNAL' | 'IPC_FAILURE' }
 
-export type Progress =
-  | { stage: 'scanning' | 'checking' }
-  | { stage: 'parsing'; processed: number; total: number }
+export type { Progress, ImportReport, ImportDiagnostic }
+export { isReferenceReason } from '@kiroku/records/report'
 export type ImportProgress = Progress & { importId: string }
-
-// These inventory diagnostics carry validated local IDs. Other values can contain private text.
-export function isReferenceReason(reason?: string) {
-  return (
-    reason === 'unknown-case' ||
-    reason === 'unknown-decision' ||
-    reason === 'unknown-predecessor' ||
-    reason === 'missing-owner'
-  )
-}
-
-export interface ImportDiagnostic {
-  code:
-    | 'ROOT_UNAVAILABLE'
-    | 'READER_UNAVAILABLE'
-    | 'MISSING_DECLARATION'
-    | 'INVALID_DECLARATION'
-    | 'DUPLICATE_KEY'
-    | 'WRONG_TYPE'
-    | 'UNSUPPORTED_VERSION'
-    | 'INVALID_ID'
-    | 'DUPLICATE_PROJECT'
-    | 'INVALID_PATH'
-    | 'OVERLAPPING_PROJECTS'
-    | 'INVALID_NAME'
-    | 'INVALID_REPOSITORY'
-    | 'UNREADABLE'
-    | 'UNSAFE_PATH'
-    | 'MISSING_RECORD'
-    | 'RECORD_FIELD'
-    | 'INCONSISTENT_INVENTORY'
-    | 'SOURCE_CHANGED'
-    | 'WORKER_FAILED'
-  file: string
-  line?: number
-  projectId?: string
-  field?: string
-  reason?: string
-  reference?: string
-  declaredVersion?: number
-  supportedVersion?: number
-}
-
-export interface ImportReport {
-  root: string
-  type?: 'records'
-  version?: number
-  counts?: {
-    projects: number
-    findings: number
-    improvements: number
-    explorations: number
-    archive: number
-  }
-  diagnostics: ImportDiagnostic[]
-  ignored: { path: string; reason: 'not-primary' | 'unknown-item' }[]
-}
-
-export interface ProjectDeclaration {
-  projectId: string
-  introduction?: string
-  introductionLinks?: EvidenceCitation[]
-  label: string
-  path: string
-  repositoryUrl?: string
-}
 
 export type ExampleAction = 'open' | 'change' | 'create' | 'reconnect' | 'fresh' | 'reveal' | 'back'
 export type ExamplePrompt =
@@ -128,7 +67,11 @@ export interface CollectionView {
   connectionId?: string
   viewId: string
   collection: { sourceId: string; label: string }
-  projects: (ProjectDeclaration & { recordCount: number })[]
+  projects: (ProjectDeclaration & {
+    recordCount: number
+    introduction?: string
+    introductionLinks?: EvidenceCitation[]
+  })[]
   report: ImportReport
 }
 

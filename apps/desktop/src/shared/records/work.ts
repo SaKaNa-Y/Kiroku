@@ -13,6 +13,18 @@ export function workSummary(record: RecordFacts) {
     const { passed, reused } = progressFor(cases, build.id)
     verification = `${passed + reused}/${cases.length} · ${build.label}`
   }
+  if (!build && cases.length) {
+    const observed = reading.builds.filter((b) =>
+      cases.some((c) => c.attempts.some((a) => a.build === b.id)),
+    )
+    if (observed.length)
+      verification = observed
+        .map((b) => {
+          const { passed, reused } = progressFor(cases, b.id)
+          return `${passed + reused}/${cases.length} · ${b.label}`
+        })
+        .join(' · ')
+  }
   const [state, level] = record.priority?.values ?? []
   const date = record.headings
     .filter((h) => h.depth === 2 && isDay(h.text))
@@ -23,7 +35,7 @@ export function workSummary(record: RecordFacts) {
     ...record.decisions
       .filter((d) => d.effective && d.choice === 'pending')
       .map((d) => d.description ?? ''),
-    ...cases.filter((c) => c.reviewHold || conflicts(c.attempts)).map((c) => c.text),
+    ...cases.filter((c) => c.reviewHold || conflicts(c.attempts, currentBuild)).map((c) => c.text),
   ].filter(Boolean)
   return {
     date,
@@ -35,6 +47,11 @@ export function workSummary(record: RecordFacts) {
     waiting: waiting.map((a) => a.text),
     attention,
     progress: record.work?.description || reading.assessment?.text || '',
+    ...(!cases.length
+      ? { unknown: 'cases' as const }
+      : !build
+        ? { unknown: 'target' as const }
+        : {}),
     verification,
     delivery: reading.implementation.map((i) => i.text).join(' · '),
   }

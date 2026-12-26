@@ -337,9 +337,6 @@ importers:
       i18next:
         specifier: catalog:frontend
         version: 27.2.16(typescript@6.0.3)
-      jsonc-parser:
-        specifier: catalog:records
-        version: 3.3.1
       mdast-util-to-string:
         specifier: catalog:records
         version: 4.0.0
@@ -438,6 +435,12 @@ importers:
 
   packages/records:
     dependencies:
+      '@kiroku/github-sync':
+        specifier: workspace:*
+        version: link:../github-sync
+      jsonc-parser:
+        specifier: catalog:records
+        version: 3.3.1
       mdast-util-definitions:
         specifier: catalog:records
         version: 6.0.0
