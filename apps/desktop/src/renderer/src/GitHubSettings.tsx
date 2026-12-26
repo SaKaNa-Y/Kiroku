@@ -7,31 +7,11 @@ import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 export function GitHubSettings() {
   const { t } = useTranslation()
-  const { account, setAccount, ready, reload, failed, unsaved, unverified } = useGitHub()
+  const { account, setAccount, ready, reload, checking, verify, failed, unsaved, unverified } =
+    useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
-  async function retry(current: Account) {
-    setBusy(true)
-    const check = await requestAccount({ action: 'recheck', version: current.version })
-    const result = check.kind === 'accounts' ? check : await requestAccount({ action: 'list' })
-    if (result.kind === 'accounts')
-      setAccount(
-        result.accounts[0],
-        result.deactivationNotSaved,
-        check.kind === 'unavailable' || check.kind === 'save-failed',
-      )
-    setError(
-      check.kind === 'deactivation-not-saved'
-        ? t('gh.pauseFailed')
-        : check.kind === 'unavailable'
-          ? t('gh.unavailable')
-          : check.kind === 'save-failed'
-            ? t('gh.failed')
-            : '',
-    )
-    setBusy(false)
-  }
   function close() {
     setFlow(undefined)
   }
@@ -56,6 +36,7 @@ export function GitHubSettings() {
   return (
     <section className="gh-settings">
       <h3>GitHub</h3>
+      {!ready && !failed && <span role="status">{t('gh.working')}</span>}
       {ready &&
         (account ? (
           <>
@@ -68,15 +49,21 @@ export function GitHubSettings() {
                 </small>
               </div>
               <small>
-                {account.state === 'connected'
-                  ? unverified
-                    ? t('gh.attention')
-                    : t('gh.connected')
-                  : account.state === 'removing'
-                    ? t('gh.removing')
-                    : account.state === 'locked'
-                      ? t('gh.locked')
-                      : t('gh.paused')}
+                {checking ? (
+                  <span role="status">{t('gh.working')}</span>
+                ) : account.state === 'connected' ? (
+                  unverified ? (
+                    t('gh.attention')
+                  ) : (
+                    t('gh.connected')
+                  )
+                ) : account.state === 'removing' ? (
+                  t('gh.removing')
+                ) : account.state === 'locked' ? (
+                  t('gh.locked')
+                ) : (
+                  t('gh.paused')
+                )}
               </small>
             </div>
             {account.state === 'paused' && (
@@ -89,11 +76,22 @@ export function GitHubSettings() {
                 </button>
               ) : (
                 <>
-                  <button className="gh-change" disabled={busy} onClick={() => setFlow('connect')}>
+                  <button
+                    className="gh-change"
+                    disabled={busy || checking}
+                    onClick={() => setFlow('connect')}
+                  >
                     {account.state === 'connected' ? t('gh.change') : t('gh.reconnect')}
                   </button>
                   {account.state !== 'paused' && (
-                    <button className="gh-recheck" disabled={busy} onClick={() => retry(account)}>
+                    <button
+                      className="gh-recheck"
+                      disabled={busy || checking}
+                      onClick={() => {
+                        setError('')
+                        void verify(account)
+                      }}
+                    >
                       {account.state === 'connected' ? t('gh.recheck') : t('gh.retry')}
                     </button>
                   )}
@@ -114,11 +112,13 @@ export function GitHubSettings() {
           {t('gh.failed')} <button onClick={reload}>{t('gh.retry')}</button>
         </p>
       )}
-      {unverified && !error && <p role="alert">{t('gh.unavailable')}</p>}
+      {unverified && !error && (
+        <p role="alert">{unverified === 'save-failed' ? t('gh.failed') : t('gh.unavailable')}</p>
+      )}
       {unsaved ? (
         <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
       ) : (
-        error && <p role="alert">{error}</p>
+        (error || account?.state === 'removing') && <p role="alert">{error || t('gh.cleanup')}</p>
       )}
       {flow && (
         <Dialog.Root
@@ -169,7 +169,7 @@ export function GitHubSettings() {
 }
 
 export function GitHubShortcut() {
-  const { account, ready, unverified } = useGitHub()
+  const { account, ready, checking, unverified } = useGitHub()
   const { t } = useTranslation()
   if (!ready) return null
   return (
@@ -181,8 +181,12 @@ export function GitHubShortcut() {
               {account.login[0]?.toUpperCase()}
             </span>
             <span>@{account.login}</span>
-            {(account.state !== 'connected' || unverified) && (
-              <span className="icon i-lucide-triangle-alert" aria-label={t('gh.attention')} />
+            {checking ? (
+              <span role="status">{t('gh.working')}</span>
+            ) : (
+              (account.state !== 'connected' || unverified) && (
+                <span className="icon i-lucide-triangle-alert" aria-label={t('gh.attention')} />
+              )
             )}
           </>
         ) : (

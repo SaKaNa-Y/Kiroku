@@ -98,7 +98,11 @@ export class Accounts {
   }
 
   async drain() {
-    await this.tail
+    let pending
+    do {
+      pending = this.tail
+      await pending
+    } while (pending !== this.tail)
     return { deactivationNotSaved: this.unsavedDeactivations.size > 0 }
   }
 
