@@ -1,4 +1,5 @@
-import { useVisitState, useVisitPosition, VisitContext } from './VisitState'
+import { useVisitState, useVisitPosition } from './VisitState'
+import type { BlockLocation } from './search'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -26,7 +27,7 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
-  initialPassage?: string
+  initialPassage?: BlockLocation
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail
@@ -57,21 +58,20 @@ export default function RecordView({
   const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
   const [selected, setSelected] = useVisitState<EvidenceCitation | undefined>('citation', undefined)
-  const visit = useContext(VisitContext)
-  useLayoutEffect(() => {
-    visit?.slots.set('evidenceName', selected?.label || selected?.name)
-  }, [visit, selected])
-  useVisitPosition(article, 'article')
+  const [navigation, setNavigation] = useVisitState('navigation', 0)
   const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
     useContext(ReadingContext)!
-  useFocusChapters(article, focus, detail.recordRef)
+  useVisitPosition(article, 'article', !showEvidence)
+  useFocusChapters(article, focus && !showEvidence, detail.recordRef)
   usePassage(article)
   const [previous, setPrevious] = useVisitState('citations', detail.citations)
   const [lost, setLost] = useState(false)
   if (previous !== detail.citations) {
     setPrevious(detail.citations)
     if (selected) {
-      const match = restoreItem(previous, detail.citations, selected, sameCitation)
+      const match =
+        detail.citations.find((item) => item.citationId === selected.citationId) ??
+        restoreItem(previous, detail.citations, selected, sameCitation)
       setSelected(match)
       setLost(!match)
     }
@@ -88,12 +88,14 @@ export default function RecordView({
         return
       }
       setPendingReveal(undefined)
+      // A new click targets the cited passage even when the same file is already open.
+      setNavigation((n) => n + 1)
       setWhole(file)
       setLost(false)
       setSelected(item)
       setShowEvidence(true)
     },
-    [follow, detail, setShowEvidence, setSelected, setWhole],
+    [follow, detail, setShowEvidence, setSelected, setWhole, setNavigation],
   )
   function links(ids?: string[]) {
     return ids?.map((id) => {
@@ -206,16 +208,12 @@ export default function RecordView({
 
   useLayoutEffect(() => {
     if (!initialPassage || !article.current || fragment) return
-    const line = /^line:(\d+)$/.exec(initialPassage)?.[1]
-    const destination = line
-      ? original.current?.querySelector<HTMLElement>(
-          `[data-search-line="${line}"],[data-line="${line}"]`,
-        )
-      : Array.from(
-          article.current.querySelectorAll<HTMLElement>(
-            '.record-sections p, .record-sections summary, .prose li, .prose p, .record-status span',
-          ),
-        ).find((el) => el.textContent.includes(initialPassage))
+    const { line, cellOffset } = initialPassage
+    const destination = original.current?.querySelector<HTMLElement>(
+      cellOffset === undefined
+        ? `[data-search-line="${line}"],[data-line="${line}"]`
+        : `[data-search-cell="${cellOffset}"]`,
+    )
     if (!destination) return
     for (
       let parent = destination.closest('details');
@@ -322,6 +320,7 @@ export default function RecordView({
               selected={selected}
               choose={choose}
               whole={whole}
+              navigation={navigation}
               reveal={reveal}
             />
           </ComparisonRead.Provider>
@@ -411,7 +410,7 @@ export default function RecordView({
             </RecordSections>
           </div>
         </FieldWarnings>
-        <div ref={original} tabIndex={-1}>
+        <div data-original="" ref={original} tabIndex={-1}>
           <Body
             webLinks={detail.webLinks}
             text={detail.text}

@@ -54,8 +54,9 @@ function compareHome(a: HomeItem, b: HomeItem, sort: Sort) {
       if (p && q && tier(p.level) === 0) {
         const level = sign * p.level.localeCompare(q.level)
         if (level) return level
-        if (p.chosen !== q.chosen) return p.chosen ? -1 : 1
       }
+      // Keep custom labels in one unranked group. Confirmation still precedes recency.
+      if (p && q && p.chosen !== q.chosen) return p.chosen ? -1 : 1
       return byDate(x, y, -1)
     }
   }
@@ -103,9 +104,13 @@ export function homeRows(
     .sort((a, b) => compareHome(a, b, sort))
 }
 
-export function visibleSteps(lines: string[], query: string, expanded: boolean) {
+export function visibleSteps(
+  lines: { text: string; line: number }[],
+  query: string,
+  expanded: boolean,
+) {
   if (expanded) return lines
-  const hits = query.trim() ? lines.filter((line) => matches(line, query)) : []
+  const hits = query.trim() ? lines.filter((line) => matches(line.text, query)) : []
   return hits.length ? hits : lines.slice(0, 1)
 }
 

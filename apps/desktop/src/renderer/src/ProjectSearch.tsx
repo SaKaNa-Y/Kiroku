@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RecordSummary } from '../../shared/bridge'
-import { searchRecords, type Excerpt } from './search'
+import { searchRecords, type Excerpt, type PassageLocation } from './search'
 import { listRows, type ListState } from './recordList'
 
 type Corpus = Map<RecordSummary, RecordSummary & { searchText: string }>
@@ -45,13 +45,22 @@ export function useProjectSearch(items: RecordSummary[], viewId: string, state: 
   }
 }
 
-export function Excerpts({ blocks, open }: { blocks: Excerpt[]; open: (line: number) => void }) {
+export function Excerpts({
+  blocks,
+  open,
+}: {
+  blocks: Excerpt[]
+  open: (location: PassageLocation) => void
+}) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   return (
     <div className="excerpts">
       {blocks.slice(0, expanded ? undefined : 2).map((b) => (
-        <button key={b.line} onClick={() => open(b.line)}>
+        <button
+          key={b.cellOffset === undefined ? b.line : `cell-${b.cellOffset}`}
+          onClick={() => open(b)}
+        >
           <strong>{b.label}</strong>
           {b.text}
         </button>
