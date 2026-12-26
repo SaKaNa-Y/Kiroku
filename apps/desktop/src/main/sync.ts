@@ -8,6 +8,7 @@ import type { Connections } from './connections'
 import type { Accounts } from './accounts'
 import { verifyRoot } from './source'
 import { applySyncFiles, checkSyncFiles } from './sync-files'
+import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
 
 type Session = SavedSession & {
@@ -67,6 +68,9 @@ export class RecordsSync {
   resume() {
     this.closing = false
     clearInterval(this.timer)
+    for (const session of this.sessions.values()) {
+      if (session.pending && !session.running) this.recover(session, false)
+    }
     this.timer = setInterval(() => this.tick(), 5000)
     this.timer.unref()
   }
@@ -197,7 +201,9 @@ export class RecordsSync {
         blocked(state, 'queue')
       }
     } else if (input.action === 'start' || input.action === 'retry') {
-      if (
+      if (!session.running && session.pending && input.action === 'retry')
+        this.recover(session, true)
+      else if (
         !session.running &&
         !session.pending &&
         state.grants.read &&
@@ -220,6 +226,57 @@ export class RecordsSync {
         destination: state.destination,
       }
     return structuredClone(state)
+  }
+  private recover(session: Session, retry: boolean) {
+    const { pending, generation, state } = session
+    if (!pending) return
+    state.stage = 'checking'
+    session.running = reconcile(session, async () => {
+      if (
+        !state.grants.managed ||
+        (await destinationScope(session.path)).key !== session.destinationKey
+      )
+        throw new Error('access-changed')
+      await this.authorized(session, generation)
+    })
+      .then((result) => {
+        if (session.generation !== generation || this.sessions.get(session.connection) !== session)
+          return
+        if (result === 'blocked') {
+          blocked(state, 'conflict')
+          return
+        }
+        if (result === 'completed') {
+          session.confirmed = true
+          state.latestChange = {
+            at: Date.now(),
+            checked: state.checked ?? 0,
+            changed: pending.changes.reduce((sum, change) => sum + change.targets.length, 0),
+            commit: pending.commit,
+          }
+          if (session.manual) state.latestManual = state.latestChange
+        }
+        session.pending = undefined
+        state.stage = 'idle'
+        state.problems = []
+        state.pending = 0
+        session.next = period(session)
+        this.save(session)
+        if (
+          retry &&
+          result === 'retry' &&
+          (session.manual || session.next) &&
+          (state.retryAt ?? 0) <= Date.now()
+        ) {
+          session.running = undefined
+          this.start(session, session.manual)
+          return session.running
+        }
+      })
+      .catch(() => blocked(state, 'queue'))
+      .finally(() => {
+        session.running = undefined
+      })
   }
   private start(session: Session, manual: boolean) {
     if (this.closing) return
@@ -295,10 +352,10 @@ export class RecordsSync {
         }
       },
       check: (inputs, changes, applied) => checkSyncFiles(session, inputs, changes, applied),
-      apply: async (head, expected, changes) => {
+      apply: async (head, expected, changes, branch) => {
         await checkDestination()
         state.stage = 'saving'
-        session.pending = { head, commit: expected, changes }
+        session.pending = { head, branch, commit: expected, changes }
         this.save(session)
         await applySyncFiles(session, changes, checkDestination)
       },

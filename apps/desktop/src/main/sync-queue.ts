@@ -17,7 +17,7 @@ export interface SavedSession {
     string,
     { entry: SnapshotEntry; visibility: 'private' | 'internal' | 'public' }
   >
-  pending?: { head: string; commit?: string; changes: readonly SnapshotChange[] }
+  pending?: { head: string; branch: string; commit?: string; changes: readonly SnapshotChange[] }
   next?: number
   attempts: number
   manual: boolean
