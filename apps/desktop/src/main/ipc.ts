@@ -90,7 +90,15 @@ export function registerImports(
       workspace.current.view.viewId !== request.viewId
     )
       return fail('ACCESS_DENIED')
-    return { status: 'ok' as const, data: await sync.request(workspace.current, request) }
+    const active = workspace.current
+    return {
+      status: 'ok' as const,
+      data: await sync.request(
+        active,
+        request,
+        () => workspace.current === active && !frame.detached,
+      ),
+    }
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')
@@ -142,7 +150,7 @@ export function registerImports(
     'disconnectCollection',
     z.strictObject({ connectionId: z.uuidv4() }),
     async ({ connectionId }) => {
-      const result = await workspace.disconnect(connectionId)
+      const result = await workspace.disconnect(connectionId, () => sync?.suspend(connectionId))
       if (result.status === 'ok') sync?.disconnect(connectionId)
       return result
     },

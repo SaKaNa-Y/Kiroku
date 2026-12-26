@@ -205,3 +205,18 @@ it('remove the partial staging file when a write exceeds the process file limit'
   expect(await read('README.md')).toBe('old')
   expect(await readdir(path(''))).not.toContainEqual(expect.stringMatching(/^\.kiroku-sync-/))
 })
+
+it('keeps the original file when the collection disconnects before publication', async () => {
+  const { root, read, write } = await fixture()
+  await write(overview, 'original')
+  const controller = new AbortController()
+  await expect(
+    applySyncFiles(
+      root,
+      [change(overview, 'original', 'new')],
+      async () => controller.abort(),
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ name: 'AbortError' })
+  expect(await read(overview)).toBe('original')
+})

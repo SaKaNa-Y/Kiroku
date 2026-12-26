@@ -111,7 +111,9 @@ it('revokes access before saving, keeps failed disconnects retryable and never r
   const key = (await connections.find(two.id))?.cacheKey
   const dir = join(profile, 'workspace')
   await rename(dir, dir + '-old')
-  const pending = workspace.disconnect(two.id)
+  const suspend = vi.fn()
+  const pending = workspace.disconnect(two.id, suspend)
+  expect(suspend).toHaveBeenCalledOnce()
   expect(workspace.current).toBeUndefined()
   expect(await pending).toEqual({ status: 'error', error: { code: 'SAVE_FAILED' } })
   await rename(dir + '-old', dir)

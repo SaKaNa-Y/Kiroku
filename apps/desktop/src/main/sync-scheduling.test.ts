@@ -19,7 +19,8 @@ vi.mock('@kiroku/records/git', () => ({
 const url = 'https://github.com/example/calendar/pull/42'
 const minute = 60000
 
-async function setup() {
+const issue = 'https://github.com/example/calendar/issues/2'
+async function setup(reference = false) {
   const profile = await mkdtemp(join(tmpdir(), 'kiroku-schedule-'))
   const id = crypto.randomUUID()
   const viewId = crypto.randomUUID()
@@ -34,6 +35,7 @@ async function setup() {
       '## Current summary',
       '- **ID** `' + crypto.randomUUID() + '`',
       '- **Assessment** `confirmed` Label.',
+      ...(reference ? ['- **Delivery** `reference` `external` [background](' + issue + ')'] : []),
       '- **Next action** `after-merge` Check [the label](' + url + ').',
     ].join('\n'),
   })
@@ -53,6 +55,7 @@ async function setup() {
     inventory,
   }
   const files = new Map<string, string | null>([['app', null]])
+  const preflight = vi.fn()
   const save = vi.fn()
   vi.mocked(gitSnapshotStore).mockImplementation((host) => ({
     load: async () => ({
@@ -64,6 +67,7 @@ async function setup() {
       ...(await host.access()),
     }),
     save: async (_, changes, verified) => {
+      preflight()
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
       await host.complete(changes, verified)
@@ -88,7 +92,14 @@ async function setup() {
       visibility: 'public',
     },
   }
-  const readBatch = vi.fn(async (): Promise<SyncResult[]> => [merged])
+  const readBatch = vi.fn(
+    async (
+      _version: string,
+      _targets: readonly string[],
+      _shared?: boolean,
+      _signal?: AbortSignal,
+    ): Promise<SyncResult[]> => [merged],
+  )
   const sync = new RecordsSync(
     profile,
     { find: async () => ({ id, sourceId, ...root, cacheKey: id }) },
@@ -117,19 +128,23 @@ async function setup() {
     await sync.drain()
     await rm(profile, { recursive: true, force: true })
   })
-  const configure = (frequency: SyncGrants['frequency']) =>
-    sync.request(active, {
-      viewId,
-      action: 'configure',
-      grants: {
-        managed: true,
-        read: true,
-        write: true,
-        commit: false,
-        frequency,
-        privateSources: [],
+  const configure = (frequency: SyncGrants['frequency'], current?: () => boolean) =>
+    sync.request(
+      active,
+      {
+        viewId,
+        action: 'configure',
+        grants: {
+          managed: true,
+          read: true,
+          write: true,
+          commit: false,
+          frequency,
+          privateSources: [],
+        },
       },
-    })
+      current,
+    )
   const status = () => sync.request(active, { viewId, action: 'status' })
   const start = () => sync.request(active, { viewId, action: 'start' })
   const decide = async (action: 'confirm' | 'cancel') => {
@@ -141,6 +156,11 @@ async function setup() {
   await configure('15')
   return {
     sync,
+    id,
+    root,
+    files,
+    preflight,
+    retry: () => sync.request(active, { viewId, action: 'retry' }),
     configure,
     status,
     start,
@@ -240,4 +260,159 @@ it('pauses scheduled checks and refuses unsaved permissions after storage failur
   put.mockRestore()
   await vi.advanceTimersByTimeAsync(15 * minute)
   expect(readBatch).not.toHaveBeenCalled()
+})
+
+it('suspends in-flight and scheduled reads even if the binding remains after disconnect', async () => {
+  const { sync, id, readBatch, start, save, merged, status } = await setup()
+  let finish!: (results: SyncResult[]) => void
+  readBatch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  sync.suspend(id)
+  expect(readBatch.mock.calls[0][3]?.aborted).toBe(true)
+  finish([merged])
+  await vi.advanceTimersByTimeAsync(30 * minute)
+  expect((await status()).grants.read).toBe(false)
+  expect(readBatch).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('retries a scheduled save offline without adding manual references', async () => {
+  const { readBatch, preflight, decide, retry, status, files } = await setup(true)
+  preflight.mockImplementationOnce(() => {
+    throw new Error('conflict')
+  })
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  await decide('confirm')
+  expect((await status()).stage).toBe('blocked')
+  expect(files.get('app')).toBeNull()
+  readBatch.mockRejectedValue(new Error('offline'))
+  await retry()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  expect(readBatch).toHaveBeenCalledOnce()
+  expect(files.get('app')).toContain(url)
+  expect((await status()).latestManual).toBeUndefined()
+})
+
+it('keeps manual issue lookups on retry after a provider deadline', async () => {
+  const { start, readBatch } = await setup(true)
+  const limited = {
+    ok: false,
+    ref: null,
+    input: url,
+    error: { code: 'rate_limited', retryAt: new Date(Date.now() + minute), message: 'Wait' },
+  } as const
+  readBatch.mockResolvedValue([limited, { ...limited, input: issue }])
+  await start()
+  await vi.advanceTimersByTimeAsync(minute)
+  expect(readBatch).toHaveBeenCalledTimes(2)
+  expect(readBatch).toHaveBeenLastCalledWith(
+    expect.any(String),
+    expect.arrayContaining([url, issue]),
+    true,
+    expect.any(AbortSignal),
+  )
+})
+
+it('binds rechecked merge evidence to the original snapshot until its facts change', async () => {
+  const { files, merged, start, readBatch, status } = await setup()
+  const entry = {
+    state: 'merged',
+    observedAt: '2026-01-02T00:00:00.000Z',
+    mergedAt: '2026-01-01T00:00:00Z',
+  }
+  merged.data.mergedAt = new Date(entry.mergedAt)
+  const snapshot = () => JSON.stringify({ schemaVersion: 1, targets: { [url]: entry } })
+  files.set('app', snapshot())
+  await start()
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+  expect(files.get('app')).toBe(snapshot())
+  expect((await status()).latestChange).toBeUndefined()
+  entry.mergedAt = '2025-12-31T00:00:00.000Z'
+  files.set('app', snapshot())
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(readBatch).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])(
+  'preserves first approval only on a move of the same copy (%s)',
+  async (same) => {
+    const { root, configure, start, decide, status, files } = await setup()
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('confirm')
+    root.path += '-moved'
+    if (!same) root.identity = 'clone'
+    await configure('15')
+    files.set('app', null)
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await status()).stage).toBe(same ? 'idle' : 'preview')
+  },
+)
+
+it('does not resume a cancelled manual preview when the rate limit expires', async () => {
+  const { start, readBatch, merged, decide, status } = await setup(true)
+  readBatch.mockImplementationOnce(async (_, targets) =>
+    targets.map((input) =>
+      input === url
+        ? merged
+        : {
+            ok: false,
+            ref: null,
+            input,
+            error: {
+              code: 'rate_limited',
+              retryAt: new Date(Date.now() + minute),
+              message: 'Wait',
+            },
+          },
+    ),
+  )
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('cancel')
+  await vi.advanceTimersByTimeAsync(minute)
+  expect((await status()).stage).toBe('idle')
+  expect(readBatch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(14 * minute)
+  expect(readBatch.mock.calls[1][1]).toEqual([url])
+})
+
+it('rejects an old view that finishes configuring after disconnect', async () => {
+  const { configure, sync, id, readBatch } = await setup()
+  let current = true
+  const saving = configure('5', () => current)
+  current = false
+  sync.suspend(id)
+  await expect(saving).rejects.toThrow('access-changed')
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(readBatch).not.toHaveBeenCalled()
+})
+
+it('requires a fresh lookup if another writer changes a blocked snapshot', async () => {
+  const { start, preflight, files, decide, retry, readBatch } = await setup()
+  preflight.mockImplementationOnce(() => {
+    throw new Error('conflict')
+  })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  files.set(
+    'app',
+    JSON.stringify({
+      schemaVersion: 1,
+      targets: { [url]: { state: 'open', isDraft: false, observedAt: '2026-01-01T00:00:00Z' } },
+    }),
+  )
+  await retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(readBatch).toHaveBeenCalledTimes(2)
 })

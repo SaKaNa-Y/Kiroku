@@ -91,12 +91,16 @@ export class Workspace {
     private readonly external?: { reveal(path: string): void; open(url: string): Promise<void> },
   ) {}
 
-  async disconnect(id: string): ReturnType<ImportApi['disconnectCollection']> {
+  async disconnect(
+    id: string,
+    suspend?: () => void,
+  ): ReturnType<ImportApi['disconnectCollection']> {
     if (this.task || this.disconnecting) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
     if (!this.connections) return invalid
     this.disconnecting = true
     if (this.current?.view.connectionId === id) this.reset()
     try {
+      suspend?.()
       const removed = await this.connections.disconnect(id)
       if (removed) await this.cache?.cleanup()
       return removed ? { status: 'ok', data: true } : invalid
