@@ -9,7 +9,11 @@ import type { ReaderApi, RecordSummary, DuplicateRecord } from '../../shared/bri
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
+import { ListControls } from './ListControls'
+import { defaults, listRows, type ListState } from './recordList'
 import './reader.css'
+
+const sessions = new Map<string, { state: ListState; choice?: RecordSummary; top: number }>()
 
 const RecordView = lazy(() => import('./RecordView'))
 const assessments = {
@@ -111,6 +115,7 @@ function Detail({
 interface ReaderProps {
   connection: string | undefined
   restoreRecord: string | undefined
+  initialFolder?: Folder
   initialDuplicate?: RecordSummary
   switchProject: (item: DuplicateRecord) => void
   refresh: () => void
@@ -126,6 +131,7 @@ interface ReaderProps {
 export function Reader({
   connection,
   restoreRecord,
+  initialFolder,
   initialDuplicate,
   switchProject,
   refresh,
@@ -146,9 +152,22 @@ export function Reader({
   const [browsing, browse] = useState(false)
   const [focus, setFocus] = useState(false)
   const rowsRef = useRef<HTMLDivElement>(null)
-  const [folder, setFolder] = useState<Folder>('records')
+  const [folder, setFolder] = useState<Folder>(
+    initialFolder ?? (initialDuplicate?.lifecycle === 'archived' ? 'archive' : 'records'),
+  )
+  const scope = (key: Folder) => JSON.stringify([connection ?? viewId, projectId, key])
+  const sessionKey = scope(folder)
+  const [state, setState] = useState(() => sessions.get(sessionKey)?.state ?? defaults(folder))
+  function changeFolder(key: Folder) {
+    setFolder(key)
+    const previous = sessions.get(scope(key))
+    setState(previous?.state ?? defaults(key))
+    return previous?.choice
+  }
   const [fragment, setFragment] = useState<string>()
-  const [choice, setSelected] = useState<RecordSummary | undefined>(initialDuplicate)
+  const [choice, setSelected] = useState<RecordSummary | undefined>(
+    initialDuplicate ?? sessions.get(sessionKey)?.choice,
+  )
   useEffect(() => {
     if (initialDuplicate && result?.status === 'ok')
       document.querySelector('.rows [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
@@ -162,7 +181,7 @@ export function Reader({
   const toggle = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     let current = true
-    void window.kiroku.listRecords({ viewId, projectId }).then((reply) => {
+    void window.kiroku.listRecords({ viewId, projectId, work: true }).then((reply) => {
       if (current) {
         if (reply.status === 'ok' && restore.current) {
           const uuid = restore.current
@@ -170,7 +189,13 @@ export function Reader({
           const item = reply.data.find((row) => row.uuid === uuid)
           if (item) {
             setSelected(item)
-            if (item.lifecycle === 'archived') setFolder('archive')
+            if (item.lifecycle === 'archived' && !initialFolder) {
+              setFolder('archive')
+              setState(
+                sessions.get(JSON.stringify([connection ?? viewId, projectId, 'archive']))?.state ??
+                  defaults('archive'),
+              )
+            }
           }
         }
         setResult(reply)
@@ -180,7 +205,7 @@ export function Reader({
     return () => {
       current = false
     }
-  }, [viewId, projectId])
+  }, [viewId, projectId, connection, initialFolder])
   // A refreshed view does not end the pending sidebar hover.
   useEffect(() => () => window.clearTimeout(timer.current), [projectId])
   function reveal(open: boolean, delay = 0) {
@@ -226,9 +251,6 @@ export function Reader({
       if (result?.status !== 'ok') return
       const target = result.data.find((item) => item.recordRef === id)
       if (!target) return
-      setFolder((old) =>
-        belongs(target, old) ? old : target.lifecycle === 'archived' ? 'archive' : 'records',
-      )
       setFragment(heading)
       setSelected(target)
     },
@@ -248,10 +270,23 @@ export function Reader({
     choice && (!choice.uuid || items.some((item) => item.duplicateUuid === choice.uuid))
   if (selected && choice !== selected) {
     setSelected(selected)
-    if (!belongs(selected, folder))
-      setFolder(selected.lifecycle === 'archived' ? 'archive' : 'records')
   }
-  const rows = items.filter((record) => belongs(record, folder))
+  const rows = listRows(items, state)
+  useLayoutEffect(() => {
+    const current = sessions.get(sessionKey)
+    sessions.set(sessionKey, { state, choice, top: current?.top ?? 0 })
+  }, [sessionKey, state, choice])
+  useLayoutEffect(() => {
+    const list = rowsRef.current
+    if (!list) return
+    list.scrollTop = sessions.get(sessionKey)?.top ?? 0
+    function save() {
+      const entry = sessions.get(sessionKey)
+      if (entry && list?.clientHeight) entry.top = list.scrollTop
+    }
+    list.addEventListener('scroll', save)
+    return () => list.removeEventListener('scroll', save)
+  }, [sessionKey, result, rows.length])
   const labels = {
     records: t('records'),
     findings: t('findings'),
@@ -446,8 +481,7 @@ export function Reader({
                 setTitles(false)
                 setFocus(false)
                 browse(false)
-                setFolder(key)
-                setSelected(undefined)
+                setSelected(changeFolder(key))
                 reveal(false)
               }}
             >
@@ -490,6 +524,13 @@ export function Reader({
             </Button>
           )}
         </header>
+        {result?.status === 'ok' && !compact && (
+          <ListControls
+            key={folder}
+            state={state}
+            update={(patch) => setState({ ...state, ...patch })}
+          />
+        )}
         {!result ? (
           <p role="status">{t('loadingRecords')}</p>
         ) : result.status === 'error' ? (
@@ -579,6 +620,14 @@ export function Reader({
       )}
       <ReadingContext.Provider value={mode}>
         <div className="reading">
+          {selected && position < 0 && (
+            <div className="list-mismatch" role="status">
+              {t('listUI.outside')}{' '}
+              {rows.length > 0 && (
+                <Button onClick={() => selectRow(rows[0], false)}>{t('listUI.first')}</Button>
+              )}
+            </div>
+          )}
           {selected ? (
             <Detail
               fragment={fragment}
@@ -587,7 +636,7 @@ export function Reader({
                 setFragment(undefined)
                 if (item.projectId !== projectId) switchProject(item)
                 else {
-                  setFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
+                  changeFolder(item.record.lifecycle === 'archived' ? 'archive' : 'records')
                   setSelected(item.record)
                 }
               }}

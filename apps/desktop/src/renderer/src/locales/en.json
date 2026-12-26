@@ -100,7 +100,6 @@
   "watchExplanation": "Kiroku cannot detect file changes. Refresh manually to see the latest edits.",
   "watchRetry": "Retry auto-refresh",
   "refreshNow": "Refresh now",
-
   "preferences": {
     "attempted": "Your previous settings are still in use. Retry to switch to “{{value}}”.",
     "warning": "Settings, needs attention",
@@ -175,7 +174,6 @@
       "LINK_FAILED": "Couldn’t open link"
     }
   },
-
   "title": "Kiroku",
   "intro": "Read local records offline. Your files stay unchanged.",
   "language": "Language",
@@ -458,5 +456,26 @@
   "exampleParent": "Choose a parent folder",
   "exampleChange": "Change…",
   "exampleCreate": "Create Example",
-  "exampleBack": "Back"
+  "exampleBack": "Back",
+  "listUI": {
+    "lifecycle": "Lifecycle",
+    "active": "Active",
+    "archived": "Archived",
+    "all": "All",
+    "type": "Type",
+    "assessment": "Assessment",
+    "indicators": "Indicators",
+    "outcome": "Archive outcome",
+    "sort": "Sort",
+    "filters": "Filters",
+    "number": "Number",
+    "date": "Last dated entry",
+    "title": "Title",
+    "asc": "Ascending ↑",
+    "desc": "Descending ↓",
+    "inactive": "Inactive",
+    "clear": "Clear additional filters",
+    "outside": "This record is outside the current results.",
+    "first": "First result"
+  }
 }

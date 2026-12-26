@@ -100,7 +100,6 @@
   "watchExplanation": "Kiroku 无法检测文件变化。请手动刷新以查看最新修改。",
   "watchRetry": "重试自动刷新",
   "refreshNow": "立即刷新",
-
   "preferences": {
     "attempted": "仍在使用之前的偏好设置。重试以切换到“{{value}}”。",
     "warning": "设置，需要处理",
@@ -175,7 +174,6 @@
       "LINK_FAILED": "无法打开链接"
     }
   },
-
   "title": "Kiroku",
   "intro": "离线阅读本地记录，不更改原文件。",
   "language": "语言",
@@ -458,5 +456,26 @@
   "exampleParent": "选择上级文件夹",
   "exampleChange": "更改…",
   "exampleCreate": "创建示例",
-  "exampleBack": "返回"
+  "exampleBack": "返回",
+  "listUI": {
+    "lifecycle": "生命周期",
+    "active": "活跃",
+    "archived": "已归档",
+    "all": "全部",
+    "type": "类型",
+    "assessment": "评估",
+    "indicators": "标记",
+    "outcome": "归档结果",
+    "sort": "排序",
+    "filters": "筛选",
+    "number": "编号",
+    "date": "最近更新",
+    "title": "标题",
+    "asc": "升序 ↑",
+    "desc": "降序 ↓",
+    "inactive": "未生效",
+    "clear": "清除附加筛选",
+    "outside": "当前记录不在筛选结果中。",
+    "first": "首条结果"
+  }
 }
