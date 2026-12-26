@@ -56,6 +56,7 @@ export interface SyncState {
   dismissible?: string
   checked?: number
   retryAt?: number
+  retryScheduled?: boolean
   latestManual?: SyncSummary
   latestChange?: SyncSummary
   preview?: {

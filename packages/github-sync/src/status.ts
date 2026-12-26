@@ -194,6 +194,7 @@ export async function readStatus(
   targets: readonly TargetRef[],
   options: BaseOptions,
   limit: (retryAt?: Date) => void,
+  onBudget?: (budget: { remaining: number; cost: number; resetAt: number }) => void,
 ): Promise<readonly Outcome[]> {
   const response = await statusProvider(provider).request('POST', endpoint(provider), {
     signal: options.signal,
@@ -204,6 +205,18 @@ export async function readStatus(
   const { status, data: envelope } = response
   const data = object(envelope) ? envelope.data : undefined
   const budget = object(data) && object(data.rateLimit) ? data.rateLimit : undefined
+  const reset = timestamp(budget?.resetAt)
+  if (
+    reset &&
+    typeof budget?.remaining === 'number' &&
+    Number.isSafeInteger(budget.remaining) &&
+    budget.remaining >= 0
+  )
+    onBudget?.({
+      remaining: budget.remaining,
+      cost: typeof budget.cost === 'number' && budget.cost > 0 ? budget.cost : 1,
+      resetAt: reset.getTime(),
+    })
   const { exhausted, retryAt, limitReset } = allowance(response, budget)
   if (exhausted || (retryAt && retryAt.getTime() > Date.now())) limit(retryAt)
   if (status !== 200) {

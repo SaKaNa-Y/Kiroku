@@ -100,10 +100,11 @@ async function setup(reference = false) {
     async (
       _version: string,
       _targets: readonly string[],
-      _shared?: boolean,
+      _shared?: boolean | 'automatic',
       _signal?: AbortSignal,
     ): Promise<SyncResult[]> => [merged],
   )
+  const backgroundAt = vi.fn(() => 0)
   const create = () =>
     new RecordsSync(
       profile,
@@ -123,6 +124,7 @@ async function setup(reference = false) {
             },
           ],
         }),
+        backgroundAt,
         readBatch,
       },
     )
@@ -181,6 +183,7 @@ async function setup(reference = false) {
     status,
     start,
     decide,
+    backgroundAt,
     readBatch,
     save,
     merged,
@@ -566,4 +569,113 @@ it('keeps a paused background batch until explicit retry and reuses its offline 
   await test.decide('confirm')
   expect(test.files.get('app')).toContain(url)
   expect(test.readBatch).toHaveBeenCalledOnce()
+})
+
+it('bounds automatic retries for transient failures and keeps manual-only sync off', async () => {
+  const { configure, start, status, readBatch } = await setup()
+  readBatch.mockResolvedValue([
+    { ok: false, ref: null, input: url, error: { code: 'network_error', message: 'Offline' } },
+  ])
+  await configure('off')
+  await start()
+  await vi.advanceTimersByTimeAsync(30 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+  await configure('auto')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  for (const seconds of [5, 15, 30, 60, 300]) {
+    expect((await status()).retryAt).toBe(Date.now() + seconds * 1000)
+    await vi.advanceTimersByTimeAsync(seconds * 1000)
+  }
+  expect(await status()).toMatchObject({
+    stage: 'blocked',
+    problems: [{ url, reason: 'network_error' }],
+  })
+  await vi.advanceTimersByTimeAsync(30 * minute)
+  expect(readBatch).toHaveBeenCalledTimes(7)
+})
+
+it.each(['auto', '5'] as const)(
+  'rechecks the account allowance before dispatch on %s',
+  async (frequency) => {
+    const { configure, backgroundAt, readBatch, start, decide } = await setup()
+    await configure('off')
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('cancel')
+    backgroundAt.mockReturnValue(Date.now() + 12 * minute)
+    await configure(frequency)
+    await vi.advanceTimersByTimeAsync(5 * minute)
+    expect(readBatch).toHaveBeenCalledOnce()
+    // Another collection spends the rest of the allowance.
+    backgroundAt.mockReturnValue(Date.now() + 20 * minute)
+    await vi.advanceTimersByTimeAsync(20 * minute - 1)
+    expect(readBatch).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(readBatch).toHaveBeenCalledTimes(2)
+    expect(readBatch.mock.calls[1][2]).toBe('automatic')
+  },
+)
+
+it('shows the actual automatic retry and allows a manual read after switching off', async () => {
+  const { configure, backgroundAt, readBatch, start, status } = await setup()
+  await configure('auto')
+  readBatch.mockResolvedValue([
+    { ok: false, ref: null, input: url, error: { code: 'network_error', message: 'Offline' } },
+  ])
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  const next = Date.now() + 12 * minute
+  backgroundAt.mockReturnValue(next)
+  expect(await status()).toMatchObject({ retryAt: next, retryScheduled: true })
+  await vi.advanceTimersByTimeAsync(12 * minute - 1)
+  expect(readBatch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(readBatch).toHaveBeenCalledTimes(2)
+  expect(await configure('off')).toMatchObject({ stage: 'idle', pending: 0 })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(readBatch).toHaveBeenCalledTimes(3)
+})
+
+it('backs off for secondary limits without timing hints', async () => {
+  const { configure, readBatch, retry, status } = await setup()
+  readBatch.mockResolvedValue([
+    { ok: false, ref: null, input: url, error: { code: 'rate_limited', message: 'Wait' } },
+  ])
+  await configure('auto')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect((await status()).retryAt).toBe(Date.now() + minute)
+  await retry()
+  await vi.advanceTimersByTimeAsync(minute - 1)
+  expect(readBatch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(readBatch).toHaveBeenCalledTimes(2)
+  expect((await status()).retryAt).toBe(Date.now() + 2 * minute)
+})
+
+it('bounds repeated provider deadlines and keeps the final deadline on explicit retry', async () => {
+  const { configure, readBatch, retry, status, restart } = await setup()
+  readBatch.mockImplementation(async () => [
+    {
+      ok: false,
+      ref: null,
+      input: url,
+      error: { code: 'rate_limited', message: 'Wait', retryAt: new Date(Date.now() + minute) },
+    },
+  ])
+  await configure('auto')
+  await vi.advanceTimersByTimeAsync(4 * minute)
+  await restart()
+  await vi.advanceTimersByTimeAsync(3 * minute)
+  expect(await status()).toMatchObject({
+    stage: 'blocked',
+    problems: [{ url, reason: 'rate_limited' }],
+  })
+  expect((await status()).retryScheduled).toBe(false)
+  await retry()
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect(readBatch).toHaveBeenCalledTimes(6)
+  await retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(readBatch).toHaveBeenCalledTimes(7)
+  expect((await status()).stage).toBe('waiting')
 })

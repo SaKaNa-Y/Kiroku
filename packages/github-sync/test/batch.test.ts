@@ -260,3 +260,39 @@ test('a message-only secondary limit stops this queue but permits a later read',
     assert.deepEqual(calls[1], [51])
   }
 })
+
+test('keeps the first batch and lets explicit reads use the reserve', async () => {
+  const { provider, calls } = fixture(async () => ({
+    budget: { cost: 1, remaining: 10, resetAt: new Date(Date.now() + 3600000).toISOString() },
+  }))
+  let remaining = 100
+  const sync = createGitHubSync({
+    provider,
+    onBudget: (budget) => {
+      remaining = budget.remaining
+    },
+  })
+  const automatic = { canDispatch: () => remaining > 10 }
+  const results = await sync.fetch(links.slice(0, 51), automatic)
+  assert.equal(calls.length, 1)
+  assert.ok(results.slice(0, 50).every((r) => r.ok))
+  assert.equal(state(results[50]), 'budget_deferred')
+  const shared = await Promise.all([sync.fetch(url(51), automatic), sync.fetch(url(51))])
+  assert.ok(shared.every((r) => r.ok))
+  assert.deepEqual(calls[1], [51])
+})
+
+test('shares the secondary limit deadline across desktop collections', async () => {
+  const { provider, calls } = fixture(async () => ({
+    status: 403,
+    message: 'You have exceeded a secondary rate limit.',
+  }))
+  const sync = createGitHubSync({ provider, backoffOnLimit: true })
+  const before = Date.now()
+  const a = await sync.fetch(url(1))
+  const b = await sync.fetch(url(2))
+  assert.ok(!a.ok && !b.ok)
+  assert.ok(a.error.retryAt && a.error.retryAt.getTime() >= before + 60000)
+  assert.deepEqual(b.error.retryAt, a.error.retryAt)
+  assert.equal(calls.length, 1)
+})

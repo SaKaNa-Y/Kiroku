@@ -56,7 +56,7 @@ export class RecordsSync {
   constructor(
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
-    private readonly accounts: Pick<Accounts, 'run' | 'readBatch'>,
+    private readonly accounts: Pick<Accounts, 'run' | 'readBatch' | 'backgroundAt'>,
   ) {
     this.queue = new SyncQueue(profile)
   }
@@ -88,15 +88,21 @@ export class RecordsSync {
         this.recover(session, false)
     }
   }
+  // Anchor the allowance to the observation, so polling cannot move the deadline forward.
+  private due(session: Session) {
+    const earliest = Math.max(session.next ?? 0, session.state.retryAt ?? 0)
+    if (!session.next || (session.state.stage === 'waiting' && session.manual)) return earliest
+    let targets = 0
+    for (const other of this.sessions.values()) {
+      if (other.account === session.account && other.state.grants.frequency !== 'off')
+        targets += Math.max(1, Math.ceil((other.state.checked ?? 0) / 50)) * 50
+    }
+    return Math.max(earliest, this.accounts.backgroundAt(session.account, targets))
+  }
   private tick() {
     if (this.closing) return
     for (const session of this.sessions.values()) {
-      if (
-        session.running ||
-        !session.next ||
-        Math.max(session.next, session.state.retryAt ?? 0) > Date.now()
-      )
-        continue
+      if (session.running || !session.next || this.due(session) > Date.now()) continue
       if (session.pending) {
         if (session.state.stage === 'waiting' && !session.manual) this.recover(session, false)
         continue
@@ -268,9 +274,16 @@ export class RecordsSync {
       if (!sameAccess) session.observations = {}
       if (!sameAccess || state.stage === 'preview') session.unsaved = undefined
       state.grants = input.grants
-      if (sameAccess && (state.stage === 'blocked' || state.stage === 'waiting')) {
-        session.next = input.grants.frequency === 'off' ? undefined : state.retryAt
+      const keepWaiting =
+        state.stage === 'waiting' &&
+        ((state.retryAt ?? 0) > Date.now() || input.grants.frequency !== 'off')
+      if (sameAccess && state.stage === 'blocked') {
+        session.next = undefined
+      } else if (sameAccess && keepWaiting) {
+        session.next =
+          input.grants.frequency === 'off' ? undefined : (state.retryAt ?? session.next)
       } else {
+        session.attempts = 0
         state.problems = []
         state.preview = undefined
         state.stage = 'idle'
@@ -293,8 +306,10 @@ export class RecordsSync {
         !session.pending &&
         state.grants.read &&
         (!state.retryAt || state.retryAt <= Date.now())
-      )
+      ) {
+        session.attempts = 0
         this.start(session, input.action === 'start' || session.manual)
+      }
     } else if (input.action === 'confirm' || input.action === 'cancel') {
       if (state.preview?.id !== input.preview || !session.decide) throw new Error('access-changed')
       state.stage = input.action === 'confirm' ? 'saving' : 'idle'
@@ -313,7 +328,9 @@ export class RecordsSync {
         problems: state.problems,
         destination: state.destination,
       }
-    return structuredClone({ ...state, dismissible })
+    const retryAt = state.stage === 'waiting' && session.next ? this.due(session) : state.retryAt
+    const retryScheduled = state.stage === 'waiting' && !!session.next
+    return structuredClone({ ...state, retryAt, retryScheduled, dismissible })
   }
   private recover(session: Session, retry: boolean) {
     const { pending, generation, state } = session
@@ -503,7 +520,12 @@ export class RecordsSync {
       client: {
         fetch: async (targets) => {
           await authorize()
-          const values = await this.accounts.readBatch(account, targets, true, signal)
+          const values = await this.accounts.readBatch(
+            account,
+            targets,
+            session.manual ? true : 'automatic',
+            signal,
+          )
           if (!values) throw new Error('sign-in')
           await authorize()
           state.checked = (state.checked ?? 0) + values.length
@@ -550,10 +572,37 @@ export class RecordsSync {
     state.problems = [...result.problems]
     session.next = period(session)
     if (result.status === 'stale' || result.status === 'blocked') blocked(state, 'conflict')
-    if (result.status !== 'cancelled' && state.retryAt && state.retryAt > Date.now()) {
-      state.stage = 'waiting'
-      state.pending = 1
-      session.next = state.grants.frequency === 'off' ? undefined : state.retryAt
+    if (state.stage !== 'idle' || result.status === 'cancelled') return
+    const limited = result.problems.some(({ reason }) => reason === 'rate_limited')
+    const network = result.problems.some(
+      ({ reason }) => reason === 'network_error' || reason === 'timeout',
+    )
+    const deadline = (state.retryAt ?? 0) > Date.now()
+    if (!deadline && !limited && !network) session.attempts = 0
+    if (!deadline && !limited && (!network || session.manual)) {
+      if (session.next && result.problems.some(({ reason }) => reason === 'budget_deferred')) {
+        state.stage = 'waiting'
+        state.pending = 1
+      }
+      return
     }
+
+    const delays = [5, 15, 30, 60, 300]
+    // A secondary limit without a deadline requires at least a minute of backoff.
+    if (limited && !deadline) state.retryAt = Date.now() + 60000 * 2 ** session.attempts
+    state.pending = 1
+    if (session.attempts >= delays.length) {
+      state.stage = 'blocked'
+      session.next = undefined
+      return
+    }
+    state.stage = 'waiting'
+    session.next =
+      state.grants.frequency === 'off'
+        ? undefined
+        : (state.retryAt ?? 0) > Date.now()
+          ? state.retryAt
+          : Date.now() + delays[session.attempts] * 1000
+    session.attempts++
   }
 }
