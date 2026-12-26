@@ -193,6 +193,10 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     { id: 'four', path: 'fork', name: 'Website', repositoryUrl: 'https://github.com/fork/web' },
   ]
   for (const { path } of projects) await mkdir(join(aliases, path), { recursive: true })
+  const hold = 'findings/002-lost-scroll-position'
+  await cp(join(examples, 'records/calendar', hold), join(aliases, 'web', hold), {
+    recursive: true,
+  })
   await writeFile(
     join(aliases, 'records.json'),
     JSON.stringify({ type: 'records', schemaVersion: 1, id: 'aliases', projects }),
@@ -294,6 +298,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   ]) {
     await sidebar.getByRole('button', { name: new RegExp(name) }).click()
     assert.equal(await rows.count(), count)
+    assert.equal(await page.locator('.list-controls').count(), 1)
   }
   const agenda = rows.filter({ hasText: '002' })
   await agenda.click()
@@ -417,6 +422,11 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   assert.deepEqual(await details.allInnerTexts(), ['Team  A'])
   await search.press('Enter')
   await page.getByText('two', { exact: true }).waitFor()
+  await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const currentProject = page.locator('.preview-index [aria-current="true"]')
+  assert.match(await currentProject.innerText(), /https:\/\/github.com\/team\/web/)
+  await page.keyboard.press('Escape')
   await page.locator('.collection-switch').click()
   await open.click()
   await search.waitFor()
@@ -1482,6 +1492,22 @@ test(
     }
     await resize(1200)
     const list = page.locator('.rows')
+    const sidebar = page.getByRole('navigation')
+    const lifecycle = page.getByRole('combobox', { name: 'Lifecycle' })
+    await lifecycle.selectOption('archived')
+    const filters = page.locator('.list-controls').getByRole('button', { name: /^Filters/ })
+    await filters.click()
+    await page.getByRole('checkbox', { name: 'Resolved', exact: true }).check()
+    await filters.click()
+    await lifecycle.selectOption('active')
+    await page.getByText('Active records have no archive outcome.').waitFor()
+    await page.getByRole('button', { name: /Inactive Resolved/ }).click()
+    await list.evaluate((el) => {
+      el.scrollTop = 40
+    })
+    await sidebar.getByRole('button', { name: /Findings/ }).click()
+    await sidebar.getByRole('button', { name: /Records/ }).click()
+    assert.equal(await list.evaluate((el) => el.scrollTop), 40)
     await list.locator('button').first().click()
     const focus = page.locator('.focus-toggle')
     await focus.waitFor()
@@ -1496,6 +1522,14 @@ test(
     await focus.click()
     await list.waitFor()
     assert.equal(await list.evaluate((el) => el.scrollTop), top)
+    // Explorations starts with the same record as Records. Findings selects a different one.
+    for (const folder of [/Explorations/, /Findings/]) {
+      await sidebar.getByRole('button', { name: folder }).click()
+      await list.locator('button').first().click()
+      await sidebar.getByRole('button', { name: /Records/ }).click()
+      assert.equal(await list.locator('button').first().getAttribute('aria-current'), 'true')
+      assert.equal(await list.evaluate((el) => el.scrollTop), top)
+    }
     const divider = page.getByRole('separator', { name: 'Results width' })
     await resize(900)
     await divider.and(page.locator('[aria-valuenow="220"]')).waitFor()
@@ -1509,9 +1543,15 @@ test(
       data: panes,
     })
     await resize(600)
+    const toolbar = page.locator('.toolbar')
+    const pin = toolbar.getByRole('button', { name: 'Pin', exact: true })
+    const unpin = toolbar.getByRole('button', { name: 'Unpin', exact: true })
+    await pin.click()
+    await unpin.waitFor()
     await page.getByRole('button', { name: 'Results', exact: true }).click()
     const focused = list.locator('button:focus')
     await focused.waitFor()
+    assert.equal(await unpin.or(pin).count(), 0)
     assert.ok(
       await focused.evaluate((row) => {
         const bounds = row.parentElement.getBoundingClientRect()
@@ -1525,6 +1565,18 @@ test(
     assert.ok(Math.abs(remaining) <= 1, 'Results must stay at the bottom')
     await page.keyboard.press('Escape')
     await list.waitFor({ state: 'hidden' })
+    await page.locator('.back-results').click()
+    await page.getByRole('button', { name: 'Type', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Finding', exact: true }).check()
+    await list.locator('[aria-current=true]').waitFor({ state: 'detached' })
+    assert.ok(await list.isVisible())
+    assert.equal(await unpin.or(pin).count(), 0)
+    await page.keyboard.press('Escape')
+    await unpin.click()
+    await pin.waitFor()
+    await toolbar.getByRole('button', { name: 'First result' }).click()
+    await page.locator('.toolbar').getByText('1 of 3', { exact: true }).waitFor()
+    assert.equal(await page.locator('.list-mismatch').count(), 0)
     // Only the refreshed list fails. Keep the active selection and real refresh path.
     await app.evaluate(({ BrowserWindow }) => {
       const ipc = BrowserWindow.getAllWindows()[0].webContents.ipc
@@ -1538,3 +1590,274 @@ test(
 
 registerGitHub()
 registerEvidenceCopy(launchApp, false)
+
+test('opens each Home action at its own source line even with identical text', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'kiroku-home-'))
+  const sample = join(home, 'sample')
+  await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+    recursive: true,
+  })
+  const file = join(sample, 'calendar/findings/002-lost-scroll-position/record.md')
+  const original = await readFile(file, 'utf8')
+  const lines = original.split('\n')
+  const index = lines.findIndex((line) => line.startsWith('- **Next action** `now`'))
+  assert.ok(index >= 0)
+  lines.splice(index, 0, lines[index])
+  lines.splice(
+    index + 2,
+    0,
+    ...['Third', 'Fourth', 'Fifth'].map(
+      (name) => '- **Next action** `now` ' + name + ' instruction.',
+    ),
+  )
+  await writeFile(file, lines.join('\n'))
+  const app = await launchApp({
+    env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, sample)
+  await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+  await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  for (const step of [1, 0]) {
+    await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+    await page.getByRole('button', { name: 'Next actions', exact: true }).click()
+    const row = page.locator('.home-row').filter({ hasText: 'Capture the order' })
+    const expand = row.locator('[aria-expanded]')
+    if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click()
+    await row.locator('.home-step').nth(step).click()
+    const target = page.locator('article [data-passage]')
+    await target.filter({ hasText: 'Capture the order' }).waitFor()
+    assert.equal(await target.getAttribute('data-line'), String(index + step + 1))
+    await page.waitForFunction(() => {
+      const article = document.querySelector('article')
+      const bounds = article.getBoundingClientRect()
+      const step = article.querySelector('[data-passage]').getBoundingClientRect()
+      return step.top >= bounds.top && step.bottom <= bounds.bottom
+    })
+    assert.equal(await page.getByRole('button', { name: 'Close project matches' }).count(), 0)
+  }
+  await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+  const view = page.locator('.home-view:visible')
+  await view.getByRole('searchbox').fill('Fifth instruction')
+  await view.locator('[aria-expanded=false]').click()
+  await view.locator('.home-title').press('Enter')
+  await page.locator('article [data-passage]').filter({ hasText: 'Fifth instruction' }).waitFor()
+  await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
+  await view.locator('.home-title').press('Space')
+  const preview = page.getByRole('dialog')
+  await preview.locator('.preview-passage').filter({ hasText: 'Fifth instruction' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.locator('article [data-passage]').filter({ hasText: 'Fifth instruction' }).waitFor()
+  const summary = page.locator('.next-action p')
+  assert.match(await summary.nth(3).innerText(), /Fifth instruction/)
+  const overview = page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Overview', exact: true })
+  await overview.click()
+  const group = page.locator('.overview-group')
+  await group
+    .filter({ hasText: 'Needs attention' })
+    .locator('.home-row')
+    .filter({ hasText: '002' })
+    .locator('.home-preview')
+    .click()
+  await preview.getByRole('button', { name: 'Open record' }).click()
+  const attempts = page.locator('.checks .attempt:visible')
+  await attempts.nth(1).waitFor()
+  assert.equal(await attempts.count(), 2)
+  assert.match(await attempts.first().innerText(), /intermittent-reset/)
+  await overview.click()
+  await group
+    .filter({ hasText: 'Next actions' })
+    .getByText(/Capture the order/)
+    .click()
+  await page.locator('article [data-passage]').filter({ hasText: 'Capture the order' }).waitFor()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await attempts.nth(1).waitFor()
+  await page.getByRole('button', { name: 'Forward', exact: true }).click()
+  await page
+    .locator('[data-original] [data-line]')
+    .filter({ hasText: 'Capture the order' })
+    .first()
+    .waitFor()
+  assert.equal(await attempts.count(), 0)
+})
+
+test('opens each project excerpt and finds visible matches in the record', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'kiroku-search-'))
+  const sample = join(home, 'sample')
+  await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+    recursive: true,
+  })
+  const file = join(sample, 'calendar/findings/002-lost-scroll-position/record.md')
+  const table = '\n| A | B |\n| --- | --- |\n| eastbound | westbound |\n'
+  const code = '\n~~~\nfirststop\n' + 'line\n'.repeat(200) + 'laststop\n~~~\n'
+  await writeFile(file, table + code, { flag: 'a' })
+  const app = await launchApp({
+    env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, sample)
+  await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+  await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  const sidebar = page.getByRole('navigation')
+  await sidebar.getByRole('button', { name: /Findings/ }).click()
+  await page.locator('.rows button').filter({ hasText: '003' }).click()
+  await sidebar.getByRole('button', { name: /Records/ }).click()
+  const query = page.getByLabel('Search records')
+  const excerpts = page.locator('.excerpts button')
+  await query.fill('resize')
+  const resize = excerpts.filter({ hasText: 'Next action' })
+  await resize.click()
+  const passage = page.locator('article [data-passage]')
+  await passage.filter({ hasText: 'resize' }).waitFor()
+  await page.getByRole('button', { name: 'Close project matches' }).click()
+  await page.locator('article').evaluate((el) => {
+    el.scrollTop = 0
+  })
+  await resize.click()
+  await page.getByRole('button', { name: 'Close project matches' }).waitFor()
+  await page.waitForFunction(() => document.querySelector('article').scrollTop > 0)
+  await sidebar.getByRole('button', { name: /Findings/ }).click()
+  await page.locator('article .prose h1').filter({ hasText: 'train booking' }).waitFor()
+  assert.equal(await passage.count(), 0)
+  await sidebar.getByRole('button', { name: /Records/ }).click()
+  await query.fill('eastbound westbound')
+  for (const term of ['eastbound', 'westbound']) {
+    await excerpts.filter({ hasText: term }).click()
+    await page.locator('td[data-passage]').filter({ hasText: term }).waitFor()
+    await page.waitForFunction(
+      (word) =>
+        CSS.highlights.get('kiroku-project-current')?.values().next().value?.toString() === word,
+      term,
+    )
+  }
+  await page.keyboard.press('Meta+f')
+  const find = page.getByRole('searchbox', { name: 'Find in record' })
+  await find.fill('returning')
+  await page.locator('.decisions[open]').waitFor()
+  await page.waitForFunction(() => {
+    const range = CSS.highlights.get('kiroku-current')?.values().next().value
+    return range?.toString() === 'returning' && range.getClientRects().length > 0
+  })
+  assert.equal(await query.inputValue(), 'eastbound westbound')
+  await query.fill('laststop firststop')
+  await excerpts.filter({ hasText: 'laststop' }).click()
+  assert.equal(await find.inputValue(), 'returning')
+  await page.waitForFunction(() => {
+    const range = CSS.highlights.get('kiroku-project-current')?.values().next().value
+    const article = document.querySelector('article')
+    const rect = range?.getBoundingClientRect()
+    return (
+      range?.toString() === 'laststop' &&
+      rect.top >= article.querySelector('header').getBoundingClientRect().bottom &&
+      rect.bottom <= article.getBoundingClientRect().bottom
+    )
+  })
+  await query.fill('train')
+  await excerpts.filter({ hasText: 'wide window' }).click()
+  const project = page.getByRole('search', { name: 'Project search matches' })
+  await project.getByText('2 / 3').waitFor()
+  await project.getByRole('button', { name: 'Next match' }).click()
+  await project.getByText('3 / 3').waitFor()
+  assert.equal(await find.inputValue(), 'returning')
+})
+
+test('restores a visit but follows an explicit citation again from its heading', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'kiroku-visits-'))
+  const sample = join(home, 'sample')
+  let app
+  t.after(async () => {
+    await app?.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+    recursive: true,
+  })
+  const travel = join(sample, 'calendar/evidence/travel/README.md')
+  await writeFile(travel, '\n\nLonger example.\n'.repeat(100), { flag: 'a' })
+  app = await launchApp({
+    env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await app.evaluate(({ dialog, BrowserWindow }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    BrowserWindow.getAllWindows()[0].setContentSize(1350, 720)
+  }, sample)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+  await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  const row = (number) => page.locator('.rows button[aria-current]').filter({ hasText: number })
+  const article = page.locator('article[data-find-record]')
+  const replay = article.locator('.prose button').filter({ hasText: 'booking replay' }).last()
+  const heading = page.locator('.document h2[data-cited]').filter({ hasText: 'Booking replay' })
+  const entries = page.locator('#reading-history button')
+  await row('003').click()
+  await replay.scrollIntoViewIfNeeded()
+  await page.waitForFunction(() => document.querySelector('article').scrollTop > 0)
+  const top = await article.evaluate((el) => el.scrollTop)
+  await replay.click()
+  await heading.waitFor()
+  await page.locator('.document').evaluate((el) => {
+    el.scrollTop = 600
+  })
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /Findings/ })
+    .click()
+  await row('003').click()
+  await article.waitFor()
+  await button('Reading history').click()
+  assert.equal(await entries.count(), 2)
+  assert.equal(await entries.last().locator('small').innerText(), 'Booking replay')
+  await entries.last().click()
+  await heading.waitFor()
+  assert.equal(await page.locator('.document').evaluate((el) => el.scrollTop), 600)
+  await button('Record').click()
+  assert.equal(await article.evaluate((el) => el.scrollTop), top)
+  await replay.click()
+  await heading.waitFor()
+  assert.ok(
+    await heading.evaluate(
+      (el) => el.getBoundingClientRect().top >= el.closest('.document').getBoundingClientRect().top,
+    ),
+  )
+  await row('002').click()
+  await article.locator('.prose h1').filter({ hasText: 'agenda' }).waitFor()
+  await button('Back').click()
+  await heading.waitFor()
+  await page.locator('.focus-toggle').click()
+  await button('Record').click()
+  assert.ok((await article.locator('details.record-chapter').count()) > 0)
+  assert.equal(await article.locator('details.record-chapter:not([open])').count(), 0)
+  await page.locator('.focus-toggle').click()
+
+  await button('Forward').click()
+  await article.getByRole('button', { name: 'Verification', exact: true }).click()
+  await article.locator('.checks[open]').waitFor()
+  await page.locator('.focus-toggle').click()
+  await button('Back').click()
+  await replay.waitFor()
+  await button('Forward').click()
+  await article.locator('.prose h1').filter({ hasText: 'agenda' }).waitFor()
+  await page.locator('.focus-toggle').click()
+  await article.locator('.checks[open]').waitFor()
+})

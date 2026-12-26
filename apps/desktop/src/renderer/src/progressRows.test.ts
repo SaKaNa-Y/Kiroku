@@ -33,6 +33,7 @@ it('uses numeric record order and puts unknown dates last in both directions', (
     work: {
       priority: undefined,
       attention: [],
+      lines: { actions: [], attention: [], waiting: [] },
       date: '2001-03-17',
       progress: '',
       verification: '',

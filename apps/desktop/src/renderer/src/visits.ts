@@ -1,4 +1,4 @@
-import type { RecordSummary } from '../../shared/bridge'
+import type { EvidenceCitation, RecordSummary } from '../../shared/bridge'
 export interface Visit {
   record: RecordSummary
   slots: Map<string, unknown>
@@ -26,6 +26,19 @@ export function enter(history: HistoryPath, record: RecordSummary) {
     (record.uuid ? record.uuid === current.uuid : record.recordRef === current.recordRef)
   )
     return history
+  return startVisit(history, record)
+}
+
+export function startVisit(history: HistoryPath, record: RecordSummary) {
   const visit: Visit = { record, slots: new Map(), evidence: false, location: '' }
   return revisit({ ...history, visits: [...history.visits, visit] }, visit)
+}
+
+export function evidenceName(visit: Visit) {
+  const selected = visit.slots.get('citation') as EvidenceCitation | undefined
+  if (!selected || visit.slots.get('whole')) return selected?.name
+  const heading = visit.slots.get('heading') as { citationId: string; title: string } | undefined
+  return heading?.citationId === selected.citationId
+    ? heading.title
+    : selected.label || selected.name
 }

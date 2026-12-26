@@ -27,6 +27,7 @@ function item(id: string, level: string, date: string, chosen = true): HomeItem 
         progress: '',
         delivery: '',
         attention: [],
+        lines: { actions: [3, 4, 5], attention: [], waiting: [6] },
         priority: level ? { level, chosen } : undefined,
       },
     },
@@ -64,12 +65,24 @@ it('filters projects and reasons without admitting archived rows or searching th
   )
 })
 it('returns all matching steps in source order and supports expansion during a search', () => {
-  const lines = ['one', 'Update scroll', 'Scroll again']
-  expect(visibleSteps(lines, '', false)).toEqual(['one'])
+  const lines = ['one', 'Update scroll', 'Update scroll'].map((text, i) => ({ text, line: i + 5 }))
+  expect(visibleSteps(lines, '', false)).toEqual([lines[0]])
   expect(visibleSteps(lines, 'scroll', false)).toEqual(lines.slice(1))
   expect(visibleSteps(lines, 'scroll', true)).toEqual(lines)
 })
 
+it('keeps chosen custom priorities first for the same label in either direction', () => {
+  const chosen = item('Calendar', 'High', '2025-01-01')
+  const suggested = item('Calendar', 'High', '2025-01-02', false)
+  suggested.record.recordRef = 'second'
+  for (const reverse of [false, true]) {
+    for (const view of ['actions', 'attention'] as const) {
+      expect(
+        homeRows([suggested, chosen], view, { field: 'priority', reverse }, [], '', '', labels),
+      ).toEqual([chosen, suggested])
+    }
+  }
+})
 it('keeps Overview limits and order independent of Home choices', () => {
   const items = Array.from({ length: 32 }, (_, i) =>
     item(String(i), i ? 'P2' : 'P1', i ? '2025-02-01' : '2025-01-01'),

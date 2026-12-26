@@ -458,6 +458,7 @@
   "exampleCreate": "创建示例",
   "exampleBack": "返回",
   "listUI": {
+    "noOutcome": "活跃记录没有归档结果。",
     "lifecycle": "生命周期",
     "active": "活跃",
     "archived": "已归档",
@@ -479,6 +480,8 @@
     "first": "首条结果"
   },
   "projectQuery": {
+    "matches": "项目搜索匹配项",
+    "close": "关闭项目匹配项",
     "search": "搜索记录",
     "relevance": "相关性",
     "more": "展开其余 {{total}} 处",

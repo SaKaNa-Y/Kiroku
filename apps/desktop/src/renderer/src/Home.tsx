@@ -11,7 +11,7 @@ import {
   readSort,
   reasons,
   savePreference,
-  steps,
+  workSteps,
   visibleSteps,
 } from './homeItems'
 import { WorkPreview } from './WorkPreview'
@@ -20,7 +20,7 @@ import './home.css'
 export interface BoardProps {
   view: CollectionView
   details: Map<string, string>
-  open: (item: HomeItem, passage?: string) => void
+  open: (item: HomeItem, line?: number) => void
 }
 
 export function useWork(viewId: string, projects: Project[]) {
@@ -132,7 +132,7 @@ export function WorkRow({
   query,
   expanded,
   toggle,
-  detail,
+  details,
 }: {
   items: HomeItem[]
   index: number
@@ -142,15 +142,16 @@ export function WorkRow({
   query: string
   expanded: boolean
   toggle: () => void
-  detail?: string
+  details?: BoardProps['details']
 }) {
   const { t } = useTranslation()
   const item = items[index]
   const [preview, show] = useState(false)
   const { project, record: r } = item
-  const lines = steps(r, group)
-  const shown = visibleSteps(lines, query, expanded)
-  const hidden = lines.length - visibleSteps(lines, query, false).length
+  const lines = workSteps(r, group)
+  const matches = visibleSteps(lines, query, false)
+  const shown = expanded ? lines : matches
+  const hidden = lines.length - matches.length
   const priority = r.work?.priority
   const reason =
     group === 'attention'
@@ -163,7 +164,7 @@ export function WorkRow({
     <div className="home-row">
       <div className="home-meta">
         <span>
-          {project.label} {detail} · {r.number}
+          {project.label} {details?.get(project.projectId)} · {r.number}
         </span>
         {priority && (
           <span>
@@ -179,6 +180,7 @@ export function WorkRow({
       {preview && (
         <WorkPreview
           items={items}
+          details={details}
           initial={index}
           viewId={viewId}
           group={group}
@@ -189,7 +191,7 @@ export function WorkRow({
       )}
       <button
         className="home-title"
-        onClick={() => open(item, shown[0])}
+        onClick={() => open(item, matches[0]?.line)}
         onKeyDown={(event) => {
           if (event.key === ' ') {
             event.preventDefault()
@@ -200,9 +202,9 @@ export function WorkRow({
         {r.title || t('untitled')}
       </button>
       {reason && <div className="home-reason">{reason}</div>}
-      {shown.map((step, index) => (
-        <button className="home-step" key={index} onClick={() => open(item, step)}>
-          {step}
+      {shown.map((step) => (
+        <button className="home-step" key={step.line} onClick={() => open(item, step.line)}>
+          {step.text}
         </button>
       ))}
       {hidden > 0 && (
@@ -319,7 +321,7 @@ function ActionView({
               items={rows}
               index={index}
               viewId={viewId}
-              detail={details.get(item.project.projectId)}
+              details={details}
               group={group}
               query={query}
               open={open}

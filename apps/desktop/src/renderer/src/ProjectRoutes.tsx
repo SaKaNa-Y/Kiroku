@@ -39,7 +39,8 @@ export function ProjectRoutes(props: ComponentProps<typeof Projects>) {
         onBack={() => {
           const origin = table.origin?.connection === view.connectionId ? table.origin : undefined
           setPage(origin)
-          if (!origin?.record) setExternal(undefined)
+          setExternal(undefined)
+          setFrom(undefined)
           rememberPage(view.connectionId, origin?.project, origin?.record, origin?.dashboard)
           setTable(undefined)
         }}

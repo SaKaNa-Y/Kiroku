@@ -18,33 +18,51 @@ export function useVisitState<T>(key: string, initial: T | (() => T)) {
   return [value, setValue] as const
 }
 
-export function useVisitPosition(ref: RefObject<HTMLElement | null>, key: string, ready = true) {
+export function useVisitPosition(
+  ref: RefObject<HTMLElement | null>,
+  key: 'article' | 'document',
+  ready = true,
+  navigation = 0,
+) {
   const visit = useContext(VisitContext)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el || !visit || !ready) return
-    const position = visit.slots.get(key) as { top: number; open: string[] } | undefined
+    let position = visit.slots.get(key) as
+      | { top: number; open: string[]; navigation: number }
+      | undefined
     function chapters() {
       return Array.from(el!.querySelectorAll<HTMLDetailsElement>('details.record-chapter'))
     }
-    if (position) {
+    if (position?.navigation === navigation) {
       for (const node of chapters()) node.open = position.open.includes(node.className)
       el.scrollTop = position.top
     }
     function save() {
       if (!el?.clientHeight || !visit) return
-      visit.slots.set(key, {
+      position = {
+        navigation,
         top: el.scrollTop,
-        open: chapters()
-          .filter((n) => n.open)
-          .map((n) => n.className),
-      })
+        // Focus temporarily expands all sections. Keep the reader's own choices.
+        open: el.closest('.reader[data-focus="true"]')
+          ? (position?.open ?? [])
+          : chapters()
+              .filter((n) => n.open)
+              .map((n) => n.className),
+      }
+      visit.slots.set(key, position)
       if (key === 'article') {
         const top = el.getBoundingClientRect().top
-        const current = chapters().filter(
-          (n) => n.open && n.getBoundingClientRect().bottom > top + 45,
-        )[0]
-        visit.location = current?.querySelector('summary')?.textContent.trim().slice(0, 70) ?? ''
+        const current = chapters().find((n) => {
+          const rect = n.getBoundingClientRect()
+          return n.open && rect.top <= top + 80 && rect.bottom > top + 45
+        })
+        const heading = current
+          ? current.querySelector('summary b')
+          : Array.from(el.querySelectorAll<HTMLElement>('[data-original] [data-heading]')).findLast(
+              (node) => node.getBoundingClientRect().top <= top + 80,
+            )
+        visit.location = heading?.textContent.trim().slice(0, 70) ?? ''
       }
     }
     el.addEventListener('scroll', save)
@@ -54,5 +72,5 @@ export function useVisitPosition(ref: RefObject<HTMLElement | null>, key: string
       el.removeEventListener('scroll', save)
       el.removeEventListener('toggle', save, true)
     }
-  }, [visit, ref, key, ready])
+  }, [visit, ref, key, ready, navigation])
 }
