@@ -51,18 +51,19 @@ async function baseline(host: GitHost, head: string) {
   const collection = await readCollection(source, { expectedSourceId: host.sourceId })
   const files = await readSnapshotFiles(source, collection.projects)
   const inputs = new Map([['records.json', collection.manifestDigest]])
-  const introductions = new Set<string>()
-  const existing = new Map<string, string | null>()
-  const owners = new Map<string, string>()
-  for (const project of collection.projects) {
-    const { projectId, path } = project
-    if ((await optional(source, path, 'ABOUT.md')) !== null) introductions.add(projectId)
-    owners.set(path + '/README.md', projectId)
-    existing.set(path + '/README.md', await optional(source, path, 'README.md'))
-  }
-  existing.set('README.md', await optional(source, '', 'README.md'))
   for (const file of collection.files.values()) inputs.set(file.path, file.digest)
-  function overviews(changes: readonly SnapshotChange[]) {
+  // Optional output conflicts must not prevent authorized GitHub reads.
+  async function overviews(changes: readonly SnapshotChange[]) {
+    const introductions = new Set<string>()
+    const existing = new Map<string, string | null>()
+    const owners = new Map<string, string>()
+    for (const project of collection.projects) {
+      const { projectId, path } = project
+      if ((await optional(source, path, 'ABOUT.md')) !== null) introductions.add(projectId)
+      owners.set(path + '/README.md', projectId)
+      existing.set(path + '/README.md', await optional(source, path, 'README.md'))
+    }
+    existing.set('README.md', await optional(source, '', 'README.md'))
     const next = new Map(files)
     for (const change of changes) next.set(change.projectId, change.after)
     const result: SnapshotChange[] = []
@@ -133,7 +134,7 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
         return true
       }
       if (!access.write) return false
-      const outputs = [...changes, ...data.overviews(changes)]
+      const outputs = [...changes, ...(await data.overviews(changes))]
       const verify = async (applied: boolean) => {
         await host.check(data.inputs, outputs, applied)
         const live = await repository(host.root)
