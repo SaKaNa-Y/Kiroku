@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -151,4 +151,60 @@ it('reevaluates the original records after an unrelated commit on the same branc
   await write('another', 'editing')
   expect(await run()).toMatchObject({ count: 1 })
   expect(git('status', '--porcelain')).toContain('M another')
+})
+
+for (const directory of [path, moved]) {
+  it('blocks an index-only attachment under ' + directory + ' before moving files', async () => {
+    const { git, run, journal, write, dir } = await setup()
+    const file = directory + '/notes.md'
+    if (directory === moved) await mkdir(join(dir, moved), { recursive: true })
+    await write(file, 'draft')
+    git('add', file)
+    if (directory === moved) await rm(join(dir, moved), { recursive: true })
+    else await unlink(join(dir, file))
+    await expect(run()).rejects.toThrow('pending Git edits')
+    expect(journal).not.toHaveBeenCalled()
+    expect(git('show', ':' + file)).toBe('draft')
+    expect(git('rev-list', '--count', 'HEAD')).toBe('1')
+  })
+}
+
+it('names the case without a pass on the merge commit', async () => {
+  const { git, run, session, write } = await setup()
+  const file = path + '/record.md'
+  await write(file, git('show', 'HEAD:' + file).replace('b'.repeat(40), 'a'.repeat(40)))
+  git('commit', '-qm', 'Change the tested commit', '--', file)
+  const revision = git('rev-parse', 'HEAD')
+  await archiveAfterSave(
+    session,
+    revision,
+    git('symbolic-ref', 'HEAD'),
+    [url],
+    async () => {},
+    vi.fn(),
+  )
+  expect(session.state.archiveNotes).toEqual([
+    { path: file, reason: 'cases', cases: ['display/day'] },
+  ])
+  expect(git('rev-parse', 'HEAD')).toBe(revision)
+  expect(await run()).toBeUndefined()
+})
+
+it('stops before moving a record when an untracked draft occupies a new overview', async () => {
+  const { run, write, journal, dir } = await setup()
+  await write('README.md', 'draft')
+  await expect(run()).rejects.toThrow()
+  expect(journal).not.toHaveBeenCalled()
+  expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('draft')
+  expect(await readFile(join(dir, path, 'record.md'), 'utf8')).not.toContain('**Archive**')
+})
+
+it('requires fresh evidence only while the original record remains active', async () => {
+  const { run, session, git, journal } = await setup()
+  session.observations = {}
+  await expect(run()).rejects.toThrow('archive-unverified')
+  git('rm', '-qr', path)
+  git('commit', '-qm', 'Remove the record', '--', path)
+  expect(await run()).toBeUndefined()
+  expect(journal).not.toHaveBeenCalled()
 })

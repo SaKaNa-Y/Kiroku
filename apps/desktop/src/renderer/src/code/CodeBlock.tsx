@@ -16,7 +16,14 @@ export function CodeBlock({ node, children }: ExtraProps & { children?: ReactNod
   const text = code.children[0]
   // mdast-util-to-hast adds one LF after nonempty code.
   const source = text?.type === 'text' ? text.value.replace(/\n$/, '') : ''
-  return <Block key={JSON.stringify([label, source])} label={label} source={source} />
+  return (
+    <Block
+      key={JSON.stringify([label, source])}
+      label={label}
+      source={source}
+      line={node?.position?.start.line}
+    />
+  )
 }
 
 function styled(source: string, { styles, ranges }: Highlight) {
@@ -35,7 +42,7 @@ function styled(source: string, { styles, ranges }: Highlight) {
   return children
 }
 
-function Block({ source, label }: { source: string; label: string }) {
+function Block({ source, label, line }: { source: string; label: string; line?: number }) {
   const { t } = useTranslation()
   const code = useRef<HTMLElement>(null)
   const language = languageFor(label)
@@ -79,7 +86,7 @@ function Block({ source, label }: { source: string; label: string }) {
               : t('codeCopy')}
         </button>
       </div>
-      <pre tabIndex={0}>
+      <pre tabIndex={0} data-search-line={line}>
         <code ref={code}>{typeof result === 'object' ? styled(source, result) : source}</code>
       </pre>
     </div>

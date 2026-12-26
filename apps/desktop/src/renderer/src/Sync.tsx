@@ -160,6 +160,7 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
                   busy={busy || disabled}
                   save={(grants) => void request({ action: 'configure', viewId, grants })}
                   review={(action, preview) => void request({ action, viewId, preview })}
+                  dismiss={(plan) => void request({ action: 'dismiss', viewId, plan })}
                   navigate={(project, uuid) => {
                     setOpen(false)
                     navigate(project, uuid)

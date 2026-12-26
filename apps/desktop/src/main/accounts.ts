@@ -54,6 +54,8 @@ function describe(identity: Verified, method: Account['method']): Binding {
   })
 }
 
+const manualReserve = 10
+
 export class Accounts {
   private readonly avatars: AvatarCache
   private readonly path: string
@@ -64,7 +66,7 @@ export class Accounts {
   private readonly activity = new Map<number, AbortController>()
   private readonly budgets = new WeakMap<
     Verified,
-    { remaining: number; cost: number; resetAt: number; at: number }
+    { remaining: number; cost: number; resetAt: number; observedAt: number }
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly clients = new Map<number, Verified>()
@@ -354,35 +356,47 @@ export class Accounts {
   async destination(version: string, repo: string, signal?: AbortSignal) {
     const row = this.rows.find((item) => item.info.version === version)
     if (!row || row.info.state !== 'connected') return
-    if (!this.clients.has(row.info.id)) await this.recheck(version)
+    signal?.throwIfAborted()
+    if (!this.clients.has(row.info.id)) {
+      const outcome = await this.recheck(version)
+      if (outcome.kind === 'deactivation-not-saved')
+        throw new Error('Account paused only until restart.')
+    }
     const client = this.clients.get(row.info.id)
     if (!client || client.isPaused() || !this.rows.includes(row)) return
     signal?.throwIfAborted()
     const result = await repositoryVisibility(client.provider, repo, signal).catch(() => undefined)
-    if (this.rows.includes(row) && this.clients.get(row.info.id) === client && !client.isPaused())
-      return result
+    return this.exclusive(async () => {
+      if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
+      if (!client.isPaused()) return result
+      const outcome = await this.pause(row)
+      if (outcome.kind === 'deactivation-not-saved')
+        throw new Error('Account paused only until restart.')
+    })
   }
 
-  backgroundDelay(version: string, targets: number) {
+  backgroundAt(version: string, targets: number) {
     const row = this.rows.find((r) => r.info.version === version)
     const client = row && this.clients.get(row.info.id)
     const budget = client && this.budgets.get(client)
     if (!budget) return 0
-    const window = Math.max(0, budget.resetAt - budget.at)
+    const window = Math.max(0, budget.resetAt - budget.observedAt)
     const cost = Math.max(1, Math.ceil(targets / 50)) * budget.cost
     // Leave ten points for explicit reads when scheduling the next round.
-    const rounds = Math.floor((budget.remaining - 10) / cost)
-    return Math.max(0, budget.at + Math.ceil(window / Math.max(1, rounds)) - Date.now())
+    const rounds = Math.floor((budget.remaining - manualReserve) / cost)
+    return budget.observedAt + Math.ceil(window / Math.max(1, rounds))
   }
 
   async readBatch(
     version: string,
     targets: readonly string[],
-    shared = true,
+    shared: boolean | 'automatic' = true,
+    signal?: AbortSignal,
   ): Promise<SyncResult[] | undefined> {
     const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     let row = await find()
     if (!row || row.info.state !== 'connected') return
+    if (signal?.aborted) return
     if (!this.clients.has(row.info.id)) {
       const outcome = await this.recheck(version)
       if (outcome.kind === 'deactivation-not-saved')
@@ -392,7 +406,7 @@ export class Accounts {
     }
     const id = row.info.id
     const client = this.clients.get(id)
-    if (!client || !this.rows.includes(row)) return
+    if (!client || !this.rows.includes(row) || signal?.aborted) return
     const controller = this.activity.get(id) ?? new AbortController()
     this.activity.set(id, controller)
     let result: SyncResult[]
@@ -401,14 +415,26 @@ export class Accounts {
         (shared ? this.readers.get(client) : undefined) ??
         createGitHubSync({
           provider: client.provider,
-          onBudget: (budget) => this.budgets.set(client, { ...budget, at: Date.now() }),
+          backoffOnLimit: true,
+          onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
         })
       if (shared) this.readers.set(client, reader)
       result = await reader.fetch(targets, {
-        signal: controller.signal,
+        canDispatch:
+          shared === 'automatic'
+            ? () => {
+                const budget = this.budgets.get(client)
+                return (
+                  !budget ||
+                  budget.resetAt <= Date.now() ||
+                  budget.remaining - budget.cost >= manualReserve
+                )
+              }
+            : undefined,
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       })
     } catch (error) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || signal?.aborted) return
       throw error
     }
     return this.exclusive(async () => {

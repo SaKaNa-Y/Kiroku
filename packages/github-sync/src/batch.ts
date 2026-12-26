@@ -21,7 +21,9 @@ const batchSize = 50
 export function createBatcher(
   recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined,
   dispatch: Dispatch,
+  backoffOnLimit = false,
 ) {
+  const gates = new WeakMap<Deliver, () => boolean>()
   const pending = new Map<string, Lookup>()
   let active:
     | {
@@ -33,6 +35,7 @@ export function createBatcher(
     | undefined
   let scheduled = false
   let blockedUntil = 0
+  let consecutiveLimits = 0
 
   function schedule() {
     if (scheduled || active || !pending.size) return
@@ -77,24 +80,48 @@ export function createBatcher(
     }
   }
 
+  function allowed(deliver: Deliver) {
+    try {
+      return gates.get(deliver)?.() ?? true
+    } catch {
+      // A failed allowance check must not strand other callers in the queue.
+      return false
+    }
+  }
+
   async function drain() {
     if (!pending.size) return
     if (blockedUntil > Date.now()) return block()
     const batch = new Map<string, Lookup>()
     for (const [key, job] of pending) {
+      if (![...job.consumers].some(allowed)) {
+        finish(key, job, {
+          ref: job.ref,
+          ok: false,
+          error: { code: 'budget_deferred', message: 'Waiting for the background allowance.' },
+        })
+        continue
+      }
       batch.set(key, job)
       if (batch.size === batchSize) break
     }
+    if (!batch.size) return
     const controller = new AbortController()
     const jobs = [...batch.values()]
     const checks = new Set<Promise<void>>()
     const deferred = new Map<() => void, () => boolean>()
     active = { controller, jobs, checks, deferred }
     let limited = false
+    let fallback = 0
     function limit(retryAt?: Date) {
       if (controller.signal.aborted) return
       limited = true
-      if (retryAt && retryAt.getTime() > blockedUntil) blockedUntil = retryAt.getTime()
+      if (retryAt && retryAt.getTime() > Date.now()) {
+        blockedUntil = Math.max(blockedUntil, retryAt.getTime())
+      } else if (backoffOnLimit) {
+        fallback ||= Date.now() + 60000 * 2 ** Math.min(consecutiveLimits, 5)
+        blockedUntil = Math.max(blockedUntil, fallback)
+      }
     }
     const results = await dispatch(
       jobs.map((job) => job.ref),
@@ -107,16 +134,20 @@ export function createBatcher(
     joinReplays(deferred)
     for (const [key, job] of batch) {
       const result = results.get(key)
-      if (result && !result.ok && result.error.code === 'rate_limited') limit(result.error.retryAt)
+      if (result && !result.ok && result.error.code === 'rate_limited') {
+        limit(result.error.retryAt)
+        if (fallback) result.error.retryAt = new Date(blockedUntil)
+      }
       finish(key, job, result)
     }
     active = undefined
     for (const join of deferred.keys()) join()
+    consecutiveLimits = fallback ? consecutiveLimits + 1 : 0
     if (limited) block()
     else schedule()
   }
 
-  return (targets: Map<string, TargetRef>, signal?: AbortSignal) =>
+  return (targets: Map<string, TargetRef>, signal?: AbortSignal, canDispatch?: () => boolean) =>
     new Promise<Map<string, Outcome>>((resolve, reject) => {
       const results = new Map<string, Outcome>()
       function deliver(key: string, result?: Outcome) {
@@ -127,6 +158,7 @@ export function createBatcher(
           resolve(results)
         }
       }
+      if (canDispatch) gates.set(deliver, canDispatch)
       let reservation: Promise<void> | undefined
       function abort() {
         reject(signal?.reason)

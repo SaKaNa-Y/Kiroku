@@ -17,7 +17,7 @@ async function start(env, visible) {
     throw new Error('E2E requires an isolated profile and home')
   const app = await _electron.launch({
     executablePath: electron,
-    args: [visible ? '.' : 'test/hidden.mjs'],
+    args: [visible ? 'test/native-entry.mjs' : 'test/hidden.mjs'],
     env,
   })
   try {

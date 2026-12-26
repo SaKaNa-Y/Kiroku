@@ -337,3 +337,15 @@ it('connects, replaces and pauses session tokens without writing an account file
   await expect(disk()).rejects.toMatchObject({ code: 'ENOENT' })
   expect(await restart().run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [] })
 })
+
+it('persists a pause only for a rejected credential during a destination check', async () => {
+  const { accounts, api, restart } = await fixture()
+  const original = await connect(accounts, classic, true)
+  for (const status of [404, 401]) {
+    api.status = status
+    expect(await accounts.destination(original.version, 'example/calendar')).toBeUndefined()
+    expect(await restart().run({ action: 'list' })).toMatchObject({
+      accounts: [{ state: status === 401 ? 'paused' : 'connected' }],
+    })
+  }
+})

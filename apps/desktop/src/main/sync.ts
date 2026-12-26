@@ -1,7 +1,13 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { archiveBase, destinationScope, gitSnapshotStore, type GitHost } from '@kiroku/records/git'
-import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
+import {
+  archiveBase,
+  exposureReport,
+  destinationScope,
+  gitSnapshotStore,
+  type GitHost,
+} from '@kiroku/records/git'
+import { syncSnapshots, type SnapshotPreview, type SnapshotState } from '@kiroku/records/sync'
 import type { SyncRequest, SyncState } from '../shared/sync'
 import type { ActiveCollection } from './collection'
 import type { Connections } from './connections'
@@ -16,7 +22,23 @@ import { SyncQueue, type SavedSession } from './sync-queue'
 type Session = SavedSession & {
   remote?: AbortController
   running?: Promise<void>
+  controller?: AbortController
   decide?: (approved: boolean) => void
+}
+function canArchive(session: Session) {
+  const { grants, stage } = session.state
+  return (
+    stage === 'idle' &&
+    session.confirmed &&
+    grants.archive === true &&
+    grants.managed &&
+    grants.write &&
+    grants.commit &&
+    grants.read &&
+    !session.pending &&
+    !session.archivePlan &&
+    !session.archiveDue
+  )
 }
 function empty(folder: string): SyncState {
   return {
@@ -38,6 +60,20 @@ function blocked(state: SyncState, reason: string) {
   state.pending = 1
   state.problems = [{ reason }]
 }
+function archiveBlocked(state: SyncState, error: unknown) {
+  const reason =
+    error instanceof Error && error.message === 'archive-unverified'
+      ? 'archive-unverified'
+      : 'archive-blocked'
+  const problems = state.problems?.filter((item) => !item.reason.startsWith('archive-')) ?? []
+  blocked(state, reason)
+  state.problems?.push(...problems)
+}
+function baseline(state: SnapshotState) {
+  const hash = createHash('sha256')
+  for (const item of state.files) hash.update(JSON.stringify(item))
+  return hash.digest('hex')
+}
 function period(session: Session) {
   const { frequency } = session.state.grants
   return frequency === 'off'
@@ -53,8 +89,7 @@ export class RecordsSync {
   constructor(
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
-    private readonly accounts: Pick<Accounts, 'run' | 'readBatch'> &
-      Partial<Pick<Accounts, 'backgroundDelay' | 'destination'>>,
+    private readonly accounts: Pick<Accounts, 'run' | 'readBatch' | 'backgroundAt' | 'destination'>,
   ) {
     this.queue = new SyncQueue(profile)
   }
@@ -63,9 +98,15 @@ export class RecordsSync {
       for (const session of this.queue.all()) {
         if (session.pending || ['checking', 'saving', 'preview'].includes(session.state.stage))
           blocked(session.state, 'conflict')
-        for (const [url, value] of Object.entries(session.observations))
-          if (value.visibility !== 'public') delete session.observations[url]
-        if (session.archivePlan || session.archiveDue) blocked(session.state, 'archive-blocked')
+        if (session.manual && session.state.stage === 'waiting') session.next = undefined
+        if (session.pending) session.pending.id ??= randomUUID()
+        // Recovery can restore unsaved results. Neither cache grants private access after restart.
+        for (const cache of [session.observations, session.unsaved?.results]) {
+          if (!cache) continue
+          for (const [url, value] of Object.entries(cache))
+            if (value.visibility !== 'public') delete cache[url]
+        }
+        if (session.archivePlan || session.archiveDue) archiveBlocked(session.state, undefined)
         this.sessions.set(session.connection, session)
       }
     } catch {
@@ -114,19 +155,27 @@ export class RecordsSync {
       }
     }
   }
+  // Anchor the allowance to the observation, so polling cannot move the deadline forward.
+  private due(session: Session) {
+    const earliest = Math.max(session.next ?? 0, session.state.retryAt ?? 0)
+    if (!session.next || (session.state.stage === 'waiting' && session.manual)) return earliest
+    let targets = 0
+    for (const other of this.sessions.values()) {
+      if (other.account === session.account && other.state.grants.frequency !== 'off')
+        targets += Math.max(1, Math.ceil((other.state.checked ?? 0) / 50)) * 50
+    }
+    return Math.max(earliest, this.accounts.backgroundAt(session.account, targets))
+  }
   private tick() {
     if (this.closing) return
     for (const session of this.sessions.values()) {
-      this.pace(session)
-      if (
-        session.running ||
-        session.pending ||
-        !session.next ||
-        Math.max(session.next, session.state.retryAt ?? 0) > Date.now()
-      )
+      if (session.running || !session.next || this.due(session) > Date.now()) continue
+      if (session.pending) {
+        if (session.state.stage === 'waiting' && !session.manual) this.recover(session, false)
         continue
+      }
       if (session.state.stage === 'idle' || session.state.stage === 'waiting')
-        this.start(session, false)
+        this.start(session, session.state.stage === 'waiting' && session.manual)
     }
   }
   async drain() {
@@ -149,16 +198,34 @@ export class RecordsSync {
       }
     }
   }
+  suspend(id: string) {
+    const session = this.sessions.get(id)
+    if (!session) return
+    session.controller?.abort()
+    session.remote?.abort()
+    session.remote = undefined
+    session.generation = randomUUID()
+    session.decide?.(false)
+    session.next = undefined
+    session.state = empty(session.path)
+    session.observations = {}
+    session.unsaved = undefined
+    session.archiveDue = undefined
+    this.save(session)
+  }
   disconnect(id: string) {
     const session = this.sessions.get(id)
     if (!session) return
+    session.controller?.abort()
     session.decide?.(false)
     session.remote?.abort()
     session.remote = undefined
     session.generation = randomUUID()
     session.next = undefined
     session.observations = {}
+    session.unsaved = undefined
     session.state = empty(session.path)
+    session.archiveDue = undefined
     const running = session.running
     if (running) {
       this.retiring.add(running)
@@ -175,7 +242,7 @@ export class RecordsSync {
   }
   private save(session: Session) {
     if (this.sessions.get(session.connection) !== session) return
-    const { running: _, decide: __, remote: ___, ...saved } = session
+    const { running: _, decide: __, controller: ___, remote: ____, ...saved } = session
     this.queue.put(saved)
   }
   private async account() {
@@ -201,12 +268,30 @@ export class RecordsSync {
     )
       throw new Error('access-changed')
   }
-  async request(active: ActiveCollection, input: SyncRequest): Promise<SyncState> {
+  async request(
+    active: ActiveCollection,
+    input: SyncRequest,
+    current = () => true,
+  ): Promise<SyncState> {
     const { view, root } = active
     const id = view.connectionId
     if (this.closing || input.viewId !== view.viewId || !id) throw new Error('access-changed')
     const account = await this.account()
+    if (!current() || this.closing) throw new Error('access-changed')
     let session = this.sessions.get(id)
+    if (input.action === 'dismiss') {
+      if (
+        !session ||
+        session.running ||
+        (session.pending?.id ?? session.archivePlan?.id) !== input.plan
+      )
+        throw new Error('access-changed')
+      // End only the selected local task. Require new grants and a fresh preview.
+      this.queue.remove(id)
+      this.sessions.delete(id)
+      return empty(root.path)
+    }
+    let confirmed = false
     if (
       session &&
       (session.account !== account ||
@@ -217,36 +302,7 @@ export class RecordsSync {
       if (session.decide) {
         session.decide(false)
         await session.running
-        if (this.sessions.get(id) !== session) throw new Error('access-changed')
-      }
-      if (
-        (session.pending || session.archivePlan) &&
-        !session.running &&
-        account &&
-        input.action === 'configure' &&
-        input.grants.read &&
-        input.grants.write &&
-        session.identity === root.identity &&
-        session.path === root.path &&
-        session.sourceId === view.collection.sourceId
-      ) {
-        // Recheck the old plan locally under fresh authority. Never replay it or transfer observations.
-        session.account = account
-        session.remote?.abort()
-        session.remote = undefined
-        session.generation = randomUUID()
-        session.confirmed = false
-        session.rebound = true
-        session.observations = {}
-        session.manual = true
-        session.state = empty(root.path)
-        session.state.grants = { ...input.grants, frequency: 'off', privateSources: [] }
-        session.next = undefined
-        blocked(session.state, 'conflict')
-        this.save(session)
-        if (session.archivePlan) this.resumeArchive(session)
-        else this.recover(session, false)
-        return structuredClone(session.state)
+        if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
       }
       if (
         input.action !== 'configure' ||
@@ -255,11 +311,18 @@ export class RecordsSync {
         session.archivePlan
       ) {
         const state = empty(root.path)
-        state.problems = [
-          { reason: session.pending ? 'conflict' : account ? 'access-changed' : 'sign-in' },
-        ]
+        if (session.pending || session.archivePlan) {
+          blocked(state, 'access-changed')
+          if (!session.running) state.dismissible = session.pending?.id ?? session.archivePlan?.id
+        } else state.problems = [{ reason: account ? 'access-changed' : 'sign-in' }]
         return state
       }
+      // Locate keeps the connection and directory identity only for the same copy.
+      confirmed =
+        session.confirmed &&
+        session.account === account &&
+        session.identity === root.identity &&
+        session.sourceId === view.collection.sourceId
       this.disconnect(id)
       session = undefined
     }
@@ -270,7 +333,7 @@ export class RecordsSync {
         account,
         sourceId: view.collection.sourceId,
         state: empty(root.path),
-        confirmed: false,
+        confirmed,
         generation: randomUUID(),
         observations: {},
         attempts: 0,
@@ -280,63 +343,105 @@ export class RecordsSync {
     }
     const { state } = session
     if (input.action === 'configure') {
+      const optingIn = input.grants.verifyRemote && !state.grants.verifyRemote
       if (input.grants.read && !account) {
         blocked(state, 'sign-in')
         return state
       }
-      if (!input.grants.read) input.grants.privateSources = []
+      if (!input.grants.read || optingIn) input.grants.privateSources = []
       if (input.grants.privateSources.length) {
         if (!state.grants.read || !input.grants.read) throw new Error('access-changed')
         const generation = session.generation
         await this.authorized(session, generation)
-        const check = await this.destination(session)
-        await this.authorized(session, generation)
-        if (this.exposed(session, check.destination)) return state
+        try {
+          await this.validateRemote(session, generation)
+        } catch (error) {
+          if (state.problems?.[0]?.reason === 'exposure') return structuredClone(state)
+          throw error
+        }
         if (
-          check.key !== session.destinationKey ||
-          (check.destination !== 'no-remote' &&
-            (!input.grants.verifyRemote || !check.proof || check.proof !== session.proof))
+          !current() ||
+          this.closing ||
+          (state.destination !== 'no-remote' &&
+            (!input.grants.verifyRemote || !session.proof || state.destination !== 'private'))
         )
           throw new Error('access-changed')
       }
+      session.controller?.abort()
       session.remote?.abort()
       session.remote = undefined
       session.generation = randomUUID()
       session.decide?.(false)
       const { frequency: _old, ...previous } = state.grants
       const { frequency: _next, ...next } = input.grants
-      if (!isDeepStrictEqual(previous, next)) session.observations = {}
+      const sameAccess = isDeepStrictEqual(previous, next)
+      if (!sameAccess) {
+        state.archiveResult = undefined
+        session.observations = {}
+        state.archiveNotes = undefined
+      }
+      if (!sameAccess || state.stage === 'preview') session.unsaved = undefined
+      if (
+        state.grants.verifyRemote &&
+        !input.grants.verifyRemote &&
+        state.destination !== 'no-remote'
+      )
+        state.destination = 'unknown'
       state.grants = input.grants
-      state.problems = []
-      state.preview = undefined
-      state.stage = 'idle'
-      state.pending = 0
-      session.next = period(session)
+      if (!sameAccess) state.exposure = undefined
+      const keepWaiting =
+        state.stage === 'waiting' &&
+        ((state.retryAt ?? 0) > Date.now() || input.grants.frequency !== 'off')
+      if (sameAccess && state.stage === 'blocked') {
+        session.next = undefined
+      } else if (sameAccess && keepWaiting) {
+        session.next =
+          input.grants.frequency === 'off' ? undefined : (state.retryAt ?? session.next)
+      } else {
+        session.attempts = 0
+        state.problems = []
+        state.preview = undefined
+        state.stage = 'idle'
+        state.pending = 0
+        session.next = period(session)
+      }
       if (session.pending) blocked(state, 'conflict')
-      if (!state.grants.archive) session.archiveDue = undefined
+      if (!state.grants.archive) {
+        session.archiveDue = undefined
+        if (session.pending) session.pending.publicResults = undefined
+      }
       if (session.archivePlan) blocked(state, 'archive-blocked')
       try {
         this.save(session)
+        if (optingIn && !session.pending && !session.archivePlan && !session.archiveDue) {
+          const generation = session.generation
+          try {
+            await this.authorized(session, generation)
+            const destination = await this.destination(session)
+            await this.authorized(session, generation)
+            await this.exposed(session, destination.destination)
+            if (session.generation === generation && current()) {
+              state.destination = destination.destination
+              session.destinationKey = destination.key
+              session.proof = destination.proof
+              this.save(session)
+            }
+          } catch {
+            if (session.generation === generation) blocked(state, 'access-changed')
+          }
+        }
       } catch {
         state.grants = empty(root.path).grants
         session.next = undefined
         blocked(state, 'queue')
       }
     } else if (input.action === 'archive') {
-      if (
-        session.running ||
-        session.pending ||
-        session.archivePlan ||
-        session.archiveDue ||
-        !state.grants.archive ||
-        !state.grants.commit ||
-        !state.grants.read ||
-        !state.grants.write ||
-        state.stage !== 'idle' ||
-        !session.confirmed
-      )
-        throw new Error('access-changed')
-      this.resumeArchive(session, true)
+      if (session.running || !canArchive(session)) throw new Error('access-changed')
+      const targets = Object.entries(session.observations)
+        .filter(([, item]) => item.visibility === 'public' && item.entry.state === 'merged')
+        .map(([url]) => url)
+      if (targets.length) this.resumeArchive(session, targets)
+      else state.archiveResult = 'needMerge'
     } else if (input.action === 'start' || input.action === 'retry') {
       if (!session.running && session.archivePlan && input.action === 'retry')
         this.resumeArchive(session)
@@ -347,8 +452,10 @@ export class RecordsSync {
         !session.pending &&
         state.grants.read &&
         (!state.retryAt || state.retryAt <= Date.now())
-      )
-        this.start(session, true)
+      ) {
+        session.attempts = 0
+        this.start(session, input.action === 'start' || session.manual || !!session.archiveDue)
+      }
     } else if (input.action === 'confirm' || input.action === 'cancel') {
       if (state.preview?.id !== input.preview || !session.decide) throw new Error('access-changed')
       state.stage = input.action === 'confirm' ? 'saving' : 'idle'
@@ -356,50 +463,47 @@ export class RecordsSync {
       session.decide(input.action === 'confirm')
       session.decide = undefined
     }
+    const dismissible =
+      !session.running && state.stage === 'blocked'
+        ? (session.pending?.id ?? session.archivePlan?.id)
+        : undefined
     if (!state.grants.read)
       return {
+        dismissible,
         ...empty(root.path),
         stage: state.stage,
         grants: state.grants,
         problems: state.problems,
         destination: state.destination,
       }
-    this.pace(session)
-    const result = structuredClone(state)
-    result.canArchive =
-      session.confirmed &&
-      state.grants.archive === true &&
-      !session.pending &&
-      !session.archivePlan &&
-      !session.archiveDue
-    if (result.retryAt && session.next) result.retryAt = Math.max(result.retryAt, session.next)
-    if (input.action === 'status' && state.stage === 'idle')
-      result.reminders = mergeReminders(active, session)
+    const retryAt = state.stage === 'waiting' && session.next ? this.due(session) : state.retryAt
+    const retryScheduled = state.stage === 'waiting' && !!session.next
+    const reminders =
+      input.action === 'status' && state.stage === 'idle'
+        ? mergeReminders(active, session)
+        : undefined
+    const result = structuredClone({ ...state, retryAt, retryScheduled, dismissible, reminders })
+    result.canArchive = canArchive(session)
+    // A stale toolbar action or pending recovery must not hide a background warning.
+    if (state.exposure !== undefined && !result.problems?.some((p) => p.reason === 'exposure'))
+      result.problems = [{ reason: 'exposure' }, ...(result.problems ?? [])]
     return result
   }
-  private resumeArchive(session: Session, explicit = false) {
+  private resumeArchive(session: Session, targets?: string[]) {
     const { state, generation } = session
+    state.archiveResult = undefined
     state.stage = 'checking'
     const authorize = async () => {
       await this.authorized(session, generation)
-      if (
-        !state.grants.archive ||
-        (await destinationScope(session.path)).key !== session.destinationKey
-      )
-        throw new Error('access-changed')
+      await this.checkKey(session, generation)
       await this.authorized(session, generation)
     }
     session.running = (async () => {
       if (state.grants.verifyRemote) await this.validateRemote(session, generation)
-      if (explicit) {
+      if (targets) {
         await authorize()
         const { head, branch } = await archiveBase(session.path)
         await authorize()
-        const targets = Object.keys(session.observations).filter(
-          (url) =>
-            session.observations[url].visibility === 'public' &&
-            session.observations[url].entry.state === 'merged',
-        )
         session.archiveDue = { revision: head, branch, targets }
         this.save(session)
       }
@@ -413,7 +517,7 @@ export class RecordsSync {
         session.archivePlan = undefined
       }
       const due = session.archiveDue
-      if (due && !session.rebound) {
+      if (due && state.grants.archive) {
         const result = await archiveAfterSave(
           session,
           due.revision,
@@ -425,19 +529,19 @@ export class RecordsSync {
         saved = result?.commit
       }
       await authorize()
-      session.rebound = undefined
       session.archiveDue = undefined
       session.archivePlan = undefined
-      state.evaluated = explicit && !saved
+      state.archiveResult = targets && !saved ? 'noArchive' : undefined
       if (saved)
         state.latestChange = { at: Date.now(), checked: 0, changed: 0, archiveCommit: saved }
       state.stage = 'idle'
       state.pending = 0
-      if (!explicit) state.problems = []
+      state.problems = state.problems?.filter((problem) => !problem.reason.startsWith('archive-'))
       session.next = period(session)
+      if (state.retryAt) this.waitForRetry(session)
     })()
-      .catch(() => {
-        if (state.problems?.[0]?.reason !== 'exposure') blocked(state, 'archive-blocked')
+      .catch((error) => {
+        if (generation === session.generation) archiveBlocked(state, error)
       })
       .finally(() => {
         session.running = undefined
@@ -456,11 +560,8 @@ export class RecordsSync {
         validated = true
       }
       await this.authorized(session, generation)
-      if (
-        !state.grants.managed ||
-        (await destinationScope(session.path)).key !== session.destinationKey
-      )
-        throw new Error('access-changed')
+      if (!state.grants.managed) throw new Error('access-changed')
+      await this.checkKey(session, generation)
       await this.authorized(session, generation)
     })
       .then((result) => {
@@ -470,48 +571,50 @@ export class RecordsSync {
           if (state.problems?.[0]?.reason !== 'exposure') blocked(state, 'conflict')
           return
         }
-        if (result === 'retry' && !retry && session.manual) {
+        if (result === 'retry' && (state.retryAt ?? 0) > Date.now()) {
+          this.waitForRetry(session)
+          return
+        }
+        if (
+          result === 'retry' &&
+          (this.closing || (!retry && (session.manual || state.grants.frequency === 'off')))
+        ) {
           blocked(state, 'interrupted')
           return
         }
-        if (result === 'completed') {
-          if (!session.rebound && pending.commit && pending.publicResults && state.grants.archive) {
-            Object.assign(session.observations, pending.publicResults)
-            session.archiveDue = {
-              branch: pending.branch,
-              revision: pending.commit,
-              targets: Object.keys(pending.publicResults),
-            }
-          }
-          session.confirmed = !session.rebound
-          session.rebound = undefined
-          state.latestChange = {
-            at: Date.now(),
-            checked: state.checked ?? 0,
-            changed: pending.changes.reduce((sum, change) => sum + change.targets.length, 0),
-            commit: pending.commit,
-          }
-          if (session.manual) state.latestManual = state.latestChange
-        }
         session.pending = undefined
-        session.rebound = undefined
+        if (result === 'retry') {
+          // start() persists the new round and checks the observation baseline again.
+          session.running = undefined
+          this.start(session, session.manual)
+          return session.running
+        }
+        session.observations = { ...session.observations, ...session.unsaved?.results }
+        session.unsaved = undefined
+        session.confirmed = true
+        if (pending.commit && pending.publicResults && state.grants.archive) {
+          Object.assign(session.observations, pending.publicResults)
+          session.archiveDue = {
+            branch: pending.branch,
+            revision: pending.commit,
+            targets: Object.keys(pending.publicResults),
+          }
+        }
+        state.latestChange = {
+          at: Date.now(),
+          checked: state.checked ?? 0,
+          changed: pending.changes.reduce((sum, change) => sum + change.targets.length, 0),
+          commit: pending.commit,
+        }
+        if (session.manual) state.latestManual = state.latestChange
         state.stage = 'idle'
         state.problems = []
         state.pending = 0
         session.next = period(session)
+        if (state.retryAt) this.waitForRetry(session)
         this.save(session)
         if (session.archiveDue) {
           this.resumeArchive(session)
-          return session.running
-        }
-        if (
-          (retry || !session.manual) &&
-          result === 'retry' &&
-          (session.manual || session.next) &&
-          (state.retryAt ?? 0) <= Date.now()
-        ) {
-          session.running = undefined
-          this.start(session, session.manual)
           return session.running
         }
       })
@@ -520,14 +623,22 @@ export class RecordsSync {
         session.running = undefined
       })
   }
+  private waitForRetry(session: Session) {
+    const { state } = session
+    state.stage = 'waiting'
+    state.pending = 1
+    state.problems = [{ reason: 'rate_limited' }]
+    session.next = state.grants.frequency === 'off' || session.manual ? undefined : state.retryAt
+  }
   private start(session: Session, manual: boolean) {
     if (this.closing || session.archivePlan) return
     const { state, generation } = session
-    state.evaluated = undefined
+    state.archiveResult = undefined
     session.manual = manual
     session.next = undefined
     state.stage = 'checking'
     state.pending = 0
+    state.archiveNotes = undefined
     state.checked = 0
     state.retryAt = undefined
     state.problems = []
@@ -537,7 +648,8 @@ export class RecordsSync {
       blocked(state, 'queue')
       return
     }
-    session.running = this.round(session, generation)
+    session.controller = new AbortController()
+    session.running = this.round(session, generation, session.controller.signal)
       .catch((error) => {
         if (session.generation !== generation) return
         const reason = error instanceof Error ? error.message : 'conflict'
@@ -551,6 +663,7 @@ export class RecordsSync {
         )
       })
       .finally(() => {
+        session.controller = undefined
         session.running = undefined
         session.decide = undefined
         state.preview = undefined
@@ -558,78 +671,111 @@ export class RecordsSync {
       })
       .catch(() => blocked(state, 'queue'))
   }
-  private exposed(session: Session, destination: SyncState['destination']) {
-    if (destination === 'private') session.wasPrivate = true
-    if (!(session.wasPrivate || session.proof) || destination !== 'public') return false
-    session.wasPrivate = false
-    session.proof = undefined
+  private invalidate(session: Session, destination: SyncState['destination']) {
+    session.controller?.abort()
+    session.remote?.abort()
+    session.remote = undefined
+    session.generation = randomUUID()
+    session.decide?.(false)
+    session.state.preview = undefined
+    // Keep the last confirmed identity for interrupted plans, never the grant.
+    session.state.grants.privateSources = []
+    session.state.destination = destination
     session.observations = {}
+    session.unsaved = undefined
     session.next = undefined
-    session.state.destination = 'public'
+    blocked(session.state, 'access-changed')
+    this.save(session)
+  }
+  private async exposed(session: Session, destination: SyncState['destination']) {
+    if (destination === 'private') session.wasPrivate = true
+    if (!(session.wasPrivate || session.proof) || destination !== 'public') return
+    this.invalidate(session, 'public')
+    session.proof = undefined
+    session.wasPrivate = false
+    session.archiveDue = undefined
+    if (session.pending) session.pending.publicResults = undefined
     session.state.grants = {
       ...empty(session.path).grants,
       read: true,
       managed: session.state.grants.managed,
     }
     blocked(session.state, 'exposure')
+    session.state.exposure = null
     this.save(session)
-    return true
+    const generation = session.generation
+    const report = await exposureReport(session.path).catch(() => undefined)
+    if (generation === session.generation) {
+      session.state.exposure = report ?? null
+      this.save(session)
+    }
+    throw new Error('exposure')
+  }
+  private async checkKey(session: Session, generation: string) {
+    const local = await destinationScope(session.path)
+    await this.authorized(session, generation)
+    if (local.key === session.destinationKey) return
+    // Revoke immediately, even if a temporary mirror disappears before the next round.
+    this.invalidate(session, local.destination)
+    if (session.state.grants.verifyRemote) {
+      const next = session.generation
+      const changed = await this.destination(session)
+      await this.authorized(session, next)
+      await this.exposed(session, changed.destination)
+    }
+    throw new Error('access-changed')
   }
   private async validateRemote(session: Session, generation: string) {
     await this.authorized(session, generation)
     const current = await this.destination(session)
     await this.authorized(session, generation)
-    if (this.exposed(session, current.destination)) throw new Error('exposure')
+    await this.exposed(session, current.destination)
     if (
       current.key !== session.destinationKey ||
       current.proof !== session.proof ||
       (session.wasPrivate && current.destination === 'unknown' && session.state.grants.verifyRemote)
     ) {
-      session.state.grants.privateSources = []
-      session.state.destination = current.destination
+      this.invalidate(session, current.destination)
       throw new Error('access-changed')
     }
+    await this.checkKey(session, generation)
   }
   private async destination(session: Session) {
-    const lookup = this.accounts.destination?.bind(this.accounts)
     const { generation } = session
     const { signal } = (session.remote ??= new AbortController())
     return destinationScope(
       session.path,
-      session.state.grants.verifyRemote && lookup
+      session.state.grants.verifyRemote
         ? async (repo) => {
             await this.authorized(session, generation)
             signal.throwIfAborted()
             if (!session.state.grants.verifyRemote) throw new Error('access-changed')
-            return lookup(session.account, repo, signal)
+            return this.accounts.destination(session.account, repo, signal)
           }
         : undefined,
     )
   }
-  private async round(session: Session, generation: string) {
+  private async round(session: Session, generation: string, signal: AbortSignal) {
     const { state, account } = session
     const authorize = () => this.authorized(session, generation)
     await authorize()
     const destination = await this.destination(session)
     await authorize()
-    if (this.exposed(session, destination.destination)) return
+    await this.exposed(session, destination.destination)
+    await authorize()
     state.destination = destination.destination
     if (session.destinationKey !== destination.key || session.proof !== destination.proof) {
       if (destination.destination !== 'unknown' || session.destinationKey !== destination.key)
         session.proof = destination.proof
       state.grants.privateSources = []
-      session.observations = Object.fromEntries(
-        Object.entries(session.observations).filter(
-          ([url, value]) =>
-            value.visibility === 'public' && session.archiveDue?.targets.includes(url),
-        ),
-      )
+      session.observations = {}
+      session.unsaved = undefined
       session.destinationKey = destination.key
     }
     const checkDestination = async () => {
       await authorize()
-      if ((await destinationScope(session.path)).key !== destination.key)
-        throw new Error('access-changed')
+      await this.checkKey(session, generation)
+      signal.throwIfAborted()
     }
     const archive = async () => {
       const due = session.archiveDue
@@ -653,9 +799,11 @@ export class RecordsSync {
       blocked(state, 'archive-blocked')
       return
     }
-    if (session.archiveDue) {
+    // If access changed, let the normal sync fetch fresh facts before retrying the original task.
+    const recheck = session.archiveDue?.targets.some((url) => !session.observations[url])
+    if (session.archiveDue && !recheck) {
       const saved = await archive().catch((error) => {
-        if (session.archivePlan) throw error
+        if (session.archivePlan || session.generation !== generation) throw error
         archiveWaiting = true
         return undefined
       })
@@ -674,78 +822,103 @@ export class RecordsSync {
         return {
           scope: generation,
           read: grants.read,
-          write: grants.managed && grants.write && !archiveWaiting,
+          write: grants.managed && grants.write && !archiveWaiting && !recheck,
           commit: grants.commit,
           destination: destination.destination,
           privateSources: new Set(grants.privateSources.map((item) => item.toLowerCase())),
           firstSave: !session.confirmed,
-          verified(_projectId, url, entry) {
+          verified(projectId, url, entry) {
             const saved = session.observations[url]
-            if (saved && isDeepStrictEqual(saved.entry, entry)) return saved.visibility
+            if (!saved) return
+            if (isDeepStrictEqual(saved.entry, entry)) return saved.visibility
+            const retained = saved.retained?.find(([id]) => id === projectId)
+            if (retained && isDeepStrictEqual(retained[1], entry)) return saved.visibility
           },
         }
       },
       check: (inputs, changes, applied) => checkSyncFiles(session, inputs, changes, applied),
+      signal,
+      beforeWrite: async () => {
+        await checkDestination()
+        if (state.grants.privateSources.length && destination.destination === 'private')
+          await this.validateRemote(session, generation)
+        await checkDestination()
+      },
       apply: async (head, expected, changes, branch, verified) => {
         await checkDestination()
-        if (session.generation !== generation) throw new Error('access-changed')
-        if (state.grants.privateSources.length && destination.destination === 'private') {
-          const current = await this.destination(session)
-          await checkDestination()
-          if (this.exposed(session, current.destination)) throw new Error('exposure')
-          if (
-            !current.proof ||
-            current.proof !== destination.proof ||
-            current.key !== destination.key
-          ) {
-            state.grants.privateSources = []
-            state.destination = current.destination
-            throw new Error('access-changed')
-          }
-        }
         state.stage = 'saving'
         for (const url of changes.flatMap((change) => change.targets)) {
           const observation = verified.get(url) ?? session.observations[url]
-          if (observation?.visibility === 'public') publicResults[url] = observation
+          if (observation?.visibility === 'public' && observation.entry.state === 'merged')
+            publicResults[url] = observation
         }
         session.pending = {
+          id: randomUUID(),
           head,
           branch,
           commit: expected,
           changes,
-          publicResults: state.grants.archive ? publicResults : undefined,
+          publicResults:
+            state.grants.archive && Object.keys(publicResults).length ? publicResults : undefined,
         }
         this.save(session)
-        await applySyncFiles(session, changes, checkDestination)
+        await applySyncFiles(session, changes, checkDestination, signal)
       },
       complete: async (changes, verified, saved) => {
-        for (const [url, value] of verified) session.observations[url] = value
+        if (!signal.aborted) {
+          for (const [url, value] of verified) session.observations[url] = value
+        }
         if (changes.length) {
           const branch = session.pending?.branch
-          session.confirmed = true
-          session.pending = undefined
           changed = changes.reduce((count, item) => count + item.targets.length, 0)
           commit = saved
-          if (saved && branch && state.grants.archive && session.generation === generation)
+          if (
+            saved &&
+            branch &&
+            state.grants.archive &&
+            Object.keys(publicResults).length &&
+            session.generation === generation
+          )
             session.archiveDue = {
               revision: saved,
               branch,
               targets: Object.keys(publicResults),
             }
         }
-        this.save(session)
       },
     }
     let prior: SnapshotPreview | undefined
     const result = await syncSnapshots({
+      signal,
       background: !session.manual,
       store: gitSnapshotStore(host),
+      retry: {
+        read: (current) => {
+          const cached = session.unsaved
+          return new Map(
+            cached && cached.baseline === baseline(current) ? Object.entries(cached.results) : [],
+          )
+        },
+        remember: (current, verified) => {
+          if (session.generation !== generation) throw new Error('access-changed')
+          session.unsaved = { baseline: baseline(current), results: Object.fromEntries(verified) }
+          this.save(session)
+        },
+      },
       client: {
         fetch: async (targets) => {
           await authorize()
-          const values = await this.accounts.readBatch(account, targets)
+          const values = await this.accounts.readBatch(
+            account,
+            targets,
+            session.manual ? true : 'automatic',
+            signal,
+          )
           if (!values) throw new Error('sign-in')
           await authorize()
+          // A preview can be cancelled or interrupted before complete() installs fresh evidence.
+          // Retire only the targets we rechecked, including any that lost access.
+          for (const url of targets) delete session.observations[url]
           state.checked = (state.checked ?? 0) + values.length
           for (const item of values)
             if (!item.ok && item.error.retryAt)
@@ -777,6 +950,7 @@ export class RecordsSync {
       },
     })
     if (session.generation !== generation) return
+    if (result.status !== 'stale' && result.status !== 'blocked') session.unsaved = undefined
     const summary: import('../shared/sync').SyncSummary = {
       at: Date.now(),
       checked: state.checked ?? 0,
@@ -784,7 +958,11 @@ export class RecordsSync {
       commit,
     }
     if (session.manual && result.status !== 'cancelled') state.latestManual = summary
-    if (changed) state.latestChange = summary
+    if (result.status === 'saved') {
+      session.confirmed = true
+      session.pending = undefined
+      state.latestChange = summary
+    }
     state.pending = 0
     state.stage = 'idle'
     state.problems = [...result.problems]
@@ -792,52 +970,52 @@ export class RecordsSync {
       blocked(state, 'archive-blocked')
       return
     }
-    if (session.archiveDue) {
+    if (session.archiveDue && (result.status === 'unchanged' || result.status === 'saved')) {
       try {
-        summary.archiveCommit = await archive()
-      } catch {
-        blocked(state, 'archive-blocked')
+        const saved = await archive()
+        if (saved) {
+          summary.archiveCommit = saved
+          state.latestChange = summary
+        }
+      } catch (error) {
+        if (generation === session.generation) archiveBlocked(state, error)
         return
       }
       state.stage = 'idle'
     }
-    for (const problem of state.problems)
-      if (problem.url && problem.reason !== 'local-only') delete session.observations[problem.url]
     session.next = period(session)
     if (result.status === 'stale' || result.status === 'blocked') blocked(state, 'conflict')
-    const temporary = result.problems.some(({ reason }) =>
-      ['network_error', 'timeout', 'rate_limited'].includes(reason),
+    if (state.stage !== 'idle' || result.status === 'cancelled') return
+    const limited = result.problems.some(({ reason }) => reason === 'rate_limited')
+    const network = result.problems.some(
+      ({ reason }) => reason === 'network_error' || reason === 'timeout',
     )
-    if (!temporary) session.attempts = 0
-    if (state.stage === 'idle' && !session.manual && temporary && !state.retryAt) {
-      const delay = [5, 15, 30, 60, 300][session.attempts++]
-      if (delay) state.retryAt = Date.now() + delay * 1000
-      else {
-        blocked(state, result.problems[0].reason)
-        session.next = undefined
+    const deadline = (state.retryAt ?? 0) > Date.now()
+    if (!deadline && !limited && !network) session.attempts = 0
+    if (!deadline && !limited && (!network || session.manual)) {
+      if (session.next && result.problems.some(({ reason }) => reason === 'budget_deferred')) {
+        state.stage = 'waiting'
+        state.pending = 1
       }
+      return
     }
-    if (state.retryAt && state.retryAt > Date.now()) {
-      state.stage = 'waiting'
-      state.pending = 1
-      session.next = state.grants.frequency === 'off' ? undefined : state.retryAt
+
+    const delays = [5, 15, 30, 60, 300]
+    // A secondary limit without a deadline requires at least a minute of backoff.
+    if (limited && !deadline) state.retryAt = Date.now() + 60000 * 2 ** session.attempts
+    state.pending = 1
+    if (session.attempts >= delays.length) {
+      state.stage = 'blocked'
+      session.next = undefined
+      return
     }
-    this.pace(session)
-  }
-  private pace(session: Session) {
-    if (!session.next) return
-    const { account } = session
-    const demand = [...this.sessions.values()].reduce(
-      (sum, other) =>
-        sum +
-        (other.account === account && other.state.grants.frequency !== 'off'
-          ? Math.max(1, Math.ceil((other.state.checked ?? 0) / 50)) * 50
-          : 0),
-      0,
-    )
-    session.next = Math.max(
-      session.next,
-      Date.now() + (this.accounts.backgroundDelay?.(account, demand) ?? 0),
-    )
+    state.stage = 'waiting'
+    session.next =
+      state.grants.frequency === 'off'
+        ? undefined
+        : (state.retryAt ?? 0) > Date.now()
+          ? state.retryAt
+          : Date.now() + delays[session.attempts] * 1000
+    session.attempts++
   }
 }

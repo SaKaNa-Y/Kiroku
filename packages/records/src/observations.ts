@@ -5,6 +5,8 @@ export type Visibility = NonNullable<SyncData['visibility']>
 export interface Observation {
   entry: SnapshotEntry
   visibility: Visibility
+  /** Exact snapshots retained for unchanged merge facts in each project. */
+  retained?: [string, SnapshotEntry][]
 }
 
 export function observation(url: string, result: SyncResult): Observation | undefined {
@@ -24,7 +26,7 @@ function time(value?: string) {
   return value ? Date.parse(value) : undefined
 }
 
-function sameFacts(a: SnapshotEntry, b: SnapshotEntry) {
+export function sameFacts(a: SnapshotEntry, b: SnapshotEntry) {
   return (
     a.state === b.state &&
     a.isDraft === b.isDraft &&

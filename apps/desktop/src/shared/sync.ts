@@ -36,9 +36,10 @@ export const syncGrants = z
 export type SyncGrants = z.infer<typeof syncGrants>
 export const syncRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), viewId }),
-  z.strictObject({ action: z.literal('start'), viewId }),
   z.strictObject({ action: z.literal('archive'), viewId }),
+  z.strictObject({ action: z.literal('start'), viewId }),
   z.strictObject({ action: z.literal('retry'), viewId }),
+  z.strictObject({ action: z.literal('dismiss'), viewId, plan: z.uuidv4() }),
   z.strictObject({ action: z.literal('configure'), viewId, grants: syncGrants }),
   z.strictObject({ action: z.literal('confirm'), viewId, preview }),
   z.strictObject({ action: z.literal('cancel'), viewId, preview }),
@@ -58,12 +59,14 @@ export interface SyncState {
   folder: string
   stage: 'idle' | 'checking' | 'saving' | 'preview' | 'blocked' | 'failed' | 'waiting'
   pending: number
+  dismissible?: string
   checked?: number
   retryAt?: number
+  retryScheduled?: boolean
   latestManual?: SyncSummary
   latestChange?: SyncSummary
-  evaluated?: boolean
   canArchive?: boolean
+  archiveResult?: 'noArchive' | 'needMerge'
   preview?: {
     id: string
     revised?: boolean
@@ -76,6 +79,7 @@ export interface SyncState {
       revised?: boolean
     }[]
   }
+  archiveNotes?: { path: string; reason: 'revision' | 'cases' | 'snapshot'; cases?: string[] }[]
   reminders?: {
     projectId: string
     uuid: string
@@ -85,5 +89,6 @@ export interface SyncState {
     closed: boolean
   }[]
   problems?: { reason: string; url?: string; projectId?: string }[]
+  exposure?: null | { files: number; history: number; paths: string[] }
   destination?: 'public' | 'private' | 'no-remote' | 'unknown'
 }

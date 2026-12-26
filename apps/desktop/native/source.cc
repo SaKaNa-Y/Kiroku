@@ -12,6 +12,7 @@
 #include <optional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -46,7 +47,7 @@ struct Publication {
   }
 
   static bool matches(int parent, const char* name, const std::string& id,
-                      const std::string& expected) {
+                      std::string_view expected) {
     struct stat info;
     if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) < 0 ||
         !S_ISREG(info.st_mode) || (info.st_mode & 0111) || identity(info) != id || info.st_nlink != 1)
@@ -97,15 +98,26 @@ struct Publication {
     std::string staged;
     if (after) {
       Descriptor out{openat(stage.fd, slot, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)};
-      if (out.fd < 0 || fstat(out.fd, &info) < 0) return false;
+      if (out.fd < 0 || fstat(out.fd, &info) < 0) {
+        cleanup();
+        return false;
+      }
       staged = identity(info);
       size_t offset = 0;
+      // Before the swap only discard the exact prefix we wrote to our own inode.
+      auto discard = [&]() {
+        if (matches(stage.fd, slot, staged, std::string_view(*after).substr(0, offset)))
+          unlinkat(stage.fd, slot, 0);
+        cleanup();
+        return false;
+      };
       while (offset < after->size()) {
         auto n = write(out.fd, after->data() + offset, after->size() - offset);
-        if (n <= 0) return false;
+        if (n <= 0) return discard();
         offset += n;
       }
-      if (fsync(out.fd) < 0 || !matches(stage.fd, slot, staged, *after)) return false;
+      if (fsync(out.fd) < 0) return discard();
+      if (!matches(stage.fd, slot, staged, *after)) return false;
     }
     if ((before && !matches(parent, dest, original, *before)) ||
         (after ? renameatx_np(stage.fd, slot, parent, dest, before ? RENAME_SWAP : RENAME_EXCL)

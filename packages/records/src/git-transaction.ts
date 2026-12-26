@@ -12,6 +12,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { join } from 'node:path'
+import { decodeGitBlob } from '#src/git-source'
 import { validProjectPath } from '#src/declaration'
 
 export type Change = { path: string; before: string | null; after: string | null }
@@ -111,9 +112,10 @@ interface Batch {
   base: { head: string; branch: string }
   changes: readonly BatchChange[]
   // The host owns working files, durable recovery and authorization checks.
-  archive?: boolean
+  archive?: readonly { from: string; to: string }[]
   commit?: boolean
-  prepare(commit?: string): Promise<void>
+  signal?: AbortSignal
+  prepare(commit: string | undefined, originals: ReadonlyMap<string, string>): Promise<void>
   verify(): Promise<void>
 }
 
@@ -123,7 +125,8 @@ export async function commitSnapshots({
   changes,
   prepare,
   verify,
-  archive = false,
+  archive,
+  signal,
   commit: shouldCommit = true,
 }: Batch) {
   if (!changes.length) return
@@ -159,7 +162,26 @@ export async function commitSnapshots({
         .split('\0')
         .filter(Boolean)
     const occupied = new Set([...(await paths(next)), ...(await paths(candidate))])
+    if (archive) {
+      const roots = archive.flatMap(({ from, to }) => [fold(from), fold(to)])
+      const staged = await next([
+        'diff-index',
+        '--cached',
+        '--name-only',
+        '--no-renames',
+        '-z',
+        base.head,
+      ])
+      for (const path of new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+        .decode(staged)
+        .split('\0')) {
+        const key = fold(path)
+        if (roots.some((root) => key === root || key.startsWith(root + '/')))
+          throw new Error('An archive directory has pending Git edits.')
+      }
+    }
     const seen = new Set<string>()
+    const originals = new Map<string, string>()
     let entries = ''
     for (const { path, before, after } of changes) {
       const key = fold(path)
@@ -179,19 +201,24 @@ export async function commitSnapshots({
       )
         throw new Error('Invalid sync output.')
       seen.add(key)
-      const old =
-        before === null
-          ? ''
-          : '100644 ' +
-            (await git(['hash-object', '--stdin'], before)).toString().trim() +
-            ' 0\t' +
-            path +
-            '\0'
-      for (const read of [candidate, next]) {
-        if (!(await read(['ls-files', '--stage', '-z', '--', path])).equals(Buffer.from(old)))
+      const args = ['ls-files', '--stage', '-z', '--', path]
+      const committed = await candidate(args)
+      // Compare raw entries first so a staged BOM-only edit still blocks the save.
+      if (!committed.equals(await next(args))) throw new Error('A sync output changed in Git.')
+      if (before === null) {
+        if (committed.length) throw new Error('A sync output changed in Git.')
+      } else {
+        const [, blob] = committed.toString().split(' ', 2)
+        if (!committed.equals(Buffer.from('100644 ' + blob + ' 0\t' + path + '\0')))
           throw new Error('A sync output changed in Git.')
+        const bytes = await git(['cat-file', 'blob', blob])
+        if (archive ? !bytes.equals(Buffer.from(before)) : decodeGitBlob(bytes) !== before)
+          throw new Error('A sync output changed in Git.')
+        // Parsing consumes a leading BOM. The host needs every validated UTF-8 byte.
+        if (!archive) originals.set(path, bytes.toString('utf8'))
       }
       if (!shouldCommit) continue
+      signal?.throwIfAborted()
       const oid =
         after === null
           ? '0'.repeat(base.head.length)
@@ -200,14 +227,16 @@ export async function commitSnapshots({
     }
     if (!shouldCommit) {
       await checkBase()
-      await prepare()
+      await prepare(undefined, originals)
       await verify()
       await checkBase()
       return
     }
     for (const update of [candidate, next])
       await update(['update-index', '-z', '--index-info'], entries)
+    signal?.throwIfAborted()
     const tree = (await candidate(['write-tree'])).toString().trim()
+    signal?.throwIfAborted()
     const commit = (
       await git([
         'commit-tree',
@@ -224,11 +253,12 @@ export async function commitSnapshots({
       .trim()
     await writeFile(lock, await readFile(nextIndex))
     await checkBase()
-    await prepare(commit)
+    await prepare(commit, originals)
     await checkBase()
     if (!(await readFile(index)).equals(original)) throw new Error('The Git index changed.')
     await verify()
     await checkBase()
+    signal?.throwIfAborted()
     await git(['update-ref', '--no-deref', base.branch, commit, base.head])
     await rename(lock, index)
     locked = false

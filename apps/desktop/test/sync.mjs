@@ -254,6 +254,9 @@ export function registerSync(fixture) {
           assert.equal(git('status', '--porcelain'), initial)
           return
         }
+        await page
+          .getByText('记录仍处于活跃状态。请选择验收用例，并在合并提交上逐项验证通过。')
+          .waitFor()
         assert.equal(await saved.getAttribute('title'), git('rev-parse', 'HEAD'))
         assert.equal((await lookups()).length, 2)
         assert.equal(git('rev-list', '--count', 'HEAD'), '2')

@@ -12,7 +12,9 @@ function conflict(): never {
 }
 
 function entries(buffer: Buffer) {
-  const lines = new TextDecoder('utf-8', { fatal: true }).decode(buffer).split('\0')
+  const lines = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+    .decode(buffer)
+    .split('\0')
   if (lines.pop() !== '') conflict()
   return lines
 }
@@ -46,7 +48,9 @@ export async function inspectSnapshotBatch(
     conflict()
   if (branch !== live.branch || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) conflict()
   const committed = commit !== undefined && live.head === commit
-  if ((!committed && live.head !== head) || commit === head || !changes.length) conflict()
+  if (commit === head || !changes.length) conflict()
+  const advanced = !committed && live.head !== head
+  if (advanced) await git(['merge-base', '--is-ancestor', head, live.head])
   const source = await gitSource(git, head, 'Records')
   const collection = await readCollection(source, { expectedSourceId: sourceId })
   const inputs = new Map([['records.json', collection.manifestDigest]])
@@ -91,6 +95,20 @@ export async function inspectSnapshotBatch(
     }
   }
 
+  if (advanced) {
+    // A later edit and revert can hide a completed save. Check the intervening history.
+    const touched = await git([
+      'rev-list',
+      '-1',
+      '--full-history',
+      head + '..' + live.head,
+      '--',
+      ...inputs.keys(),
+      ...expected.keys(),
+    ])
+    if (touched.length) conflict()
+  }
+
   async function verify() {
     await checkIndex(root)
     const remaining = new Map(expected)
@@ -119,7 +137,7 @@ export async function inspectSnapshotBatch(
     await checkIndex(root)
   }
   await verify()
-  return { committed, inputs, verify }
+  return { committed, advanced, inputs, verify }
 }
 
 export async function inspectArchive(

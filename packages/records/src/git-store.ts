@@ -25,6 +25,9 @@ export interface GitHost {
     changes: readonly SnapshotChange[],
     applied: boolean,
   ): Promise<void>
+  // Recheck before the transaction can persist even an unreachable Git object.
+  signal?: AbortSignal
+  beforeWrite?(): Promise<void>
   // Persist the recovery plan before applying any working file.
   apply(
     head: string,
@@ -57,18 +60,19 @@ async function baseline(host: GitHost, head: string) {
   const collection = await readCollection(source, { expectedSourceId: host.sourceId })
   const files = await readSnapshotFiles(source, collection.projects)
   const inputs = new Map([['records.json', collection.manifestDigest]])
-  const introductions = new Set<string>()
-  const existing = new Map<string, string | null>()
-  const owners = new Map<string, string>()
-  for (const project of collection.projects) {
-    const { projectId, path } = project
-    if ((await optional(source, path, 'ABOUT.md')) !== null) introductions.add(projectId)
-    owners.set(path + '/README.md', projectId)
-    existing.set(path + '/README.md', await optional(source, path, 'README.md'))
-  }
-  existing.set('README.md', await optional(source, '', 'README.md'))
   for (const file of collection.files.values()) inputs.set(file.path, file.digest)
-  function overviews(changes: readonly SnapshotChange[]) {
+  // Optional output conflicts must not prevent authorized GitHub reads.
+  async function overviews(changes: readonly SnapshotChange[]) {
+    const introductions = new Set<string>()
+    const existing = new Map<string, string | null>()
+    const owners = new Map<string, string>()
+    for (const project of collection.projects) {
+      const { projectId, path } = project
+      if ((await optional(source, path, 'ABOUT.md')) !== null) introductions.add(projectId)
+      owners.set(path + '/README.md', projectId)
+      existing.set(path + '/README.md', await optional(source, path, 'README.md'))
+    }
+    existing.set('README.md', await optional(source, '', 'README.md'))
     const next = new Map(files)
     for (const change of changes) next.set(change.projectId, change.after)
     const result: SnapshotChange[] = []
@@ -139,23 +143,33 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
         return true
       }
       if (!access.write) return false
-      const outputs = [...changes, ...data.overviews(changes)]
+      const planned = [...changes, ...(await data.overviews(changes))]
+      let outputs: SnapshotChange[] = []
       const verify = async (applied: boolean) => {
         await host.check(data.inputs, outputs, applied)
         const live = await repository(host.root)
         if (live.head !== base.head || live.branch !== base.branch) throw new Error('conflict')
         await check(revision)
       }
-      const prepare = async (commit?: string) => {
+      const prepare = async (
+        commit: string | undefined,
+        originals: ReadonlyMap<string, string>,
+      ) => {
+        outputs = planned.map((change) => ({
+          ...change,
+          before: originals.get(change.path) ?? null,
+        }))
         await verify(false)
         await host.apply(base.head, commit, outputs, base.branch, verified)
       }
+      await host.beforeWrite?.()
       const commit = await commitSnapshots({
         root: host.root,
         base,
-        changes: outputs,
+        changes: planned,
         prepare,
         verify: () => verify(true),
+        signal: host.signal,
         commit: access.commit,
       })
       await host.complete(outputs, verified, commit)
@@ -210,3 +224,29 @@ export async function destinationScope(root: string, lookup?: Lookup) {
 export { repository as archiveBase } from '#src/git-transaction'
 export { inspectSnapshotBatch, inspectArchive } from '#src/git-recovery'
 export { archiveVerified } from '#src/git-archive'
+
+// Report candidate paths only. A local ref cannot establish what another reader copied.
+export async function exposureReport(root: string) {
+  await repository(root, 'read')
+  const git = recordsGit(root)
+  const candidates = (data: Buffer) =>
+    new Set(
+      data
+        .toString()
+        .split('\0')
+        .filter((path) =>
+          /(?:^|\/)(?:github-status\.json|record\.md|README\.md|RELATIONSHIPS\.md)$/i.test(path),
+        ),
+    )
+  const files = candidates(
+    await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard']),
+  )
+  const history = candidates(
+    await git(['log', '--all', '-200', '--format=', '--name-only', '-z', '--no-renames']),
+  )
+  return {
+    files: files.size,
+    history: history.size,
+    paths: [...new Set([...files, ...history])].slice(0, 20),
+  }
+}
