@@ -1,3 +1,4 @@
+import { planNextSync } from '#src/sync-retry'
 import { createHash } from 'node:crypto'
 import { gitSnapshotStore, type GitHost } from '#src/git-store'
 import { SyncBusyError } from '#src/git-transaction'
@@ -13,6 +14,8 @@ interface RetryCache {
   results: Record<string, Observation>
 }
 export interface RoundOptions extends Omit<SnapshotOptions, 'store' | 'retry'> {
+  attempts?: number
+  retryDelays?: readonly number[]
   host: GitHost
   cache?: { read(): RetryCache | undefined; write(cache: RetryCache | undefined): void }
   /** Hosts with a separate filesystem boundary can supply their store here. */
@@ -32,6 +35,14 @@ export type RoundResult = Awaited<ReturnType<typeof runSync>>
 /** Run one authorized round without a timer. The host owns grants and journals each write. */
 export async function runSync(options: RoundOptions) {
   const { host, cache, signal, archive, store = gitSnapshotStore } = options
+  let retryAt: number | undefined
+  const guidance = (problems: readonly { reason: string }[]) =>
+    planNextSync(problems, {
+      attempts: options.attempts ?? 0,
+      manual: true,
+      retryAt,
+      retryDelays: options.retryDelays,
+    }).retry
   const commits: SyncCommit[] = []
   const record = (type: SyncCommit['type'], sha: string) => {
     const commit = { type, sha }
@@ -43,6 +54,15 @@ export async function runSync(options: RoundOptions) {
     signal?.throwIfAborted()
     const result = await syncSnapshots({
       ...options,
+      client: {
+        async fetch(targets, request) {
+          const results = await options.client.fetch(targets, request)
+          for (const item of results)
+            if (!item.ok && item.error.retryAt)
+              retryAt = Math.max(retryAt ?? 0, item.error.retryAt.getTime())
+          return results
+        },
+      },
       store: store({
         ...host,
         caller: signal,
@@ -68,7 +88,8 @@ export async function runSync(options: RoundOptions) {
         },
       },
     })
-    if (result.status === 'blocked' || result.status === 'stale') return { ...result, commits }
+    if (result.status === 'blocked' || result.status === 'stale')
+      return { ...result, commits, retry: guidance(result.problems), retryAt }
     cache?.write(undefined)
     if (result.status === 'cancelled') return { ...cancelled(), problems: result.problems }
     if (archive) {
@@ -76,12 +97,13 @@ export async function runSync(options: RoundOptions) {
       const sha = await archive(signal)
       if (sha) record('archive', sha)
     }
-    return { ...result, commits }
+    return { ...result, commits, retry: guidance(result.problems), retryAt }
   } catch (error) {
     if (error instanceof SyncBusyError)
       return {
         status: 'busy',
         retryable: true,
+        retry: guidance([{ reason: 'sync-busy' }]),
         commits,
         problems: [{ reason: 'sync-busy' }],
       } as const
