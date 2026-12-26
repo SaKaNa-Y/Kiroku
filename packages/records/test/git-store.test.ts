@@ -1,0 +1,237 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createGitHubSync } from '@kiroku/github-sync'
+import { gitSnapshotStore, type GitHost } from '@kiroku/records/git'
+import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
+
+async function fixture(t: TestContext) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-round-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim()
+  git('init', '-q')
+  git('config', 'user.name', 'Calendar')
+  git('config', 'user.email', 'calendar@example.test')
+  const write = (path: string, text: string) => writeFile(join(root, path), text)
+  const url = 'https://github.com/example/calendar/pull/1'
+  await write(
+    'records.json',
+    JSON.stringify({
+      type: 'records',
+      schemaVersion: 1,
+      id: 'sample',
+      projects: [{ id: 'app', path: 'calendar' }],
+    }),
+  )
+  for (const [index, role] of ['fix', 'reference', 'reproduction'].entries()) {
+    const dir = 'calendar/findings/00' + (index + 1) + '-cost'
+    await mkdir(join(root, dir), { recursive: true })
+    await write(
+      dir + '/record.md',
+      [
+        '# Cost',
+        '## Current summary',
+        '- **ID** `' + crypto.randomUUID() + '`',
+        '- **Assessment** `confirmed` Cost.',
+        '- **Delivery** `' + role + '` `external` [Change](' + url + ').',
+      ].join('\n'),
+    )
+  }
+  git('add', '.')
+  git('commit', '-qm', 'initial')
+  await write('note', 'stage')
+  git('add', 'note')
+  await write('note', 'draft')
+  const date = '2026-04-07T09:08:07Z'
+  const state = { calls: 0, scope: 'device', write: true, commit: true }
+  const client = createGitHubSync({
+    provider: {
+      async request() {
+        state.calls++
+        return {
+          status: 200,
+          headers: new Headers(),
+          data: {
+            data: {
+              t0: {
+                visibility: 'PUBLIC',
+                target: {
+                  __typename: 'PullRequest',
+                  url,
+                  number: 1,
+                  state: 'MERGED',
+                  title: 'Cost',
+                  updatedAt: date,
+                  isDraft: false,
+                  closedAt: date,
+                  mergedAt: date,
+                  mergeCommit: { oid: 'a'.repeat(40) },
+                },
+              },
+            },
+          },
+        }
+      },
+    },
+  })
+  let firstSave = true
+  const host: GitHost = {
+    root,
+    sourceId: 'sample',
+    async access() {
+      return {
+        scope: state.scope,
+        read: true,
+        write: state.write,
+        commit: state.commit,
+        firstSave,
+        destination: 'public',
+        privateSources: new Set(),
+        verified: () => undefined,
+      }
+    },
+    async check(inputs, changes, applied) {
+      assert.equal(inputs.size, 4)
+      for (const change of changes) {
+        const text = await readFile(join(root, change.path), 'utf8').catch(() => null)
+        assert.equal(text, applied ? change.after : change.before)
+      }
+    },
+    async apply(_, commit, changes) {
+      assert.equal(!!commit, state.commit)
+      for (const change of changes) await write(change.path, change.after!)
+    },
+    async complete(changes) {
+      if (changes.length) firstSave = false
+    },
+  }
+  const run = (confirm: (preview: SnapshotPreview) => Promise<boolean>) =>
+    syncSnapshots({ client, store: gitSnapshotStore(host), confirm })
+  return { root, git, write, run, state }
+}
+
+test('review one shared merge, commit both overviews and reopen offline', async (t) => {
+  const { root, git, write, run, state } = await fixture(t)
+  const initial = git('status', '--porcelain')
+  await write('.git/MERGE_HEAD', git('rev-parse', 'HEAD'))
+  const paused = await run(async () => assert.fail('cannot save during merge'))
+  assert.equal(state.calls, 1)
+  assert.ok(paused.problems.some((item) => item.reason === 'write-blocked'))
+  assert.equal(git('status', '--porcelain'), initial)
+  await rm(join(root, '.git/MERGE_HEAD'))
+  assert.equal((await run(async () => false)).status, 'cancelled')
+  assert.equal(git('status', '--porcelain'), initial)
+  assert.equal(
+    (
+      await run(async () => {
+        state.scope = 'revoked'
+        return true
+      })
+    ).status,
+    'blocked',
+  )
+  assert.equal(git('status', '--porcelain'), initial)
+  state.scope = 'device'
+  await write('README.md', 'authored')
+  git('add', 'README.md')
+  await rm(join(root, 'README.md'))
+  for (state.commit of [false, true]) {
+    await assert.rejects(
+      run(async () => true),
+      /changed in Git/,
+    )
+    assert.equal(git('show', ':README.md'), 'authored')
+    await assert.rejects(readFile(join(root, 'README.md')), { code: 'ENOENT' })
+  }
+  git('update-index', '--force-remove', 'README.md')
+  state.calls = 0
+  const saved = await run(async ({ changes }) => {
+    assert.deepEqual(changes.map((c) => c.path).sort(), [
+      'README.md',
+      'calendar/README.md',
+      'calendar/github-status.json',
+    ])
+    return true
+  })
+  assert.equal(saved.status, 'saved')
+  assert.equal(state.calls, 1)
+  assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+  assert.equal(git('status', '--porcelain'), initial)
+  assert.equal(git('show', ':note'), 'stage')
+  assert.equal(await readFile(join(root, 'note'), 'utf8'), 'draft')
+  assert.equal(git('show', 'HEAD:calendar/README.md').split('merged at ').length - 1, 3)
+  assert.match(git('show', 'HEAD:README.md'), /1 merged/)
+  assert.equal((await run(async () => assert.fail('unexpected preview'))).status, 'unchanged')
+  assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+})
+
+test('keep authorized lookups available when a README alias blocks writes', async (t) => {
+  const { root, git, write, run, state } = await fixture(t)
+  await write('readme.md', 'authored')
+  git('add', 'readme.md')
+  git('commit', '-qm', 'add introduction', '--', 'readme.md')
+  const head = git('rev-parse', 'HEAD')
+  const index = git('ls-files', '--stage')
+  const status = git('status', '--porcelain')
+  state.write = false
+  const result = await run(async () => assert.fail('read only'))
+  assert.equal(state.calls, 1)
+  assert.ok(result.problems.some((item) => item.reason === 'write-blocked'))
+  state.write = true
+  await assert.rejects(
+    run(async () => true),
+    /conflict/,
+  )
+  assert.equal(state.calls, 2)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.equal(git('ls-files', '--stage'), index)
+  assert.equal(git('status', '--porcelain'), status)
+  assert.equal(await readFile(join(root, 'readme.md'), 'utf8'), 'authored')
+})
+
+test('review a revised overview once and save without a commit', async (t) => {
+  const { root, git, write, run, state } = await fixture(t)
+  state.commit = false
+  const path = 'calendar/findings/001-cost/record.md'
+  const previews: SnapshotPreview[] = []
+  let head = ''
+  let index: Buffer | undefined
+  const result = await run(async (preview) => {
+    previews.push(preview)
+    if (previews.length === 1) {
+      const record = await readFile(join(root, path), 'utf8')
+      await write(path, record.replace('# Cost', '# Revised'))
+      git('add', path)
+      git('commit', '-qm', 'rename record', '--', path)
+    } else {
+      await write('unrelated', 'other change')
+      git('add', 'unrelated')
+      git('commit', '-qm', 'unrelated', '--', 'unrelated')
+    }
+    head = git('rev-parse', 'HEAD')
+    index = await readFile(join(root, '.git/index'))
+    return true
+  })
+  assert.equal(result.status, 'saved')
+  assert.equal(state.calls, 1)
+  assert.equal(previews.length, 2)
+  const snapshot = (preview: SnapshotPreview) =>
+    preview.changes.find((item) => item.path === 'calendar/github-status.json')
+  assert.deepEqual(snapshot(previews[0]), snapshot(previews[1]))
+  const overview = await readFile(join(root, 'calendar/README.md'), 'utf8')
+  assert.match(overview, /Revised/)
+  assert.equal(
+    overview,
+    previews[1].changes.find((item) => item.path === 'calendar/README.md')?.after,
+  )
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.deepEqual(await readFile(join(root, '.git/index')), index)
+})

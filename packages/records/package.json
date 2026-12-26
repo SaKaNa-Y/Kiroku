@@ -8,6 +8,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./git": "./src/git-store.ts",
     "./sync": "./src/sync.ts",
     "./targets": "./src/targets.ts",
     "./report": "./src/report.ts"
