@@ -233,6 +233,7 @@ export function registerSync(fixture) {
               '\n## 2026-04-08' +
               proof,
           )
+          const firstArchive = git('rev-parse', 'HEAD')
           git('add', file)
           git('commit', '-qm', 'Record the retest', '--', file)
           await button('刷新集合').click()
@@ -241,8 +242,10 @@ export function registerSync(fixture) {
           await page
             .locator('.sync-summary')
             .last()
+            .locator('small')
+            .filter({ hasText: '归档提交' })
             .locator('code')
-            .filter({ hasNotText: git('rev-parse', 'HEAD~1').slice(0, 10) })
+            .filter({ hasNotText: firstArchive.slice(0, 10) })
             .first()
             .waitFor()
           assert.equal(git('rev-list', '--count', 'HEAD'), '5')
