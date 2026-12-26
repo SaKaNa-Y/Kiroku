@@ -290,3 +290,40 @@ it.each([true, false])(
     }
   },
 )
+
+it.each(['keep', 'remove', 'replace'])(
+  'checks the binding after a delayed 403 (%s)',
+  async (action) => {
+    const { accounts, fetch } = await fixture()
+    const { version } = await connect(accounts, classic)
+    let finish!: (response: Response) => void
+    fetch.mockClear().mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const pending = accounts.run({ action: 'recheck', version })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    if (action === 'remove')
+      expect(await accounts.run({ action: 'remove', version, confirmed: true })).toEqual({
+        kind: 'accounts',
+        accounts: [],
+      })
+    if (action === 'replace') await connect(accounts, fine)
+    finish(new Response(null, { status: 403 }))
+    expect(await pending).toEqual({ kind: action === 'keep' ? 'unavailable' : 'stale' })
+  },
+)
+
+it('connects, replaces and pauses session tokens without writing an account file', async () => {
+  const { accounts, api, restart, disk } = await fixture()
+  await connect(accounts, classic, false)
+  const { version } = await connect(accounts, fine, false)
+  api.status = 401
+  expect(await accounts.run({ action: 'recheck', version })).toMatchObject({
+    kind: 'accounts',
+    accounts: [{ state: 'paused', sessionOnly: true }],
+  })
+  await expect(disk()).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(await restart().run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [] })
+})

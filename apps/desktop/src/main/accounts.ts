@@ -146,7 +146,9 @@ export class Accounts {
   private async save(next: Binding, client?: Verified): Promise<AccountResult> {
     const id = next.info.id
     const rows = this.rows.filter((r) => r.info.id !== id).concat(next)
-    await this.persist(rows)
+    // Switching to session access must still erase a remembered binding.
+    if (!next.info.sessionOnly || this.rows.some((r) => r.info.id === id && !r.info.sessionOnly))
+      await this.persist(rows)
     this.rows = rows
     this.retire(id)
     if (client) this.clients.set(id, client)
@@ -348,7 +350,10 @@ export class Accounts {
         verified = await this.verify(row.info.login)
       }
     } catch (error) {
-      if (!isCredentialRejected(error)) return { kind: 'unavailable' }
+      if (!isCredentialRejected(error))
+        return this.exclusive(async () =>
+          this.rows.includes(row) ? { kind: 'unavailable' } : { kind: 'stale' },
+        )
     }
     return this.exclusive(async () => {
       if (!this.rows.includes(row)) return { kind: 'stale' }
