@@ -379,7 +379,7 @@ export class Accounts {
         verified = await verifyTokenAccount(unlocked.token)
         ciphertext = unlocked.ciphertext
       } else if (row.info.method === 'cli' && row.scopes) {
-        verified = await this.verify(row.info.login)
+        verified = await this.verify(row.info.login, true)
       }
     } catch (error) {
       const failure = verificationFailure(error)

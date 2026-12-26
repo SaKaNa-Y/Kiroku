@@ -66,7 +66,7 @@ it('pins the confirmed identity across restart and pauses a reassigned login', a
     kind: 'stale',
   })
   expect(verify).toHaveBeenCalledTimes(4)
-  expect(verify).toHaveBeenLastCalledWith('work')
+  expect(verify).toHaveBeenLastCalledWith('work', true)
   expect(await new Accounts(dir, verify).run({ action: 'list' })).toMatchObject({
     accounts: [{ id: 1, state: 'paused' }],
   })

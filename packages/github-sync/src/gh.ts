@@ -159,14 +159,20 @@ export function gh({
 /** Verify the selected GitHub.com login before returning a client pinned to that identity. */
 export async function verifyCliAccount(
   login: string,
+  restoring = false,
 ): Promise<
   Account & { provider: GitHubProvider; isPaused: () => boolean; recheck: () => Promise<void> }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, 'desktop').verifyAccount()
+  return cliClient('github.com', login, 'desktop', restoring).verifyAccount()
 }
 
-function cliClient(instance: string, user: string | undefined, mode: 'desktop' | 'standalone') {
+function cliClient(
+  instance: string,
+  user: string | undefined,
+  mode: 'desktop' | 'standalone',
+  restoring = false,
+) {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
   let cached: Credential | undefined
@@ -178,9 +184,25 @@ function cliClient(instance: string, user: string | undefined, mode: 'desktop' |
     const login = account?.login ?? user
     const env =
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
-    const token = await cliToken(host, login, env)
+    let token = await cliToken(host, login, env)
     if (rejected?.token === token) throw unauthorized()
-    const next = await verify(baseUrl, token, login, mode === 'desktop')
+    let next: Account
+    try {
+      next = await verify(baseUrl, token, login, mode === 'desktop')
+    } catch (error) {
+      // Only a real 401 on the bound login can spend the single recovery attempt.
+      if (
+        mode !== 'desktop' ||
+        (!account && !restoring) ||
+        rejected ||
+        !(error instanceof TokenRevokedError)
+      )
+        throw error
+      const replacement = await cliToken(host, login, env)
+      if (token === replacement) throw error
+      token = replacement
+      next = await verify(baseUrl, token, login)
+    }
     if (paused || rejected?.token === token) throw unauthorized()
     if (
       account &&

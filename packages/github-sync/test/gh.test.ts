@@ -480,3 +480,28 @@ test('shares a pending personal token read only while the credential is active',
     assert.ok(!result.ok && result.error.code === 'unauthorized')
   assert.equal(f.requests.length, 3)
 })
+
+for (const restore of [false, true]) {
+  test(
+    'recovers a rotated named CLI token once on ' + (restore ? 'restore' : 'recheck'),
+    async (t) => {
+      const f = fixture(t)
+      f.install('first')
+      const client = restore ? undefined : await verifyCliAccount('alice')
+      let calls = 0
+      t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+        calls++
+        if (calls === 1) {
+          f.install('second')
+          return new Response(null, { status: 401 })
+        }
+        assert.match(new Headers(init.headers).get('authorization') ?? '', / second$/)
+        return Response.json({ id: 7, login: 'alice' }, { headers: { 'x-oauth-scopes': f.scopes } })
+      })
+      if (client) await client.recheck()
+      else await verifyCliAccount('alice', true)
+      assert.equal(calls, 2)
+      assert.ok(f.calls().every((call) => call === 'auth token --hostname github.com --user alice'))
+    },
+  )
+}
