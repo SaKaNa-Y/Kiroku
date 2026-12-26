@@ -472,7 +472,9 @@ export function Reader({
             {history.visits.length > 0 && (
               <HistoryMenu current={visit} records={items} history={history} go={go} />
             )}
-            {view && selected && <PinButton view={view} record={selected} projectId={projectId} />}
+            {view && reading && selected && (
+              <PinButton view={view} record={selected} projectId={projectId} />
+            )}
             <span className="toolbar-path" title={projectPath}>
               {projectPath}
             </span>
