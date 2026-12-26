@@ -16,6 +16,81 @@
   "watchRetry": "Retry auto-refresh",
   "refreshNow": "Refresh now",
 
+  "preferences": {
+    "attempted": "Your previous settings are still in use. Retry to switch to “{{value}}”.",
+    "warning": "Settings, needs attention",
+    "retry": "Try again",
+    "check": "Check again",
+    "again": "Still unavailable. Resolve the problem and try again.",
+    "reset": "Reset preferences",
+    "confirm": "Reset language and appearance?",
+    "scope": "Both will follow your system. Your records, collection connections and window layout will stay unchanged.",
+    "repair": {
+      "title": "Could not reset preferences",
+      "description": "The damaged file is unchanged. Try again to reset language and appearance."
+    },
+    "damaged": {
+      "title": "Preferences couldn’t be read",
+      "description": "Kiroku is using system defaults. The original file is unchanged. Retry or reset language and appearance."
+    },
+    "newer": {
+      "title": "These preferences need a newer Kiroku",
+      "description": "Update Kiroku, then check again. Your saved preferences are protected."
+    },
+    "denied": {
+      "title": "Access to preferences is blocked",
+      "description": "Restore file access, then try again. Kiroku is using system defaults for now."
+    },
+    "write": {
+      "title": "Couldn’t save preferences",
+      "description": "Your previous language and appearance are still in use. Try again to apply the change."
+    }
+  },
+  "diagnostics": {
+    "title": "Diagnostics",
+    "previewTitle": "Copy preview",
+    "previewHint": "Only the text below will be copied. Nothing is sent automatically.",
+    "changed": "History changed",
+    "refresh": "Refresh preview",
+    "hint": "Only warnings and errors from this session. History disappears when you quit.",
+    "session": "This session",
+    "clear": "Clear history",
+    "failed": "Couldn’t update history.",
+    "empty": "No warnings or errors in history",
+    "active": "A problem in Settings still needs attention.",
+    "preview": "Preview to copy",
+    "stages": {
+      "preferences": "Settings",
+      "connections": "Collections",
+      "import": "Import",
+      "refresh": "Refresh",
+      "watch": "Auto-refresh",
+      "cache": "Cache",
+      "record": "Records",
+      "evidence": "Evidence",
+      "link": "Web links"
+    },
+    "events": {
+      "DAMAGED_PREFERENCES": "Preferences couldn’t be read",
+      "PREFERENCES_DENIED": "Access to preferences is blocked",
+      "NEWER_PREFERENCES": "Newer version required",
+      "SAVE_FAILED": "Couldn’t save preferences",
+      "CONNECTION_FAILED": "Couldn’t update collections",
+      "IMPORT_FAILED": "Couldn’t open collection",
+      "IMPORT_WARNING": "Import completed with warnings",
+      "REFRESH_FAILED": "Couldn’t refresh collection",
+      "SOURCE_REVOKED": "Locate the collection to restore access",
+      "WATCH_FAILED": "Auto-refresh unavailable",
+      "CACHE_REBUILT": "Cache rebuilt",
+      "RECORD_FAILED": "Couldn’t read records",
+      "RECORD_WARNING": "Record has warnings",
+      "EVIDENCE_MISSING": "Attachment unavailable",
+      "PASSAGE_NOT_FOUND": "Passage not found",
+      "EVIDENCE_FAILED": "Couldn’t open evidence",
+      "LINK_FAILED": "Couldn’t open link"
+    }
+  },
+
   "title": "Kiroku",
   "intro": "Read local records offline. Your files stay unchanged.",
   "language": "Language",
@@ -25,7 +100,6 @@
   "appearance": "Appearance",
   "light": "Light",
   "dark": "Dark",
-  "note": "These choices reset when you close the window.",
   "open": "Open Existing Collection",
   "collections": "Collections",
   "switchCollection": "Switch collection",
@@ -100,6 +174,22 @@
   "backToProjects": "Back to projects",
   "warnings": "Import warnings",
   "records": "Records",
+  "sidebarWidth": "Project sidebar width",
+  "resultsWidth": "Results width",
+  "filesWidth": "Evidence files width",
+  "showFiles": "Show files",
+  "hideFiles": "Hide files",
+  "outline": "Outline",
+  "onPage": "On this page",
+  "overview": "Overview",
+  "focusMode": "Focus",
+  "exitFocus": "Exit Focus",
+  "resultsNav": "Results",
+  "resultPosition": "{{position}} of {{total}}",
+  "previousResult": "Previous result",
+  "nextResult": "Next result",
+  "showTitles": "Show record titles",
+  "showNumbers": "Show numbers only",
   "toggleNavigation": "Toggle sidebar",
   "loadingRecords": "Reading…",
   "cannotRead": "Cannot read records. Open the collection again.",
@@ -265,5 +355,23 @@
   "noDecision": "No decision recorded",
   "caseTotal": "Cases · {{total}}",
   "otherBuild": "Checking another build?",
-  "repeatScope": "This pass covers the original check only. Compare the relevant changes or repeat the check on the other build before you count it there."
+  "repeatScope": "This pass covers the original check only. Compare the relevant changes or repeat the check on the other build before you count it there.",
+  "exampleOpen": "Open Calendar Example",
+  "exampleNote": "Explore sample records and evidence in an editable local copy.",
+  "exampleFound": "We found your Calendar Example",
+  "exampleContinue": "Reconnect to use your existing records or start with the original eight records in a new folder.",
+  "exampleKeep": "A fresh copy won’t replace this one.",
+  "exampleEdited": "{{count}} edited",
+  "exampleAdded": "{{count}} added",
+  "exampleReconnect": "Reconnect",
+  "exampleFresh": "Get Fresh Copy",
+  "exampleChoose": "Choose another location",
+  "exampleOccupied": "This folder already exists. Kiroku won’t change any files inside it.",
+  "exampleDenied": "Kiroku can’t write here. Choose a folder where you can save files.",
+  "exampleTaken": "This folder was taken. Nothing was replaced. Review the new location.",
+  "exampleLocation": "New location",
+  "exampleParent": "Choose a parent folder",
+  "exampleChange": "Change…",
+  "exampleCreate": "Create Example",
+  "exampleBack": "Back"
 }

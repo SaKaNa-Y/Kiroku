@@ -153,10 +153,12 @@ test('rejects cancellation with its reason even when a reader ignores the signal
     return new Promise(() => {})
   })
   const pending = client.fetch(pr, { signal: controller.signal })
+  await Promise.resolve()
   controller.abort(reason)
   await assert.rejects(pending, (e) => e === reason)
   await assert.rejects(client.fetch(pr, { signal: controller.signal }), (e) => e === reason)
-  assert.equal(received, controller.signal)
+  assert.notEqual(received, controller.signal)
+  assert.equal(received?.reason, reason)
   assert.equal(calls, 1)
 })
 

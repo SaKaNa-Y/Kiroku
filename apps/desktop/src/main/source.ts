@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { close, fstat, read, readFile } from 'node:fs'
+import { close, fstat, read, readFile, writeFile } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { isAbsolute, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 export interface SourceRoot {
@@ -17,6 +17,8 @@ interface Entry {
 }
 
 interface Operations {
+  mkdir: string
+  create: { fd: number; identity: string }
   directory: string
   list: Entry[]
   file: { fd: number; identity: string }
@@ -160,6 +162,22 @@ export async function readBoundedFile(
     )
       return
     return { size, bytes, excerpt }
+  } finally {
+    await release(fd)
+  }
+}
+
+export async function createChild(parent: SourceRoot, name: string): Promise<SourceRoot> {
+  const identity = await access(parent, name, 'mkdir')
+  return { path: join(parent.path, name), identity }
+}
+
+const write = promisify(writeFile)
+
+export async function createText(parent: SourceRoot, name: string, text: string) {
+  const { fd } = await access(parent, name, 'create')
+  try {
+    await write(fd, text)
   } finally {
     await release(fd)
   }

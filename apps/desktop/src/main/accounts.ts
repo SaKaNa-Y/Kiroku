@@ -291,7 +291,7 @@ export class Accounts {
     }
     return this.exclusive(async () => {
       if (!row || !this.rows.includes(row) || this.clients.get(id) !== client) return
-      if (!result.ok && result.error.code === 'unauthorized' && client.isPaused()) {
+      if (!result.ok && client.isPaused()) {
         const outcome = await this.pause(row)
         if (outcome.kind === 'deactivation-not-saved')
           throw new Error('Account paused only until restart.')

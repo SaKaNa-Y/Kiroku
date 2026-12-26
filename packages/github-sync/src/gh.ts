@@ -7,7 +7,15 @@ import type { RequestProvider } from '#src/index'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
-const readers = new WeakMap<RequestProvider, RequestProvider>()
+const readers = new WeakMap<
+  RequestProvider,
+  RequestProvider & { recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined }
+>()
+
+// Joining an active request bypasses the token callback. Recheck an expired binding first.
+export function recheckAccess(provider: RequestProvider, signal: AbortSignal) {
+  return readers.get(provider)?.recheck(signal)
+}
 
 // Only library-owned status queries can be replayed. Direct forge calls keep their own semantics.
 export function statusProvider(provider: RequestProvider) {
@@ -98,7 +106,7 @@ export function gh({
   instance = 'github.com',
 }: { user?: string; instance?: string } = {}): GitHubProvider {
   if (user !== undefined && !validLogin(user)) throw new TypeError('Expected a GitHub login.')
-  return cliClient(instance, user, () => ({ ...process.env, GH_PROMPT_DISABLED: '1' })).provider
+  return cliClient(instance, user, 'standalone').provider
 }
 
 /** Verify the selected GitHub.com login before returning a client pinned to that identity. */
@@ -108,14 +116,10 @@ export async function verifyCliAccount(
   Account & { provider: GitHubProvider; isPaused: () => boolean; recheck: () => Promise<void> }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, githubCliEnvironment).verifyAccount()
+  return cliClient('github.com', login, 'desktop').verifyAccount()
 }
 
-function cliClient(
-  instance: string,
-  user: string | undefined,
-  environment: () => NodeJS.ProcessEnv,
-) {
+function cliClient(instance: string, user: string | undefined, mode: 'desktop' | 'standalone') {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
   let cached: Credential | undefined
@@ -125,7 +129,9 @@ function cliClient(
 
   async function resolve() {
     const login = account?.login ?? user
-    const token = await cliToken(host, login, environment())
+    const env =
+      mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
+    const token = await cliToken(host, login, env)
     if (rejected?.token === token) throw unauthorized()
     const next = await verify(baseUrl, token, login)
     if (paused || rejected?.token === token) throw unauthorized()
@@ -149,7 +155,8 @@ function cliClient(
     if (cached && Date.now() < cached.expires) return cached
     pending = resolve()
       .catch((error) => {
-        if (isCredentialRejected(error)) {
+        // A desktop binding needs explicit recovery after a rejected token fails to renew.
+        if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
           paused = true
           rejected = undefined
           cached = undefined
@@ -178,14 +185,21 @@ function cliClient(
       },
     },
   })
+  const credentials = new WeakMap<AbortSignal, Credential>()
   readers.set(forge, {
     instance: forge.instance,
+    recheck(signal) {
+      const pinned = credentials.get(signal)
+      if (!pinned || (pinned === cached && Date.now() < pinned.expires)) return
+      return acquire().then((current) => () => current === credentials.get(signal))
+    },
     async request(method, path, options) {
       let denied: string | undefined
       for (let attempt = 0; ; attempt++) {
         const credential = await acquire()
         options?.signal?.throwIfAborted()
         if (credential.token === denied) throw unauthorized()
+        if (options?.signal) credentials.set(options.signal, credential)
         let response
         try {
           response = await active.run(credential, () => forge.request(method, path, options))
@@ -201,6 +215,7 @@ function cliClient(
           options?.signal?.throwIfAborted()
           continue
         }
+        if (pending) await pending
         if (cached !== credential) throw unauthorized()
         return response
       }
@@ -234,6 +249,10 @@ export async function verifyTokenAccount(token: string) {
   let paused = false
   readers.set(provider, {
     instance: provider.instance,
+    // A personal token cannot rotate within this provider.
+    recheck() {
+      return paused ? Promise.reject(unauthorized()) : undefined
+    },
     async request(method, path, options) {
       if (paused) throw unauthorized()
       try {

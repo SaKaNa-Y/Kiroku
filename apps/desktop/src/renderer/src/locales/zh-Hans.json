@@ -16,6 +16,81 @@
   "watchRetry": "重试自动刷新",
   "refreshNow": "立即刷新",
 
+  "preferences": {
+    "attempted": "仍在使用之前的偏好设置。重试以切换到“{{value}}”。",
+    "warning": "设置，需要处理",
+    "retry": "重试",
+    "check": "重新检查",
+    "again": "问题仍然存在，请在解决后重试。",
+    "reset": "重置偏好设置",
+    "confirm": "重置语言和外观？",
+    "scope": "两项设置都将跟随系统。你的记录、已连接的集合和窗口布局会保留。",
+    "repair": {
+      "title": "未能重置偏好设置",
+      "description": "原损坏文件已保留。请重试以重置语言和外观。"
+    },
+    "damaged": {
+      "title": "无法读取偏好设置",
+      "description": "目前使用系统默认值，原文件已保留。你可以重试，或重置语言和外观。"
+    },
+    "newer": {
+      "title": "偏好设置来自较新版本",
+      "description": "请更新 Kiroku 后重新检查。已保存的偏好设置不会被覆盖。"
+    },
+    "denied": {
+      "title": "无法访问偏好设置",
+      "description": "请恢复文件访问权限后重试。目前暂用系统默认值。"
+    },
+    "write": {
+      "title": "未能保存偏好设置",
+      "description": "仍在使用之前的语言和外观。请重试以应用更改。"
+    }
+  },
+  "diagnostics": {
+    "title": "诊断",
+    "previewTitle": "复制预览",
+    "previewHint": "只会复制下方的文字，不会自动发送。",
+    "changed": "历史记录已更新",
+    "refresh": "刷新预览",
+    "hint": "仅保留本次运行中的警告和错误，退出后清空。",
+    "session": "本次运行",
+    "clear": "清空历史",
+    "failed": "无法更新历史记录。",
+    "empty": "暂无警告或错误记录",
+    "active": "设置中仍有待处理的问题。",
+    "preview": "预览复制内容",
+    "stages": {
+      "preferences": "设置",
+      "connections": "集合",
+      "import": "导入",
+      "refresh": "刷新",
+      "watch": "自动刷新",
+      "cache": "缓存",
+      "record": "记录",
+      "evidence": "证据",
+      "link": "网页链接"
+    },
+    "events": {
+      "DAMAGED_PREFERENCES": "无法读取偏好设置",
+      "PREFERENCES_DENIED": "无法访问偏好设置",
+      "NEWER_PREFERENCES": "需要更新版本",
+      "SAVE_FAILED": "无法保存偏好设置",
+      "CONNECTION_FAILED": "无法更新集合",
+      "IMPORT_FAILED": "无法打开集合",
+      "IMPORT_WARNING": "导入完成，有警告",
+      "REFRESH_FAILED": "无法刷新集合",
+      "SOURCE_REVOKED": "请重新定位集合以恢复访问",
+      "WATCH_FAILED": "自动刷新不可用",
+      "CACHE_REBUILT": "已重建缓存",
+      "RECORD_FAILED": "无法读取记录",
+      "RECORD_WARNING": "记录有警告",
+      "EVIDENCE_MISSING": "附件不可用",
+      "PASSAGE_NOT_FOUND": "找不到段落",
+      "EVIDENCE_FAILED": "无法打开证据",
+      "LINK_FAILED": "无法打开链接"
+    }
+  },
+
   "title": "Kiroku",
   "intro": "离线阅读本地记录，不更改原文件。",
   "language": "语言",
@@ -25,7 +100,6 @@
   "appearance": "外观",
   "light": "浅色",
   "dark": "深色",
-  "note": "关闭窗口后，这些选项将恢复默认设置。",
   "open": "打开已有集合",
   "collections": "集合",
   "switchCollection": "切换集合",
@@ -100,6 +174,22 @@
   "backToProjects": "返回项目列表",
   "warnings": "导入警告",
   "records": "记录",
+  "sidebarWidth": "项目侧栏宽度",
+  "resultsWidth": "结果列表宽度",
+  "filesWidth": "证据文件列表宽度",
+  "showFiles": "显示文件列表",
+  "hideFiles": "隐藏文件列表",
+  "outline": "目录",
+  "onPage": "本页目录",
+  "overview": "概览",
+  "focusMode": "专注阅读",
+  "exitFocus": "退出专注",
+  "resultsNav": "结果",
+  "resultPosition": "{{position}} / {{total}}",
+  "previousResult": "上一条结果",
+  "nextResult": "下一条结果",
+  "showTitles": "显示记录标题",
+  "showNumbers": "仅显示编号",
   "toggleNavigation": "切换侧边栏",
   "loadingRecords": "正在读取…",
   "cannotRead": "无法读取记录。请重新打开集合。",
@@ -265,5 +355,23 @@
   "noDecision": "尚未记录决定",
   "caseTotal": "用例 · {{total}}",
   "otherBuild": "要检查其他构建吗？",
-  "repeatScope": "通过结果仅适用于原始检查。请比较相关变更或在其他构建上重新验证，再计入该构建。"
+  "repeatScope": "通过结果仅适用于原始检查。请比较相关变更或在其他构建上重新验证，再计入该构建。",
+  "exampleOpen": "打开 Calendar 示例",
+  "exampleNote": "在可编辑的本地副本中浏览示例记录和证据。",
+  "exampleFound": "找到了已有的 Calendar 示例",
+  "exampleContinue": "重新连接，继续使用已有记录。也可以在新文件夹中从最初的 8 条记录开始。",
+  "exampleKeep": "获取新副本不会覆盖现有文件。",
+  "exampleEdited": "已修改 {{count}} 条",
+  "exampleAdded": "新增 {{count}} 条",
+  "exampleReconnect": "重新连接",
+  "exampleFresh": "获取新副本",
+  "exampleChoose": "选择其他位置",
+  "exampleOccupied": "此文件夹已存在。Kiroku 会保留其中的所有文件。",
+  "exampleDenied": "Kiroku 无法写入此位置。请选择有写入权限的文件夹。",
+  "exampleTaken": "刚才选择的文件夹已被占用。原有文件未被覆盖，请确认新的建议位置。",
+  "exampleLocation": "新位置",
+  "exampleParent": "选择上级文件夹",
+  "exampleChange": "更改…",
+  "exampleCreate": "创建示例",
+  "exampleBack": "返回"
 }
