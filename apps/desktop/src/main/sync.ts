@@ -105,7 +105,13 @@ export class RecordsSync {
   }
   accountChanged(version?: string) {
     for (const session of this.sessions.values()) {
-      if (session.account && session.account !== version) this.disconnect(session.connection)
+      if (!session.account || session.account === version) continue
+      try {
+        this.disconnect(session.connection)
+      } catch {
+        // Account removal already succeeded. The old binding cannot authorize a new round.
+        console.warn('Could not clear the previous sync queue.')
+      }
     }
   }
   disconnect(id: string) {
