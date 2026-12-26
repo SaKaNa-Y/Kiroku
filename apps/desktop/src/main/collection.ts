@@ -7,7 +7,7 @@ import type {
   Progress,
   ProjectDeclaration,
 } from '../shared/bridge'
-import type { RecordFacts, RecordInput } from '../shared/records/facts'
+import type { RecordFacts, RecordInput } from '@kiroku/records'
 import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'

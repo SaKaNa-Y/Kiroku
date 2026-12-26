@@ -15,7 +15,7 @@
     "staged": "vp staged",
     "typecheck": "tsc --noEmit && pnpm --recursive typecheck",
     "knip": "knip",
-    "test:portable": "pnpm --filter @kiroku/github-sync test && vp test run apps/desktop/src --project portable",
+    "test:portable": "pnpm --filter @kiroku/github-sync test && pnpm --filter @kiroku/records test && vp test run apps/desktop/src --project portable",
     "test:macos": "pnpm --filter @kiroku/desktop build:native && vp test run apps/desktop/src --project macos",
     "test": "pnpm test:portable && pnpm test:macos",
     "test:e2e:headed": "KIROKU_E2E_HEADED=1 pnpm test:e2e",

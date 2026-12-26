@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { parseRecord } from './parser'
+import { parseRecord } from '@kiroku/records'
 import { projectOutline, actionGroups, actionPreview } from './outline'
 
 it('keeps duplicate destinations attached to the purpose of each occurrence', () => {

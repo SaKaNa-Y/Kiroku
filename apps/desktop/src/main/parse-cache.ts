@@ -1,7 +1,7 @@
 import type { CacheEntry, FileKey } from './sqlite-cache'
 import type { ParserWorker } from './parser-worker'
 import type { SourceRoot } from './source'
-import type { RecordInput } from '../shared/records/facts'
+import type { RecordInput } from '@kiroku/records'
 
 interface Bindings {
   cacheKey(path: string, identity: string, sourceId: string): Promise<string | undefined>

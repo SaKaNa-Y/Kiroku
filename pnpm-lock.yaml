@@ -340,9 +340,6 @@ importers:
       jsonc-parser:
         specifier: catalog:records
         version: 3.3.1
-      mdast-util-definitions:
-        specifier: catalog:records
-        version: 6.0.0
       mdast-util-to-string:
         specifier: catalog:records
         version: 4.0.0
@@ -383,6 +380,9 @@ importers:
       '@kiroku/github-sync':
         specifier: workspace:*
         version: link:../../packages/github-sync
+      '@kiroku/records':
+        specifier: workspace:*
+        version: link:../../packages/records
       '@types/mdast':
         specifier: catalog:types
         version: 4.0.4
@@ -429,6 +429,31 @@ importers:
         specifier: catalog:github
         version: 0.4.1
     devDependencies:
+      '@types/node':
+        specifier: catalog:types
+        version: 24.19.5
+      typescript:
+        specifier: catalog:types
+        version: 6.0.3
+
+  packages/records:
+    dependencies:
+      mdast-util-definitions:
+        specifier: catalog:records
+        version: 6.0.0
+      mdast-util-to-string:
+        specifier: catalog:records
+        version: 4.0.0
+      remark-parse:
+        specifier: catalog:records
+        version: 11.0.0
+      unified:
+        specifier: catalog:records
+        version: 11.0.5
+    devDependencies:
+      '@types/mdast':
+        specifier: catalog:types
+        version: 4.0.4
       '@types/node':
         specifier: catalog:types
         version: 24.19.5

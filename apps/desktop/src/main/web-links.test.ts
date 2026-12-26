@@ -2,8 +2,8 @@ import { appendFile, cp, mkdtemp, rm, symlink, writeFile } from 'node:fs/promise
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { it, expect, vi, onTestFinished } from 'vitest'
-import { displayLinks } from '../shared/records/markdown'
-import { parseRecord } from '../shared/records/parser'
+import { displayLinks } from '@kiroku/records'
+import { parseRecord } from '@kiroku/records'
 import { webDestination } from './web-links'
 import { Workspace } from './workspace'
 

@@ -1,5 +1,4 @@
-import type { RecordFacts } from './facts'
-import { isDay } from './fields'
+import { isDay, type RecordFacts } from '@kiroku/records'
 import { projectReading } from './reading'
 import { actionGroups } from './outline'
 import { progressFor, conflicts } from './progress'

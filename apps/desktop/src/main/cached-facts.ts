@@ -1,4 +1,4 @@
-import type { RecordFacts, RecordInput } from '../shared/records/facts'
+import type { RecordFacts, RecordInput } from '@kiroku/records'
 import { z } from 'zod'
 
 // Store only parser output. Inventory resolution adds decisions, references to

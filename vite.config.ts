@@ -60,7 +60,7 @@ export default defineConfig({
       ),
       restrict(['apps/desktop/src/shared/**/*.{ts,tsx}'], [...nodeModules, ...views, ...host]),
       restrict(
-        ['packages/github-sync/src/**/*.{ts,tsx}'],
+        ['packages/github-sync/src/**/*.{ts,tsx}', 'packages/records/src/**/*.{ts,tsx}'],
         [...views, 'electron', 'electron/*', '**/desktop/**'],
       ),
     ],
