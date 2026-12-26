@@ -232,6 +232,7 @@ export class RecordsSync {
         state.preview = undefined
         this.save(session)
       })
+      .catch(() => blocked(state, 'write-blocked'))
   }
   private async round(session: Session, generation: string) {
     const { state, account } = session
@@ -332,10 +333,6 @@ export class RecordsSync {
     })
     if (session.generation !== generation) return
     const summary = { at: Date.now(), checked: state.checked ?? 0, changed, commit }
-    if (this.closing && result.status === 'cancelled') {
-      blocked(state, 'conflict')
-      return
-    }
     if (session.manual && result.status !== 'cancelled') state.latestManual = summary
     if (changed) state.latestChange = summary
     state.pending = 0
@@ -346,7 +343,7 @@ export class RecordsSync {
     if (state.retryAt && state.retryAt > Date.now()) {
       state.stage = 'waiting'
       state.pending = 1
-      session.next = state.retryAt
+      session.next = state.grants.frequency === 'off' ? undefined : state.retryAt
     }
   }
 }

@@ -75,10 +75,11 @@ async function setup() {
   const merged: SyncResult = {
     ok: true,
     input: url,
-    ref,
+    ref: { ...ref, kind: ref.kind },
     data: {
       url,
       state: 'merged',
+      isDraft: false,
       title: 'Dates',
       checkedAt: new Date(),
       updatedAt: new Date(),
@@ -141,20 +142,22 @@ async function setup() {
 }
 
 it('drains during a lookup without waiting for a future preview and resumes scheduling after a cancelled quit', async () => {
-  const { sync, start, status, readBatch, save, merged, configure } = await setup()
-  const gate = Promise.withResolvers<SyncResult[]>()
-  readBatch.mockReturnValueOnce(gate.promise)
+  const { sync, start, status, readBatch, save, merged } = await setup()
+  let release!: (results: SyncResult[]) => void
+  const pending = new Promise<SyncResult[]>((resolve) => {
+    release = resolve
+  })
+  readBatch.mockReturnValueOnce(pending)
   await start()
   await vi.advanceTimersByTimeAsync(0)
   expect(readBatch).toHaveBeenCalledOnce()
   const stopped = sync.drain()
-  gate.resolve([merged])
+  release([merged])
   await stopped
   expect(save).not.toHaveBeenCalled()
   sync.resume()
   expect((await status()).preview).toBeUndefined()
-  await configure('5')
-  await vi.advanceTimersByTimeAsync(5 * minute)
+  await vi.advanceTimersByTimeAsync(15 * minute)
   expect(readBatch).toHaveBeenCalledTimes(2)
   expect((await status()).stage).toBe('preview')
 })
