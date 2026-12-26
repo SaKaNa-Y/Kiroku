@@ -552,6 +552,21 @@
     "type": "Type",
     "assessment": "Assessment",
     "indicators": "Indicators",
-    "clear": "Clear filters"
+    "clear": "Clear filters",
+    "resize": "Resize {{name}}",
+    "columns": "Columns",
+    "required": "Required",
+    "earlier": "Move {{name}} earlier",
+    "later": "Move {{name}} later",
+    "left": "Freeze left",
+    "center": "Unfreeze",
+    "right": "Freeze right",
+    "room": "Widen the table or unfreeze another column first.",
+    "width": "Width",
+    "fit": "Fit to content",
+    "restore": "Restore width",
+    "default": "Set as default",
+    "reset": "Reset to default",
+    "layoutError": "Could not read or save the table layout."
   }
 }

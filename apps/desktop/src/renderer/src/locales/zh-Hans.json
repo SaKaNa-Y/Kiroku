@@ -552,6 +552,21 @@
     "type": "类型",
     "assessment": "评估",
     "indicators": "状态标识",
-    "clear": "清除筛选"
+    "clear": "清除筛选",
+    "resize": "调整“{{name}}”宽度",
+    "columns": "列",
+    "required": "必选",
+    "earlier": "前移“{{name}}”",
+    "later": "后移“{{name}}”",
+    "left": "冻结到左侧",
+    "center": "取消冻结",
+    "right": "冻结到右侧",
+    "room": "请加宽表格或先取消冻结其他列。",
+    "width": "列宽",
+    "fit": "适应内容",
+    "restore": "还原列宽",
+    "default": "设为默认布局",
+    "reset": "恢复默认布局",
+    "layoutError": "无法读取或保存表格布局。"
   }
 }
