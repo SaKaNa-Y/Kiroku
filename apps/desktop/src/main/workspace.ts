@@ -26,7 +26,7 @@ import { evidenceDirectory, previewEvidence, selectCitation } from './evidence'
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { importCollection } from './collection'
-import { declaration, ImportFailure, SourceMismatch } from './declaration'
+import { declaration, ImportFailure, SourceMismatch } from '@kiroku/records'
 import { authorizeRoot, readBoundedFile, readSourceFile, verifyRoot } from './source'
 
 const stopped = { status: 'error', error: { code: 'IMPORT_CANCELED' } } as const

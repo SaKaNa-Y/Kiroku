@@ -19,7 +19,6 @@
     "@fontsource-variable/geist": "catalog:frontend",
     "chokidar": "catalog:desktop",
     "i18next": "catalog:frontend",
-    "jsonc-parser": "catalog:records",
     "mdast-util-to-string": "catalog:records",
     "react": "catalog:frontend",
     "react-dom": "catalog:frontend",
