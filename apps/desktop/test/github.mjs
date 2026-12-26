@@ -30,8 +30,12 @@ export function registerGitHub() {
     await app.evaluate((_, token) => {
       globalThis.fetch = async (url, init) => {
         const auth = new Headers(init?.headers).get('authorization')
-        if (String(url) !== 'https://api.github.com/user' || !auth?.endsWith(' ' + token))
+        if (
+          String(url) !== 'https://api.github.com/user' ||
+          (!auth?.endsWith(' ' + token) && !auth?.endsWith(' ghp_other'))
+        )
           throw new Error('Unexpected request')
+        if (auth.endsWith(' ghp_other')) return Response.json({ id: 43, login: 'different-reader' })
         return Response.json({ id: 42, login: 'example-reader' })
       }
     }, token)
@@ -75,6 +79,65 @@ export function registerGitHub() {
       [{ login: 'example-reader', sessionOnly: true }],
     )
     assert.equal(existsSync(join(profile, 'github-accounts.json')), false)
+    const startChange = async () => {
+      await page.locator('.gh-change').click()
+      await page.locator('.gh-pat').click()
+      await remember.uncheck()
+    }
+    const verify = async (value) => {
+      await field.fill(value)
+      await page.locator('.token-form button[type=submit]').click()
+    }
+    await page.locator('.gh-change').click()
+    await page.locator('.gh-options .primary').click()
+    assert.match(
+      await page.locator('.gh-flow [role=alert]').innerText(),
+      /Check GitHub CLI|请检查 GitHub CLI/,
+    )
+    assert.deepEqual(await list(), connected)
+    await page.locator('.gh-pat').click()
+    await remember.uncheck()
+    await verify('ghp_other')
+    await page.locator('.gh-flow [role=alert]').waitFor()
+    assert.deepEqual(await list(), connected)
+    await verify(token)
+    await page.locator('.gh-confirm').waitFor()
+    assert.match(await page.locator('.gh-review').innerText(), /token connection|令牌连接/)
+    await page.keyboard.press('Escape')
+    await page.locator('.gh-popup').waitFor({ state: 'hidden' })
+    assert.deepEqual(await list(), connected)
+    await startChange()
+    await verify(token)
+    await page.locator('.gh-confirm').click()
+    await page.locator('.gh-popup').waitFor({ state: 'hidden' })
+    const updated = (await list()).data.accounts
+    assert.equal(updated.length, 1)
+    assert.equal(updated[0].id, 42)
+    assert.notEqual(updated[0].version, connected.data.accounts[0].version)
+    await app.evaluate(() => {
+      const original = globalThis.fetch
+      const pending = Promise.withResolvers()
+      globalThis.fetch = async () => {
+        globalThis.fetch = original
+        return pending.promise
+      }
+      globalThis.rejectToken = () => pending.resolve(new Response(null, { status: 401 }))
+    })
+    await page.locator('.gh-recheck').click()
+    await page.locator('.preferences .entry').click()
+    await page.locator('.preferences .back').click()
+    await page.locator('.gh-settings [role=status]').waitFor()
+    await app.evaluate(() => globalThis.rejectToken())
+    assert.match(
+      await page.locator('.gh-settings p').innerText(),
+      /Kiroku paused access with this token|此令牌暂时无法使用/,
+    )
+    assert.equal((await list()).data.accounts[0].state, 'paused')
+    await startChange()
+    await verify(token)
+    await page.locator('.gh-confirm').click()
+    await page.locator('.gh-popup').waitFor({ state: 'hidden' })
+    assert.equal((await list()).data.accounts[0].state, 'connected')
     await page.locator('.gh-signout').click()
     await page.locator('.gh-remove').click()
     await page.locator('.gh-connect').waitFor()

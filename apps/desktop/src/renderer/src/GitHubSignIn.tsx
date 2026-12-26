@@ -20,14 +20,17 @@ export async function requestAccount(
 export function GitHubSignIn({
   close,
   done,
+  current,
   saving,
 }: {
   close: () => void
   saving: (busy: boolean) => void
+  current?: Account
   done: (account: Account) => void
 }) {
   const { t } = useTranslation()
-  const [hint, setHint] = useState<string>()
+  const [detected, setHint] = useState<string>()
+  const hint = current?.login ?? detected
   const [token, setToken] = useState(false)
   const [remember, setRemember] = useState(true)
   const [guide, setGuide] = useState(false)
@@ -56,7 +59,11 @@ export function GitHubSignIn({
     setBusy(true)
     operation.pending = request.action === 'verify-token' || request.action === 'verify-cli'
     if (request.action === 'confirm') saving(true)
-    const result = await requestAccount(request)
+    const result = await requestAccount(
+      current && (request.action === 'verify-token' || request.action === 'verify-cli')
+        ? { ...request, replacing: current.version }
+        : request,
+    )
     if (request.action === 'confirm') saving(false)
     if (key !== operation.serial) return
     setBusy(false)
@@ -66,6 +73,12 @@ export function GitHubSignIn({
       return
     }
     if (result.kind === 'preview') {
+      if (result.previous?.version !== current?.version) {
+        operation.pending = false
+        void requestAccount({ action: 'cancel' })
+        setError(t('gh.changed'))
+        return
+      }
       setGuide(false)
       setPreview(result)
       return
@@ -81,7 +94,9 @@ export function GitHubSignIn({
         : result.kind === 'storage-unavailable'
           ? t('gh.storageError')
           : result.kind === 'rejected'
-            ? t('gh.rejected')
+            ? request.action === 'verify-cli'
+              ? t('gh.cliFailed')
+              : t('gh.rejected')
             : result.kind === 'wrong-account'
               ? t('gh.mismatch')
               : result.kind === 'save-failed'
@@ -115,7 +130,7 @@ export function GitHubSignIn({
         <span aria-hidden className="i-lucide-arrow-left" />
         {t('gh.back')}
       </button>
-      <h2>{t('gh.connect')}</h2>
+      <h2>{current ? t('gh.replace', { login: current.login }) : t('gh.connect')}</h2>
       {next ? (
         <div className="gh-review">
           <strong>@{next.login}</strong>
@@ -133,12 +148,24 @@ export function GitHubSignIn({
                 ? t('tokenForm.session')
                 : t('tokenForm.encrypted')}
           </p>
+          {preview?.previous && (
+            <>
+              <p>{preview.previous.method === 'cli' ? t('gh.replaceCli') : t('gh.replaceToken')}</p>
+              <p>
+                {next.notifications === 'unavailable'
+                  ? t('gh.notificationsOff')
+                  : t('gh.notificationsUnknown')}{' '}
+                {preview.liveEvents === 'unavailable' ? t('gh.eventsOff') : t('gh.eventsUnknown')}{' '}
+                {t('gh.reviewUnknown')}
+              </p>
+            </>
+          )}
           <button
             className="gh-confirm primary"
             disabled={busy}
             onClick={() => run({ action: 'confirm', preview: next.version })}
           >
-            {t('gh.connect')}
+            {current ? t('gh.apply') : t('gh.connect')}
           </button>
         </div>
       ) : token ? (
@@ -172,14 +199,16 @@ export function GitHubSignIn({
                   <span className="icon i-lucide-arrow-right" aria-hidden />
                 </button>
               )}
-              <button disabled={busy} onClick={() => run({ action: 'list-cli' })}>
-                <span className="icon i-lucide-users" aria-hidden />
-                <span>
-                  {hint ? t('gh.another') : t('gh.cli')}
-                  <small>{t('gh.check')}</small>
-                </span>
-                <span className="icon i-lucide-chevron-right" aria-hidden />
-              </button>
+              {!current && (
+                <button disabled={busy} onClick={() => run({ action: 'list-cli' })}>
+                  <span className="icon i-lucide-users" aria-hidden />
+                  <span>
+                    {hint ? t('gh.another') : t('gh.cli')}
+                    <small>{t('gh.check')}</small>
+                  </span>
+                  <span className="icon i-lucide-chevron-right" aria-hidden />
+                </button>
+              )}
               <button
                 className="gh-pat"
                 disabled={busy}
