@@ -46,7 +46,7 @@ test('reads only status fields for canonical targets through one JSON request', 
   assert.equal(calls.length, 1)
   const [[method, path, options]] = calls
   assert.ok(options)
-  assert.equal(options.signal, signal)
+  assert.ok(options.signal && options.signal !== signal && !options.signal.aborted)
   assert.deepEqual([method, path, options.mutates], ['POST', '/graphql', false])
   const { query, variables } = options.body as { query: string; variables: unknown }
   assert.deepEqual(variables, {

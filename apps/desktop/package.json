@@ -11,7 +11,8 @@
     "build": "pnpm build:native && electron-vite build",
     "preview": "pnpm build:native && electron-vite preview",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
-    "test:e2e": "node --test test/launch.test.mjs"
+    "test:e2e:native": "node --test test/native.test.mjs",
+    "test:e2e": "node --test --test-concurrency=1 test/launch.test.mjs test/profile.test.mjs"
   },
   "dependencies": {
     "@base-ui/react": "catalog:frontend",

@@ -1,4 +1,6 @@
 import type { LanguageResult } from '../shared/bridge'
+import { homedir } from 'node:os'
+import { Calendar } from './calendar'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -6,13 +8,18 @@ import { pathToFileURL } from 'node:url'
 import '@kiroku/github-sync'
 import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
-import { app, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
+import { app, screen, powerMonitor, BrowserWindow, dialog, session, shell } from 'electron'
 import { languageChannel } from '../shared/bridge'
 import { resolveLanguage } from '../shared/language'
+import { Diagnostics } from './diagnostics'
 import { Connections } from './connections'
 import { registerImports } from './ipc'
 import { ParseCache } from './parse-cache'
 import { ParserWorker } from './parser-worker'
+import { fitWindow, minimum, LayoutStore } from './layout'
+import { trackLayout } from './window-layout'
+import { Preferences } from './preferences'
+import { registerPreferences } from './preference-ipc'
 import { profilePath } from './profile'
 import workerEntry from './worker?modulePath'
 import { Workspace } from './workspace'
@@ -30,6 +37,13 @@ app.setPath('sessionData', profile)
 app.setPath('crashDumps', join(profile, 'Crashpad'))
 app.setAppLogsPath(join(profile, 'Logs'))
 
+const layout = new LayoutStore(profile)
+let saveWindow: (() => void) | undefined
+const preferences = new Preferences(profile)
+const diagnostics = new Diagnostics(app.getVersion())
+preferences.subscribe(({ problem }, request) =>
+  diagnostics.observePreference(problem, request.kind),
+)
 const connections = new Connections(profile)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
@@ -40,7 +54,7 @@ if (dev && (entry.protocol !== 'http:' || entry.hostname !== '127.0.0.1'))
 
 const readers = new WeakSet<Electron.WebContents>()
 
-async function canCopy(contents: Electron.WebContents) {
+async function hasActivation(contents: Electron.WebContents) {
   if (!readers.has(contents) || contents.isDestroyed() || !contents.isFocused()) return false
   const frame = contents.mainFrame
   if (frame.detached || frame.url !== entry.href) return false
@@ -59,12 +73,14 @@ async function canCopy(contents: Electron.WebContents) {
 }
 
 function createWindow() {
+  const saved = layout.window
+  const bounds = saved
+    ? fitWindow(saved.bounds, screen.getDisplayMatching(saved.bounds).workArea)
+    : { width: 920, height: 590 }
   const window = new BrowserWindow({
     title: 'Kiroku',
-    width: 920,
-    height: 590,
-    minWidth: 640,
-    minHeight: 480,
+    ...bounds,
+    ...minimum,
     show: false,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -75,9 +91,13 @@ function createWindow() {
   })
 
   const contents = window.webContents
+  saveWindow = trackLayout(window, entry.href, layout)
   readers.add(contents)
+  diagnostics.register(contents, entry.href)
+  registerPreferences(contents, entry.href, preferences)
   const parser = new ParserWorker(workerEntry)
   const cache = new ParseCache(profile, parser, connections, () => {
+    diagnostics.record('CACHE_REBUILT')
     if (contents.isDestroyed()) return
     const frame = contents.mainFrame
     if (!frame.detached && frame.url === entry.href) frame.send(channels.cacheRebuilt)
@@ -91,14 +111,15 @@ function createWindow() {
     (text, preview) => parser.links(text, preview),
     { reveal: (path) => shell.showItemInFolder(path), open: (url) => shell.openExternal(url) },
   )
+  const choose = async () => {
+    const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
+    return result.canceled ? undefined : result.filePaths[0]
+  }
   registerImports(
     contents,
     entry.href,
     workspace,
-    async () => {
-      const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
-      return result.canceled ? undefined : result.filePaths[0]
-    },
+    choose,
     async (previous, next, language) => {
       const chinese = language === 'zh-Hans'
       const result = await dialog.showMessageBox(window, {
@@ -115,8 +136,12 @@ function createWindow() {
       })
       return result.response === 1
     },
+    diagnostics,
+    new Calendar(workspace, connections, homedir(), choose, (path) => shell.showItemInFolder(path)),
+    () => hasActivation(contents),
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
+    diagnostics.observeWatch(failed)
     if (contents.isDestroyed()) return
     const frame = contents.mainFrame
     if (frame.detached || frame.url !== entry.href) return
@@ -145,16 +170,23 @@ function createWindow() {
     return { ok: true, data: resolveLanguage(app.getPreferredSystemLanguages(), app.getLocale()) }
   })
 
-  window.once('ready-to-show', () => window.show())
+  window.once('ready-to-show', () => {
+    window.show()
+    if (saved?.fullScreen) window.setFullScreen(true)
+  })
   void window.loadURL(entry.href)
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    await layout.load()
     app.once('before-quit', (event) => {
       event.preventDefault()
-      void connections.drain().then(() => app.quit())
+      saveWindow?.()
+      void Promise.all([connections.drain(), preferences.drain(), layout.drain()]).then(() =>
+        app.quit(),
+      )
     })
     const browser = session.defaultSession
     browser.setPermissionCheckHandler(() => false)
@@ -167,7 +199,7 @@ else
         callback(false)
         return
       }
-      void canCopy(contents).then(callback, () => callback(false))
+      void hasActivation(contents).then(callback, () => callback(false))
     })
     const assets = new URL('.', entry).href
     // A module worker has its own script policy. Only its entry needs WASM.

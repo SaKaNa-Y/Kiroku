@@ -48,6 +48,14 @@ function invalid(): SyncError {
   return { code: 'provider_error', message: 'Invalid GitHub status response.' }
 }
 
+function secondaryLimit(error: unknown) {
+  return (
+    object(error) &&
+    typeof error.message === 'string' &&
+    /secondary rate limit|abuse detection|submitted too quickly/i.test(error.message)
+  )
+}
+
 function failure(type: unknown, retryAt?: Date): SyncError {
   switch (type) {
     case 401:
@@ -153,6 +161,7 @@ export async function readStatus(
   provider: RequestProvider,
   targets: readonly TargetRef[],
   options: BaseOptions,
+  limit: (retryAt?: Date) => void,
 ): Promise<readonly Outcome[]> {
   const response = await statusProvider(provider).request('POST', endpoint(provider), {
     signal: options.signal,
@@ -164,7 +173,15 @@ export async function readStatus(
   const data = object(envelope) ? envelope.data : undefined
   const budget = object(data) && object(data.rateLimit) ? data.rateLimit : undefined
   const { exhausted, retryAt, limitReset } = allowance(response, budget)
+  if (exhausted || (retryAt && retryAt.getTime() > Date.now())) limit(retryAt)
   if (status !== 200) {
+    if (
+      status === 403 &&
+      object(envelope) &&
+      (secondaryLimit(envelope) ||
+        (Array.isArray(envelope.errors) && envelope.errors.some(secondaryLimit)))
+    )
+      return failAll(failure(429, retryAt))
     const throttled = status === 429 || (status === 403 && (exhausted || retryAt))
     return failAll(throttled ? failure(429, retryAt ?? limitReset) : failure(status))
   }
@@ -173,20 +190,25 @@ export async function readStatus(
   if (!Array.isArray(errors)) return failAll(invalid())
   const aliases = new Set(targets.map((_, i) => `t${i}`))
   const failures = new Map<string, SyncError>()
+  let unscoped: SyncError | undefined
   for (const error of errors) {
-    if (!object(error)) return failAll(invalid())
+    if (!object(error)) {
+      unscoped ??= invalid()
+      continue
+    }
     const code = error.type ?? (object(error.extensions) ? error.extensions.code : undefined)
     // GitHub can report a secondary limit only in the GraphQL error message.
-    const secondary =
-      typeof error.message === 'string' &&
-      /secondary rate limit|abuse detection|submitted too quickly/i.test(error.message)
-    const reason = secondary ? failure(429, retryAt) : failure(code, retryAt ?? limitReset)
+    const reason = secondaryLimit(error)
+      ? failure(429, retryAt)
+      : failure(code, retryAt ?? limitReset)
+    if (reason.code === 'rate_limited') limit(reason.retryAt)
     const alias = Array.isArray(error.path) ? error.path[0] : undefined
     if (alias === 'rateLimit') continue
     // A pathless error cannot establish which observations are still trustworthy.
-    if (typeof alias !== 'string' || !aliases.has(alias)) return failAll(reason)
-    failures.set(alias, reason)
+    if (typeof alias !== 'string' || !aliases.has(alias)) unscoped ??= reason
+    else failures.set(alias, reason)
   }
+  if (unscoped) return failAll(unscoped)
   const checkedAt = new Date()
   return targets.map((ref, i) => {
     const alias = `t${i}`

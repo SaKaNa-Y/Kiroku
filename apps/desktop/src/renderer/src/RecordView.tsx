@@ -1,3 +1,7 @@
+import { usePassage } from './usePassage'
+import { useContext } from 'react'
+import { ReadingContext } from './ReaderLayout'
+import { FocusOutline, useFocusChapters } from './FocusOutline'
 import { progressFor } from '../../shared/records/progress'
 import { ComparisonRead, useComparisons } from './Comparison'
 import { FieldWarnings, WarningSection, WarningMenu, WarningBadge } from './FieldWarnings'
@@ -50,7 +54,10 @@ export default function RecordView({
   const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
   const [selected, setSelected] = useState<EvidenceCitation>()
-  const [showEvidence, setShowEvidence] = useState(false)
+  const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
+    useContext(ReadingContext)!
+  useFocusChapters(article, focus, detail.recordRef)
+  usePassage(article)
   const [previous, setPrevious] = useState(detail)
   const [lost, setLost] = useState(false)
   if (previous !== detail) {
@@ -78,7 +85,7 @@ export default function RecordView({
       setSelected(item)
       setShowEvidence(true)
     },
-    [follow, detail],
+    [follow, detail, setShowEvidence],
   )
   function links(ids?: string[]) {
     return ids?.map((id) => {
@@ -247,6 +254,14 @@ export default function RecordView({
           <span aria-hidden="true" className="icon i-lucide-file-text" />
           {t('evidenceTab')}
         </Button>
+        <Button className="focus-toggle" onClick={toggleFocus}>
+          <span
+            aria-hidden="true"
+            className={focus ? 'icon i-lucide-minimize-2' : 'icon i-lucide-maximize-2'}
+          />
+          {focus ? t('exitFocus') : t('focusMode')}
+        </Button>
+        {focus && !showEvidence && <FocusOutline article={article} />}
       </div>
       {showEvidence && (
         <div
@@ -254,6 +269,8 @@ export default function RecordView({
           onKeyDown={(e) => {
             if (
               e.key === 'Escape' &&
+              !focus &&
+              !sidebarOpen &&
               !e.defaultPrevented &&
               !document.querySelector('.link-popup')
             ) {
@@ -276,7 +293,19 @@ export default function RecordView({
           </ComparisonRead.Provider>
         </div>
       )}
-      <article ref={article} hidden={showEvidence} tabIndex={0}>
+      <article
+        onClick={(event) => {
+          if (
+            focus &&
+            event.target instanceof Element &&
+            event.target.closest('.record-chapter > summary')
+          )
+            event.preventDefault()
+        }}
+        ref={article}
+        hidden={showEvidence}
+        tabIndex={0}
+      >
         {header}
         <FieldWarnings detail={detail} onDuplicate={onDuplicate}>
           <div className="record-sections">

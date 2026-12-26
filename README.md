@@ -20,7 +20,7 @@ Kiroku reads Records v1 files offline and leaves them unchanged. If a record cha
 
 Kiroku does not check GitHub status yet. If you cancel an import or the folder fails validation, the previous collection stays open.
 
-Open **Settings** to change the language or appearance. Both follow your system by default. You can choose English or Simplified Chinese and preview light or dark mode. Both choices reset when you close the window.
+Open **Settings** to change the language or appearance. Both follow your system by default. You can select English or Simplified Chinese and use light or dark mode. Kiroku remembers your language and appearance choices across launches.
 
 ## Run on macOS
 
@@ -48,7 +48,16 @@ git status --porcelain
 
 The first command restores the three translation skills from the installed `@x18n/cli` package using [`skills-lock.json`](skills-lock.json). It writes project links under `.agents/skills/`. Running the app does not require an agent. After changing a skill provider, use `pnpm skills:sync` and review the sources, versions and hashes before committing both lockfiles.
 
-`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The last test opens the built window in a temporary profile, checks the preload API, keyboard controls and navigation restrictions, and imports disposable copies of the examples. It replaces the native folder picker with fixed selections. After reading both real 001 records, the test controls the order of replies to check that older responses cannot replace the current record. Run it after a build. The final Git command should print nothing in a clean checkout.
+`pnpm run ci` checks formatting, lint, types, translations and unused code, runs tests and builds the app. The final Git command should print nothing in a clean checkout.
+
+After `pnpm run ci` or `pnpm build`, run `pnpm test:e2e` to exercise the built app with hidden windows and temporary profiles. The tests check the preload API, keyboard controls and navigation restrictions. They replace the native folder picker with fixed selections and import disposable copies of the examples. After reading both 001 records, the tests control the order of replies to check that older responses cannot replace the current record.
+
+- `pnpm test:e2e:headed` shows the same workflows for debugging.
+- `pnpm test:e2e:native` opens visible windows and enters full screen. It checks Calendar creation and reconnection with native focus, then verifies full-screen restoration after a restart.
+
+CI runs both suites in stages. Ubuntu checks the source, runs `pnpm test:portable`, builds the Electron bundle and runs the profile tests under Xvfb. After those checks pass, macOS uses that bundle, builds the native file reader once with `pnpm test:macos`, and runs the collection and native suites. Only GitHub-hosted runners repeat the copy tests with the system clipboard. Local runs use a test clipboard.
+
+Desktop unit tests run on Ubuntu by default. Add suites that need the macOS file reader to `nativeTests` in [vite.config.ts](vite.config.ts). The required `desktop` check combines both jobs. Changes limited to the documentation, tooling and portable test paths listed in [ci.yml](.github/workflows/ci.yml) can finish on Ubuntu alone.
 
 | Command           | Purpose                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |

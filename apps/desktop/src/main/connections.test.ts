@@ -133,7 +133,7 @@ it('revokes access before saving, keeps failed disconnects retryable and never r
 it('preserves unreadable or newer workspace state and retries after repair', async () => {
   const { a, file, profile, open, connections, workspace } = await setup()
   await mkdir(join(profile, 'workspace'), { recursive: true })
-  for (const bytes of ['{', '{"version":2,"exampleCreated":true}']) {
+  for (const bytes of ['{', '{"version":2,"bindings":[],"retired":[],"examples":[]}']) {
     await writeFile(file, bytes)
     await expect(connections.list()).rejects.toThrow()
     expect(await open(a)).toMatchObject({ error: { code: 'SAVE_FAILED' } })

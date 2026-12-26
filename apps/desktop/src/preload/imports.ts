@@ -35,6 +35,10 @@ export function importBridge(
       if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
       return invoke('getGitHubCliHint', {})
     },
+    async calendarExample(...args) {
+      if (args.length !== 1) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
+      return run((importId) => invoke('calendarExample', { ...args[0], importId }))
+    },
     async listConnections(...args) {
       if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
       return invoke('listConnections', {})
