@@ -1,10 +1,10 @@
 import type { IpcRenderer, IpcRendererEvent } from 'electron'
-import type { ImportApi, ImportProgress, ReaderApi, Requests } from '../shared/bridge'
+import type { GitHubApi, ImportApi, ImportProgress, ReaderApi, Requests } from '../shared/bridge'
 import { channels } from '../shared/bridge'
 
 export function importBridge(
   ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>,
-): ImportApi & ReaderApi {
+): ImportApi & ReaderApi & GitHubApi {
   let active: string | undefined
 
   async function invoke<K extends keyof Requests>(
@@ -31,6 +31,10 @@ export function importBridge(
   }
 
   return {
+    async getGitHubCliHint(...args) {
+      if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
+      return invoke('getGitHubCliHint', {})
+    },
     async calendarExample(...args) {
       if (args.length !== 1) return { status: 'error', error: { code: 'INVALID_REQUEST' } }
       return run((importId) => invoke('calendarExample', { ...args[0], importId }))

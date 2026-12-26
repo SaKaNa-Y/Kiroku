@@ -7,7 +7,10 @@ import * as z from 'zod/mini'
 import { events, historyChannel, historyChanged } from '../shared/diagnostics'
 
 const historyRequest = z.strictObject({ action: z.enum(['read', 'clear']) })
-const failures: Record<Exclude<keyof Requests, 'cancelImport'>, SessionCode> = {
+const failures: Record<
+  Exclude<keyof Requests, 'cancelImport' | 'getGitHubCliHint'>,
+  SessionCode
+> = {
   listConnections: 'CONNECTION_FAILED',
   resumeCollection: 'IMPORT_FAILED',
   disconnectCollection: 'CONNECTION_FAILED',
@@ -77,7 +80,12 @@ export class Diagnostics {
   }
 
   observe(operation: keyof Requests, result: Awaited<ReturnType<Requests[keyof Requests]>>) {
-    if (operation === 'cancelImport' || result.status === 'canceled') return
+    if (
+      operation === 'cancelImport' ||
+      operation === 'getGitHubCliHint' ||
+      result.status === 'canceled'
+    )
+      return
     if (result.status === 'error') {
       const code = result.error.code
       if (code === 'IMPORT_CANCELED') return

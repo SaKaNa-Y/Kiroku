@@ -27,6 +27,8 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
       HOME: home,
       KIROKU_DATA_DIR: profile,
       ELECTRON_RENDERER_URL: 'http://127.0.0.1:1',
+      PATH: home,
+      GH_CONFIG_DIR: home,
     },
   })
   t.after(async () => {
@@ -54,6 +56,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'getSystemLanguage',
     'getLayout',
     'saveLayout',
+    'getGitHubCliHint',
     'calendarExample',
     'listConnections',
     'disconnectCollection',
@@ -75,6 +78,14 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'sessionHistory',
     'onHistory',
   ])
+  assert.deepEqual(await page.evaluate(() => window.kiroku.getGitHubCliHint('other.host')), {
+    status: 'error',
+    error: { code: 'INVALID_REQUEST' },
+  })
+  assert.deepEqual(await page.evaluate(() => window.kiroku.getGitHubCliHint()), {
+    status: 'ok',
+    data: { kind: 'unavailable' },
+  })
   const language = await page.evaluate(() => window.kiroku.getSystemLanguage())
   assert.equal(language.ok, true)
   assert.equal(await page.locator('html').getAttribute('lang'), language.data)
