@@ -7,6 +7,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Popover } from '@base-ui/react/popover'
 import { Reader } from './Reader'
+import { Home } from './Home'
+import type { HomeItem } from './homeItems'
+import type { RecordSummary } from '../../shared/bridge'
 import './projects.css'
 
 type Project = CollectionView['projects'][number]
@@ -64,7 +67,15 @@ export function Projects({
   destination,
   settings,
   refresh,
+  allProjects,
+  progress,
+  externalRecord,
+  extraBack,
 }: {
+  allProjects?: ReactNode
+  progress?: (projectId: string) => ReactNode
+  externalRecord?: { projectId: string; record: RecordSummary }
+  extraBack?: ReactNode
   refresh: () => void
   view: CollectionView
   destination?: WorkPage | undefined
@@ -74,17 +85,25 @@ export function Projects({
   const { projects } = view
   const [initial, setInitial] = useState(destination)
   const [choice, select] = useState<Project | undefined>(
-    destination?.project
-      ? projects.find((p) => p.projectId === destination.project)
+    externalRecord || destination?.project
+      ? projects.find((p) => p.projectId === (externalRecord?.projectId ?? destination?.project))
       : projects.length === 1
         ? projects[0]
         : undefined,
   )
+  const [page, showPage] = useState<'home' | 'reader'>(
+    !externalRecord && destination?.dashboard === 'home' ? 'home' : 'reader',
+  )
+  const [passage, setPassage] = useState<string>()
   function setSelected(project: Project | undefined) {
+    setPassage(undefined)
+    showPage('reader')
     setInitial(undefined)
     select(project)
   }
-  const [duplicate, setDuplicate] = useState<DuplicateRecord>()
+  const [duplicate, setDuplicate] = useState<DuplicateRecord | undefined>(
+    externalRecord ? { ...externalRecord, path: '' } : undefined,
+  )
   const selected = projects.find((p) => p.projectId === choice?.projectId)
   const [menu, setMenu] = useState(false)
   const [menuQuery, setMenuQuery] = useState('')
@@ -98,7 +117,7 @@ export function Projects({
   useEffect(() => {
     const target = search.current ?? heading.current
     target?.focus()
-  }, [selected?.projectId])
+  }, [selected?.projectId, page])
 
   if (!projects.length)
     return (
@@ -187,10 +206,45 @@ export function Projects({
     )
   }
 
+  function home() {
+    setMenu(false)
+    setQuery('')
+    showPage('home')
+    rememberPage(view.connectionId, undefined, undefined, 'home')
+  }
+  function open(item: HomeItem, text?: string) {
+    setSelected(item.project)
+    setPassage(text)
+    setDuplicate({
+      projectId: item.project.projectId,
+      path: item.project.path,
+      record: item.record,
+    })
+  }
+  const homeButton = (
+    <Button className="home-link" onClick={home}>
+      <span className="icon i-lucide-house" aria-hidden="true" />
+      {t('board.home')}
+    </Button>
+  )
+  if (page === 'home')
+    return (
+      <Home
+        view={view}
+        open={open}
+        details={details}
+        allProjects={allProjects}
+        directory={choices(setSelected)}
+      />
+    )
   if (!selected)
     return (
       <section className="project-pane">
-        <h1>{t('chooseProject')}</h1>
+        <div className="home-bar">
+          <h1>{t('chooseProject')}</h1>
+          {homeButton}
+          {allProjects}
+        </div>
         <p>
           {t('projectCount', { count: projects.length })} ·{' '}
           {countLabel(projects.reduce((sum, project) => sum + project.recordCount, 0))}
@@ -234,6 +288,7 @@ export function Projects({
                     setMenu(false)
                     setSelected(next)
                   }, true)}
+                  {homeButton}
                 </Popover.Popup>
               </Popover.Positioner>
             </Popover.Portal>
@@ -251,6 +306,7 @@ export function Projects({
   )
   return (
     <Reader
+      {...{ initialPassage: passage }}
       refresh={refresh}
       key={selected.projectId}
       connection={view.connectionId}
@@ -269,18 +325,26 @@ export function Projects({
       menu={menu}
       settings={settings}
       back={
-        projects.length > 1 && (
-          <Button
-            className="project-back"
-            onClick={() => {
-              rememberPage(view.connectionId)
-              setSelected(undefined)
-            }}
-          >
-            <span aria-hidden="true" className="icon i-lucide-arrow-left" />
-            {t('backToProjects')}
-          </Button>
-        )
+        <>
+          <div className="home-navigation">
+            {extraBack}
+            {homeButton}
+            {progress?.(selected.projectId)}
+            {allProjects}
+          </div>
+          {projects.length > 1 && (
+            <Button
+              className="project-back"
+              onClick={() => {
+                rememberPage(view.connectionId)
+                setSelected(undefined)
+              }}
+            >
+              <span aria-hidden="true" className="icon i-lucide-arrow-left" />
+              {t('backToProjects')}
+            </Button>
+          )}
+        </>
       }
     />
   )

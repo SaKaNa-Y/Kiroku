@@ -496,5 +496,26 @@
     "back": "后退",
     "forward": "前进",
     "evidence": "证据"
+  },
+  "board": {
+    "home": "首页",
+    "attention": "需要关注",
+    "actions": "下一步行动",
+    "waiting": "等待中",
+    "all": "全部项目",
+    "selected": "已选 {{count}} 个项目",
+    "clear": "清除项目筛选",
+    "search": "搜索当前视图",
+    "reasons": "全部原因",
+    "sort": "排序方式",
+    "date": "最近更新",
+    "title": "标题",
+    "project": "项目",
+    "priority": "优先级",
+    "reverse": "反转顺序",
+    "suggested": "建议",
+    "more": "展开其余 {{count}} 项",
+    "less": "收起",
+    "none": "暂无匹配事项"
   }
 }
