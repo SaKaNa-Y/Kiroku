@@ -150,7 +150,7 @@ type Project = ReturnType<typeof projectsOf>[number]
 function mergeSources(state: SnapshotState, projects: Project[], url: string) {
   const sources: Observation[] = []
   for (const p of projects) {
-    if (!p.retained.has(url)) continue
+    // A verified snapshot can supply a moved reference before this round removes it.
     const entry = p.entries.get(url)
     if (entry?.state !== 'merged') continue
     const visibility = state.verified(p.projectId, url, entry)
@@ -203,9 +203,6 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
       })
       continue
     }
-    const known = conflict?.knownCommit
-    if (known && !value.entry.mergeCommit && value.visibility === known.visibility)
-      value.entry.mergeCommit = known.entry.mergeCommit
     verified.set(url, value)
     updates.set(url, value)
   }
@@ -215,6 +212,8 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
     const targets: string[] = []
     if (!p.uncertain) {
       for (const url of entries.keys()) {
+        // Removing a disputed source would let the next round reuse the remaining claim.
+        if (conflicts.has(url) && !verified.has(url)) continue
         if (!p.retained.has(url)) {
           entries.delete(url)
           targets.push(url)
@@ -238,7 +237,10 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
         problems.push({ projectId, url, reason: 'local-only' })
         continue
       }
-      const next = nextEntry(previous, update.entry)
+      // Only a new reference can reuse a complete observation matching the rechecked date.
+      // Corrections and local verification use the actual response.
+      const source = previous ? undefined : conflicts.get(url)?.reusableSource(update)
+      const next = nextEntry(previous, source?.entry ?? update.entry)
       if (previous !== next) {
         entries.set(url, next)
         targets.push(url)
