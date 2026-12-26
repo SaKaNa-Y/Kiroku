@@ -163,3 +163,25 @@ test('preserve trailing Unicode spaces in a branch name', async (t) => {
   assert.equal(git('rev-parse', batch.base.branch), batch.base.head)
   assert.equal(git('rev-parse', 'HEAD'), saved)
 })
+
+test('avoid two Git entries for equivalent project directory names', async (t) => {
+  const { batch, git } = await fixture(t)
+  git(
+    'update-index',
+    '--add',
+    '--cacheinfo',
+    '100644',
+    git('rev-parse', ':note'),
+    'ẞ/github-status.json',
+  )
+  batch.changes = [{ path: 'ß/github-status.json', before: null, after: '{}' }]
+  await assert.rejects(
+    commitSnapshots({
+      ...batch,
+      prepare: async () => {
+        assert.fail('overlap')
+      },
+    }),
+    /overlaps/,
+  )
+})
