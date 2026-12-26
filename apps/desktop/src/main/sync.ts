@@ -94,9 +94,9 @@ export class RecordsSync {
   private closing = false
   private readonly scheduler: SyncScheduler<
     { status: string; commits: SyncCommit[] },
-    SyncState['stage'] | undefined
+    SyncState | undefined,
+    NonNullable<SyncState['preview']>
   >
-  private readonly listeners = new Set<(connection: string) => void>()
   constructor(
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
@@ -106,7 +106,22 @@ export class RecordsSync {
     this.scheduler = new SyncScheduler({
       acquire: (id) => acquireSyncLock(this.sessions.get(id)!.path, 'schedule'),
       authorization: (id) => this.sessions.get(id)?.generation,
-      snapshot: (id) => this.sessions.get(id)?.state.stage,
+      snapshot: (id) => {
+        const state = this.sessions.get(id)?.state
+        if (!state) return
+        const preview = state.preview && { ...state.preview, changes: [] }
+        return structuredClone({ ...state, preview })
+      },
+      preview: async (id, key) => {
+        const session = this.sessions.get(id)
+        if (!session) return
+        const { generation, state } = session
+        await this.authorized(session, generation)
+        await this.checkKey(session, generation)
+        await this.authorized(session, generation)
+        if (state.grants.managed && state.grants.write && state.preview?.id === key)
+          return structuredClone(state.preview)
+      },
       // Automatic tracking selects waits only. A full manual request also includes references.
       automaticTargets: () => [],
       due: (id) => this.eligible(id),
@@ -119,42 +134,44 @@ export class RecordsSync {
   }
 
   subscribe(listener: (connection: string) => void) {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
+    return this.scheduler.subscribe(undefined, (id) => {
+      try {
+        listener(id)
+      } catch {
+        console.warn('Could not notify the sync view.')
+      }
+    })
   }
-
   private changed(id: string) {
     this.scheduler.invalidate(id)
-    for (const notify of this.listeners) notify(id)
   }
 
   private async schedule(session: Session) {
     const { connection: id, generation, state } = session
     if (state.grants.frequency === 'off' || !state.grants.read) return this.scheduler.stop(id)
-    const owned = await this.scheduler.start(id).catch(() => false)
+    const owned = await this.scheduler.start(id).catch(() => undefined)
     if (
       !owned &&
       !this.closing &&
       this.sessions.get(id) === session &&
       session.generation === generation
     ) {
-      blocked(state, 'schedule-busy')
+      blocked(state, owned === false ? 'schedule-busy' : 'queue')
       this.changed(id)
     }
+    return owned && session.generation === generation
   }
   private eligible(id: string) {
     const s = this.sessions.get(id)
     if (
       !s ||
-      s.running ||
       !s.next ||
       s.archivePlan ||
       s.state.grants.frequency === 'off' ||
       !s.state.grants.read
     )
       return
+    if (s.running) return s.manual && s.controller && !s.pending ? this.due(s) : undefined
     if (s.pending && (s.manual || s.state.stage !== 'waiting')) return
     if (s.state.stage === 'waiting' || s.state.stage === 'idle') return this.due(s)
   }
@@ -209,42 +226,49 @@ export class RecordsSync {
   resume() {
     this.closing = false
     this.scheduler.resume()
-    for (const session of this.sessions.values()) void this.schedule(session)
     this.wake()
   }
   wake() {
     if (this.closing) return
     this.scheduler.invalidate()
     for (const session of this.sessions.values()) {
-      if (session.pending && !session.running && session.state.grants.read)
-        this.recover(session, false)
-      else if (
-        !session.running &&
-        session.state.grants.read &&
-        (session.archivePlan || session.archiveDue)
-      )
-        this.resumeArchive(session)
-      else if (
-        !session.running &&
-        session.state.grants.verifyRemote &&
-        session.state.grants.read &&
-        session.destinationKey
-      ) {
-        const generation = session.generation
-        session.running = this.validateRemote(session, generation)
-          .catch(() => {
-            if (
-              session.generation === generation &&
-              session.state.problems?.[0]?.reason !== 'exposure'
-            )
-              blocked(session.state, 'access-changed')
-          })
-          .finally(() => {
-            session.running = undefined
-            this.save(session)
-          })
-          .catch(() => blocked(session.state, 'queue'))
-      }
+      if (session.state.grants.frequency === 'off') this.resumeSession(session)
+      else
+        void this.schedule(session).then((owned) => {
+          if (owned === true && !this.closing && this.sessions.get(session.connection) === session)
+            this.resumeSession(session)
+        })
+    }
+  }
+  private resumeSession(session: Session) {
+    if (session.pending && !session.running && session.state.grants.read)
+      this.recover(session, false)
+    else if (
+      !session.running &&
+      session.state.grants.read &&
+      (session.archivePlan || session.archiveDue)
+    )
+      this.resumeArchive(session)
+    else if (
+      !session.running &&
+      session.state.grants.verifyRemote &&
+      session.state.grants.read &&
+      session.destinationKey
+    ) {
+      const generation = session.generation
+      session.running = this.validateRemote(session, generation)
+        .catch(() => {
+          if (
+            session.generation === generation &&
+            session.state.problems?.[0]?.reason !== 'exposure'
+          )
+            blocked(session.state, 'access-changed')
+        })
+        .finally(() => {
+          session.running = undefined
+          this.save(session)
+        })
+        .catch(() => blocked(session.state, 'queue'))
     }
   }
   // Anchor the allowance to the observation, so polling cannot move the deadline forward.
@@ -442,7 +466,17 @@ export class RecordsSync {
       if (targets.length) this.resumeArchive(session, targets)
       else state.archiveResult = 'needMerge'
     } else if (input.action === 'start' || input.action === 'retry') {
-      if (!session.running && session.archivePlan && input.action === 'retry')
+      if (input.action === 'retry' && state.problems?.some((p) => p.reason === 'schedule-busy')) {
+        if (await this.schedule(session)) {
+          if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
+          state.stage = 'idle'
+          state.pending = 0
+          state.problems = []
+          session.next ??= period(session)
+          this.save(session)
+          this.resumeSession(session)
+        }
+      } else if (!session.running && session.archivePlan && input.action === 'retry')
         this.resumeArchive(session)
       else if (!session.running && session.pending && input.action === 'retry')
         this.recover(session, true)
@@ -723,6 +757,11 @@ export class RecordsSync {
       .catch(() => blocked(state, 'queue'))
       .finally(() => {
         session.running = undefined
+        if (session.generation === generation) this.save(session)
+      })
+      .catch(() => {
+        blocked(state, 'queue')
+        this.changed(session.connection)
       })
   }
   private waitForRetry(session: Session) {
@@ -738,7 +777,7 @@ export class RecordsSync {
     state.archiveResult = undefined
     session.manual = manual
     const previous = session.next
-    session.next = undefined
+    if (!manual) session.next = undefined
     state.stage = 'checking'
     state.pending = 0
     state.archiveNotes = undefined

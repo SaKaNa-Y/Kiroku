@@ -207,6 +207,10 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.archiveBlocked')
     case 'interrupted':
       return t('sync.problem.interrupted')
+    case 'schedule-busy':
+      return t('sync.problem.scheduleBusy')
+    case 'sync-busy':
+      return t('sync.problem.writeBusy')
     case 'queue':
       return t('sync.problem.queue')
     case 'write-blocked':

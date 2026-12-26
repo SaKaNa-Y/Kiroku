@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { acquireSyncLock } from '@kiroku/records/sync'
 import { parseRecord, resolveInventory } from '@kiroku/records'
 import {
   destinationScope,
@@ -1110,6 +1111,36 @@ it('keeps unrelated read warnings after empty and blocked manual archive checks'
   await vi.advanceTimersByTimeAsync(0)
   expect((await test.status()).problems).toEqual([{ reason: 'archive-blocked' }, ...problems!])
   expect(test.readBatch).toHaveBeenCalledOnce()
+})
+
+it('does not resume an automatic write when another process owns scheduling', async () => {
+  const test = await interrupt()
+  const row = test.queue.all()[0]
+  row.manual = false
+  row.state.grants.frequency = 'auto'
+  test.queue.put(row)
+  vi.mocked(reconcile).mockClear()
+  vi.mocked(acquireSyncLock).mockResolvedValueOnce(undefined)
+  await test.restart()
+  expect(reconcile).not.toHaveBeenCalled()
+  expect((await test.status()).problems?.[0]?.reason).toBe('schedule-busy')
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(reconcile).toHaveBeenCalledOnce()
+})
+
+it('notifies observers when an interrupted write cannot be reconciled', async () => {
+  const test = await interrupt()
+  vi.mocked(reconcile).mockResolvedValue('blocked')
+  await test.restart()
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.queue.all()[0].state.stage).toBe('blocked')
+  expect(listener).toHaveBeenCalledWith(test.id)
+  unsubscribe()
 })
 
 it('isolates malformed observations from neighboring stored sessions', async () => {
