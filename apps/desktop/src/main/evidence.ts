@@ -11,7 +11,8 @@ import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { inspectImage } from './image'
-import { readBoundedFile, validProjectPath } from './source'
+import { validProjectPath } from '@kiroku/records'
+import { readBoundedFile } from './source'
 
 export function destination(owner: string, url: string) {
   const hash = url.indexOf('#')

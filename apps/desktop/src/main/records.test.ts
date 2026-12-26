@@ -1,7 +1,7 @@
 import { globSync, readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import type { RecordInput } from '@kiroku/records'
-import { resolveInventory } from '../shared/records/inventory'
+import { resolveInventory } from '@kiroku/records'
 import { parseRecord } from '@kiroku/records'
 import { progressFor, statusFor } from '../shared/records/progress'
 import { evidenceDirectory } from './evidence'
