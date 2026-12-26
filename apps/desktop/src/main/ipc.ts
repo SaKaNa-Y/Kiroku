@@ -191,8 +191,10 @@ export function registerImports(
     status: 'ok' as const,
     data: { accepted: workspace.cancel(importId) || (calendar?.cancel(importId) ?? false) },
   }))
-  handle('listRecords', z.strictObject({ viewId: z.uuidv4(), projectId: z.string() }), (input) =>
-    workspace.listRecords(input),
+  handle(
+    'listRecords',
+    z.strictObject({ viewId: z.uuidv4(), projectId: z.string(), work: z.optional(z.boolean()) }),
+    (input) => workspace.listRecords(input),
   )
   handle('getRecord', z.strictObject({ viewId: z.uuidv4(), recordRef: z.uuidv4() }), (input) =>
     workspace.getRecord(input),

@@ -18,10 +18,20 @@ async function fullScreen(app, action) {
   return app.evaluate(async ({ BrowserWindow }, action) => {
     const window = BrowserWindow.getAllWindows()[0]
     const enter = action !== 'leave'
-    if (action !== 'restore' || !window.isFullScreen()) {
+    const event = enter ? 'enter-full-screen' : 'leave-full-screen'
+    // On macOS isFullScreen() can change before the animation finishes.
+    if (action !== 'restore' || !window.completedFullScreenEntry) {
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Full screen transition timed out')), 8000)
-        window.once(enter ? 'enter-full-screen' : 'leave-full-screen', () => {
+        const timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `Full screen ${action} timed out waiting for ${event} (isFullScreen=${window.isFullScreen()})`,
+              ),
+            ),
+          8000,
+        )
+        window.once(event, () => {
           clearTimeout(timer)
           resolve()
         })

@@ -1,0 +1,237 @@
+.progress-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  padding: 18px;
+  gap: 12px;
+}
+.progress-page header,
+.progress-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.progress-page h1 {
+  font-size: 19px;
+  font-weight: 560;
+  overflow-wrap: anywhere;
+}
+.progress-page small {
+  margin-left: auto;
+  color: var(--sub);
+}
+.progress-tools input,
+.progress-tools button,
+.progress-tools select,
+.progress-menu button {
+  font: inherit;
+  background: var(--soft);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.progress-tools input {
+  flex: 1;
+  min-width: 110px;
+}
+.progress-tools button:hover,
+.progress-menu button:hover {
+  background: var(--plate);
+}
+.progress-menu {
+  padding: 12px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px #0002;
+  max-height: min(70vh, var(--available-height));
+  overflow: auto;
+}
+.progress-menu fieldset {
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.progress-menu label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+}
+.progress-menu legend {
+  color: var(--sub);
+  font-size: 12px;
+}
+.progress-scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  isolation: isolate;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.progress-scroll table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.progress-scroll th,
+.progress-scroll td {
+  line-height: 1.5;
+  padding: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+  background: var(--base);
+  border-bottom: 1px solid var(--line);
+}
+.progress-scroll th {
+  background: var(--soft);
+  font-weight: 550;
+}
+.progress-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.progress-scroll thead th:not([data-side='center']) {
+  z-index: 3;
+}
+.progress-scroll [data-side='left'] {
+  box-shadow:
+    1px 0 var(--line),
+    3px 0 5px #0001;
+}
+.progress-scroll [data-side='right'] {
+  box-shadow:
+    -1px 0 var(--line),
+    -3px 0 5px #0001;
+}
+.progress-scroll tbody th span {
+  position: sticky;
+  left: 10px;
+}
+.progress-scroll tr:is(:hover, [data-selected='true']) td {
+  background: var(--soft);
+}
+.progress-scroll p {
+  margin: 12px;
+  color: var(--sub);
+}
+.progress-scroll button {
+  min-width: 24px;
+  min-height: 24px;
+}
+.progress-scroll .progress-open {
+  display: block;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.progress-open::first-line {
+  font-weight: 580;
+}
+.progress-open:hover {
+  text-decoration: underline;
+}
+.progress-scroll mark {
+  background: #ffdb80;
+  color: #201a00;
+}
+.progress-columns {
+  min-width: min(355px, 85vw);
+  font-size: 13px;
+}
+.progress-menu button {
+  padding: 4px 7px;
+  margin: 2px;
+}
+.progress-option,
+.progress-menu fieldset div {
+  display: flex;
+  align-items: center;
+}
+.progress-option {
+  cursor: grab;
+  position: relative;
+}
+.progress-option label {
+  flex: 1;
+}
+.progress-menu fieldset div input {
+  max-width: 65px;
+}
+.progress-menu button[aria-pressed='true'] {
+  background: var(--fg);
+  color: var(--base);
+}
+.progress-menu p {
+  max-width: 300px;
+  color: var(--sub);
+  margin: 6px;
+}
+.progress-scroll thead th {
+  cursor: grab;
+}
+.progress-scroll thead th:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -3px;
+}
+.progress-scroll .progress-resize {
+  position: absolute;
+  cursor: col-resize;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  min-width: 8px;
+  touch-action: none;
+}
+.progress-scroll [data-side='right'] .progress-resize {
+  left: 0;
+  right: auto;
+}
+.progress-resize::after {
+  content: '';
+  height: 60%;
+  width: 1px;
+  background: var(--line);
+}
+.progress-resize:is(:hover, :focus-visible)::after {
+  width: 3px;
+  background: var(--sub);
+}
+.progress-option[data-drop='before'] {
+  box-shadow: inset 0 2px var(--fg);
+}
+.progress-option[data-drop='after'] {
+  box-shadow: inset 0 -2px var(--fg);
+}
+.progress-scroll th[data-drop='before'] {
+  box-shadow: inset 3px 0 var(--fg);
+}
+.progress-scroll th[data-drop='after'] {
+  box-shadow: inset -3px 0 var(--fg);
+}
+.progress-scroll th[data-drop]::after,
+.progress-option[data-drop]::after {
+  content: attr(data-action);
+  position: absolute;
+  left: 0;
+  top: 100%;
+  background: var(--fg);
+  color: var(--base);
+  font-size: 12px;
+  padding: 2px 4px;
+  z-index: 6;
+  pointer-events: none;
+}
+.route-host:not([hidden]) {
+  display: contents;
+}

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmod,
@@ -179,4 +180,28 @@ it('protect executable mode edits on replacement and deletion', async () => {
     ).rejects.toThrow()
     expect(await read(file)).toBe('original')
   }
+})
+
+it('remove the partial staging file when a write exceeds the process file limit', async () => {
+  const { root, write, read, path } = await fixture()
+  await write('README.md', 'old')
+  const { identity } = await readSourceFile(root, 'README.md')
+  const binding = join(import.meta.dirname, '../../out/native/source.node')
+  // Keep the file size limit and SIGXFSZ handling in a disposable child.
+  execFileSync('/bin/sh', [
+    '-c',
+    'trap "" XFSZ; ulimit -f 2 || exit 1; exec "$@"',
+    'limit',
+    process.execPath,
+    '-e',
+    `const [, binding, root, parent, original] = process.argv
+     require(binding).accessEntry(root, parent, 'README.md', 'publish', original, 'old', 'x'.repeat(8192))
+       .then(() => process.exitCode = 1, error => { if (error.code !== 'EACCES') throw error })`,
+    binding,
+    root.path,
+    root.identity,
+    identity,
+  ])
+  expect(await read('README.md')).toBe('old')
+  expect(await readdir(path(''))).not.toContainEqual(expect.stringMatching(/^\.kiroku-sync-/))
 })
