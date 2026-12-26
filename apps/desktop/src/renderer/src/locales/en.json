@@ -44,7 +44,11 @@
     "reconnect": "Reconnect",
     "retry": "Retry",
     "pauseFailed": "Kiroku could not save the pause. This account may reconnect after restart. Reconnect or sign out before quitting.",
-    "recheck": "Verify"
+    "recheck": "Verify",
+    "attention": "Check your connection",
+    "exit": "Exit tutorial",
+    "tutorial": "Why did Calendar send two reminders? Open the evidence in finding 001 to trace the duplicate.",
+    "dismiss": "Got it"
   },
   "tokenForm": {
     "label": "Personal access token",

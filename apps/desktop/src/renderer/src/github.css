@@ -154,3 +154,92 @@
   line-height: 1.45;
   margin: 8px 0;
 }
+
+.launch.gh-welcome {
+  justify-content: center;
+  min-height: max(100vh, 500px);
+  padding-block: 30px;
+}
+.gh-welcome:has(.with-guide) .wave {
+  mask-image: linear-gradient(transparent 66%, black 108%);
+}
+.gh-welcome .gh-flow:has(.token-form) {
+  min-height: 405px;
+}
+.gh-flow h2 {
+  overflow-wrap: anywhere;
+}
+.gh-flow h2 > .icon {
+  display: inline-block;
+  width: 23px;
+  height: 23px;
+  margin-right: 10px;
+  vertical-align: middle;
+}
+.gh-flow .gh-options button {
+  overflow-wrap: anywhere;
+}
+.gh-options .icon {
+  flex-shrink: 0;
+}
+.slot .gh-launch,
+.slot .gh-profile {
+  margin-top: 13px;
+}
+.gh-profile {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  font-weight: 550;
+}
+.gh-profile span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gh-avatar {
+  display: grid;
+  place-items: center;
+  background: var(--fg);
+  color: var(--base);
+  flex-shrink: 0;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+}
+.preferences > .gh-settings:first-of-type {
+  margin-top: 10px;
+}
+.gh-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  font-size: 13px;
+  background: var(--soft);
+  border-block: 1px solid var(--line);
+}
+.gh-tip button,
+.gh-exit {
+  font-weight: 550;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--plate);
+}
+@media (max-height: 640px) {
+  .launch.first:has(.gh-launch) {
+    padding-block: 25px 15px;
+    gap: 14px;
+  }
+  .launch.first:has(.gh-launch) .example {
+    margin-top: 4px;
+  }
+}
+@media (min-width: 810px) and (max-width: 880px) {
+  .launch.gh-welcome {
+    padding-inline: 5vw;
+  }
+}

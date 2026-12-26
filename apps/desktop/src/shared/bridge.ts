@@ -121,6 +121,7 @@ export interface ConnectionList {
 export type ResumeRequest = { connectionId: string; locate: boolean; language: Language }
 
 export interface CollectionView {
+  example?: true
   initialRecord?: RecordSummary
   connectionId?: string
   viewId: string

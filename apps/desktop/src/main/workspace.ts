@@ -257,6 +257,7 @@ export class Workspace {
             row.identity === root.identity && row.sourceId === candidate.view.collection.sourceId,
         )
       ) {
+        candidate.view.example = true
         candidate.view.collection.label = 'Calendar Example'
         const calendar = candidate.inventory.projects.find(
           (p) => p.projectId === 'example-calendar',

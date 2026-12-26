@@ -128,7 +128,10 @@ export function GitHubSignIn({
         <span aria-hidden className="i-lucide-arrow-left" />
         {t('gh.back')}
       </button>
-      <h2>{current ? t('gh.replace', { login: current.login }) : t('gh.connect')}</h2>
+      <h2>
+        <span aria-hidden className="icon i-lucide-github" />
+        {current ? t('gh.replace', { login: current.login }) : t('gh.connect')}
+      </h2>
       {next ? (
         <div className="gh-review">
           <strong>@{next.login}</strong>

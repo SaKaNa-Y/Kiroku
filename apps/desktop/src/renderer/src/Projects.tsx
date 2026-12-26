@@ -1,3 +1,4 @@
+import { rememberPage, type WorkPage } from './workPage'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { CollectionView, DuplicateRecord } from '../../shared/bridge'
 import { Button } from '@base-ui/react/button'
@@ -60,18 +61,29 @@ function Mark({ label }: { label: string }) {
 
 export function Projects({
   view,
+  destination,
   settings,
   refresh,
 }: {
   refresh: () => void
   view: CollectionView
+  destination?: WorkPage | undefined
   settings: ReactNode
 }) {
   const { t } = useTranslation()
   const { projects } = view
-  const [choice, setSelected] = useState<Project | undefined>(
-    projects.length === 1 ? projects[0] : undefined,
+  const [initial, setInitial] = useState(destination)
+  const [choice, select] = useState<Project | undefined>(
+    destination?.project
+      ? projects.find((p) => p.projectId === destination.project)
+      : projects.length === 1
+        ? projects[0]
+        : undefined,
   )
+  function setSelected(project: Project | undefined) {
+    setInitial(undefined)
+    select(project)
+  }
   const [duplicate, setDuplicate] = useState<DuplicateRecord>()
   const selected = projects.find((p) => p.projectId === choice?.projectId)
   const [menu, setMenu] = useState(false)
@@ -241,6 +253,8 @@ export function Projects({
     <Reader
       refresh={refresh}
       key={selected.projectId}
+      connection={view.connectionId}
+      restoreRecord={initial?.project === selected.projectId ? initial.record : undefined}
       viewId={view.viewId}
       projectId={selected.projectId}
       projectPath={selected.path}
@@ -256,7 +270,13 @@ export function Projects({
       settings={settings}
       back={
         projects.length > 1 && (
-          <Button className="project-back" onClick={() => setSelected(undefined)}>
+          <Button
+            className="project-back"
+            onClick={() => {
+              rememberPage(view.connectionId)
+              setSelected(undefined)
+            }}
+          >
             <span aria-hidden="true" className="icon i-lucide-arrow-left" />
             {t('backToProjects')}
           </Button>

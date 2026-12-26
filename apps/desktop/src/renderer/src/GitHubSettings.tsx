@@ -1,38 +1,26 @@
+import { useGitHub } from './GitHubProvider'
 import { Dialog } from '@base-ui/react/dialog'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../../shared/accounts'
 import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 export function GitHubSettings() {
   const { t } = useTranslation()
-  const [account, setAccount] = useState<Account>()
-  const [ready, setReady] = useState(false)
+  const { account, setAccount, ready, reload, failed, unsaved, unverified } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
-  useEffect(() => {
-    let active = true
-    void requestAccount({ action: 'list' }).then((result) => {
-      if (!active) return
-      if (result.kind !== 'accounts') {
-        setError(t('gh.failed'))
-        return
-      }
-      if (result.deactivationNotSaved)
-        setError(result.accounts[0]?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved'))
-      setAccount(result.accounts[0])
-      setReady(true)
-    })
-    return () => {
-      active = false
-    }
-  }, [t])
   async function retry(current: Account) {
     setBusy(true)
     const check = await requestAccount({ action: 'recheck', version: current.version })
     const result = check.kind === 'accounts' ? check : await requestAccount({ action: 'list' })
-    if (result.kind === 'accounts') setAccount(result.accounts[0])
+    if (result.kind === 'accounts')
+      setAccount(
+        result.accounts[0],
+        result.deactivationNotSaved,
+        check.kind === 'unavailable' || check.kind === 'save-failed',
+      )
     setError(
       check.kind === 'deactivation-not-saved'
         ? t('gh.pauseFailed')
@@ -59,7 +47,7 @@ export function GitHubSettings() {
       setError('')
     } else {
       const latest = await requestAccount({ action: 'list' })
-      if (latest.kind === 'accounts') setAccount(latest.accounts[0])
+      if (latest.kind === 'accounts') setAccount(latest.accounts[0], latest.deactivationNotSaved)
       setError(result.kind === 'deactivation-not-saved' ? t('gh.unsaved') : t('gh.cleanup'))
     }
     setBusy(false)
@@ -81,7 +69,9 @@ export function GitHubSettings() {
               </div>
               <small>
                 {account.state === 'connected'
-                  ? t('gh.connected')
+                  ? unverified
+                    ? t('gh.attention')
+                    : t('gh.connected')
                   : account.state === 'removing'
                     ? t('gh.removing')
                     : account.state === 'locked'
@@ -119,7 +109,17 @@ export function GitHubSettings() {
             {t('gh.connect')}
           </button>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {failed && (
+        <p role="alert">
+          {t('gh.failed')} <button onClick={reload}>{t('gh.retry')}</button>
+        </p>
+      )}
+      {unverified && !error && <p role="alert">{t('gh.unavailable')}</p>}
+      {unsaved ? (
+        <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
+      ) : (
+        error && <p role="alert">{error}</p>
+      )}
       {flow && (
         <Dialog.Root
           open
@@ -165,5 +165,39 @@ export function GitHubSettings() {
         </Dialog.Root>
       )}
     </section>
+  )
+}
+
+export function GitHubShortcut() {
+  const { account, ready, unverified } = useGitHub()
+  const { t } = useTranslation()
+  if (!ready) return null
+  return (
+    <Dialog.Root>
+      <Dialog.Trigger className="gh-profile">
+        {account ? (
+          <>
+            <span className="gh-avatar" aria-hidden>
+              {account.login[0]?.toUpperCase()}
+            </span>
+            <span>@{account.login}</span>
+            {(account.state !== 'connected' || unverified) && (
+              <span className="icon i-lucide-triangle-alert" aria-label={t('gh.attention')} />
+            )}
+          </>
+        ) : (
+          t('gh.connect')
+        )}
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="shade" />
+        <Dialog.Popup className="popup preferences" aria-label="GitHub">
+          <Dialog.Close className="close" aria-label={t('close')}>
+            <span className="icon i-lucide-x" aria-hidden />
+          </Dialog.Close>
+          <GitHubSettings />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }
