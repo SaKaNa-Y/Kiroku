@@ -422,3 +422,11 @@ export function repositoryMoveReport(inventory: Collection['inventory'], from: s
   }
   return { source, destination, active, archived }
 }
+
+export {
+  SyncScheduler,
+  type RoundRequest,
+  type ScheduledRound,
+  type SchedulerHost,
+} from '#src/scheduler'
+export { planNextSync, defaultRetryDelays } from '#src/sync-retry'
