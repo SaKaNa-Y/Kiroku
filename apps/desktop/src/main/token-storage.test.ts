@@ -261,7 +261,9 @@ it('reports when a rejected token could only be paused for this process', async 
     })
     expect(await accounts.run({ action: 'list' })).toMatchObject({
       accounts: [{ state: 'paused' }],
+      deactivationNotSaved: true,
     })
+    expect(await accounts.drain()).toEqual({ deactivationNotSaved: true })
   } finally {
     await rename(dir + '-moved', dir)
   }

@@ -131,3 +131,26 @@
     margin-top: 20px;
   }
 }
+
+.gh-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 10px;
+}
+.gh-actions button {
+  font-size: 13px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--base);
+}
+.gh-actions .gh-signout {
+  margin-left: auto;
+}
+.gh-settings p {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 8px 0;
+}
