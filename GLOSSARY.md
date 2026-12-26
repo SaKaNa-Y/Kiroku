@@ -248,6 +248,14 @@ _Avoid_ Decision, approval
 The relationship between a proposed or delivered change and the part of a **Primary record** it addresses. One change can serve several records in different ways.\
 _Avoid_ Mention, resolution
 
+**Delivery target**\
+The change or item a **Delivery** points to. A link to a comment on a pull request or issue identifies the enclosing pull request or issue as the target.\
+_Avoid_ Supporting evidence
+
+**Merge condition**\
+The set of pull requests that must merge before a particular **Next action** can proceed. A **Delivery** can provide context without being part of that set.\
+_Avoid_ Verification result, archive decision
+
 **Outcome**\
 The extent to which work meets the conditions of each agreed **Case**.\
 _Avoid_ Pull request state, archive status
@@ -317,6 +325,10 @@ _Avoid_ Verification result, archive permission
 **Reuse condition**\
 A requirement set in advance for applying a passing **Check** to the same **Case** on another target. A condition can remain unconfirmed when the evidence is incomplete.\
 _Avoid_ Passing result, waiver, archive permission
+
+**Required retest**\
+A requirement for a fresh passing **Check** for a **Case** on the applicable verification target. An earlier pass cannot satisfy it through reuse.\
+_Avoid_ Reused result, suggested follow-up
 
 **Reused result**\
 An earlier **Check** result that a documented comparison or **Applicability judgment** supports using for a particular **Case** on another target. The original execution stays attached to the build that was tested.\
