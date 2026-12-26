@@ -8,8 +8,11 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstring>
+#include <optional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,6 +34,111 @@ struct Entry {
   const char* kind;
 };
 
+// Keep the original entry until we have verified the actual displaced file.
+// A rename between a comparison and the swap must not discard a newer edit.
+struct Publication {
+  std::string original;
+  std::optional<std::string> before, after;
+
+  explicit Publication(const Napi::CallbackInfo& args)
+      : original(args[4].As<Napi::String>().Utf8Value()) {
+    if (!args[5].IsNull()) before = args[5].As<Napi::String>().Utf8Value();
+    if (!args[6].IsNull()) after = args[6].As<Napi::String>().Utf8Value();
+  }
+
+  static bool matches(int parent, const char* name, const std::string& id,
+                      std::string_view expected) {
+    struct stat info;
+    if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) < 0 ||
+        !S_ISREG(info.st_mode) || (info.st_mode & 0111) || identity(info) != id || info.st_nlink != 1)
+      return false;
+    Descriptor input{openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)};
+    if (input.fd < 0 || fstat(input.fd, &info) < 0 || identity(info) != id ||
+        (info.st_mode & 0111) || info.st_size != static_cast<off_t>(expected.size())) return false;
+    size_t offset = 0;
+    char chunk[16384];
+    while (offset < expected.size()) {
+      const auto n = read(input.fd, chunk, sizeof(chunk));
+      if (n <= 0 || static_cast<size_t>(n) > expected.size() - offset ||
+          memcmp(chunk, expected.data() + offset, n) != 0) return false;
+      offset += n;
+    }
+    struct stat current;
+    return fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+           identity(current) == id && current.st_nlink == 1 && current.st_size == info.st_size &&
+           current.st_ctimespec.tv_sec == info.st_ctimespec.tv_sec &&
+           current.st_ctimespec.tv_nsec == info.st_ctimespec.tv_nsec;
+  }
+
+  bool publish(int parent, const std::string& name) const {
+    if ((name != "README.md" && name != "github-status.json") || (!after && !before))
+      return false;
+    const auto dest = name.c_str();
+    if (before && !matches(parent, dest, original, *before)) return false;
+
+    // A private staging directory keeps the displaced file out of the way
+    // of other writers. On an uncertain result retain it for manual recovery.
+    char tmp[] = ".kiroku-sync-XXXXXXXXXXXX";
+    if (!mkdtempat_np(parent, tmp)) return false;
+    Descriptor stage{openat(parent, tmp, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
+    struct stat info;
+    if (stage.fd < 0 || fstat(stage.fd, &info) < 0 ||
+        info.st_uid != geteuid() || (info.st_mode & 0077)) return false;
+    const auto stageId = identity(info);
+    auto cleanup = [&]() {
+      struct stat current;
+      if (fstatat(parent, tmp, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+          identity(current) == stageId) unlinkat(parent, tmp, AT_REMOVEDIR);
+    };
+    const char* slot = "entry";
+    std::string staged;
+    if (after) {
+      Descriptor out{openat(stage.fd, slot, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)};
+      if (out.fd < 0 || fstat(out.fd, &info) < 0) {
+        cleanup();
+        return false;
+      }
+      staged = identity(info);
+      size_t offset = 0;
+      // Before the swap only discard the exact prefix we wrote to our own inode.
+      auto discard = [&]() {
+        if (matches(stage.fd, slot, staged, std::string_view(*after).substr(0, offset)))
+          unlinkat(stage.fd, slot, 0);
+        cleanup();
+        return false;
+      };
+      while (offset < after->size()) {
+        auto n = write(out.fd, after->data() + offset, after->size() - offset);
+        if (n <= 0) return discard();
+        offset += n;
+      }
+      if (fsync(out.fd) < 0) return discard();
+      if (!matches(stage.fd, slot, staged, *after)) return false;
+    }
+    if ((before && !matches(parent, dest, original, *before)) ||
+        (after ? renameatx_np(stage.fd, slot, parent, dest, before ? RENAME_SWAP : RENAME_EXCL)
+               : renameatx_np(parent, dest, stage.fd, slot, RENAME_EXCL)) < 0) {
+      if (after && matches(stage.fd, slot, staged, *after)) unlinkat(stage.fd, slot, 0);
+      cleanup();
+      return false;
+    }
+    if (before) {
+      if (!matches(stage.fd, slot, original, *before)) {
+        if (!after || matches(parent, dest, staged, *after)) {
+          if (renameatx_np(stage.fd, slot, parent, dest, after ? RENAME_SWAP : RENAME_EXCL) == 0 &&
+              after && matches(stage.fd, slot, staged, *after)) unlinkat(stage.fd, slot, 0);
+        }
+        cleanup();
+        return false;
+      }
+      if (unlinkat(stage.fd, slot, 0) < 0) return false;
+    }
+    cleanup();
+    if (after) return matches(parent, dest, staged, *after);
+    return fstatat(parent, dest, &info, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
+  }
+};
+
 class Access final : public Napi::AsyncWorker {
  public:
   explicit Access(const Napi::CallbackInfo& args)
@@ -39,12 +147,15 @@ class Access final : public Napi::AsyncWorker {
         root(args[0].As<Napi::String>().Utf8Value()),
         expected(args[1].As<Napi::String>().Utf8Value()),
         path(args[2].As<Napi::String>().Utf8Value()),
-        operation(args[3].As<Napi::String>().Utf8Value()) {}
+        operation(args[3].As<Napi::String>().Utf8Value()) {
+    if (operation == "publish") publication.emplace(args);
+  }
 
   Napi::Promise::Deferred reply;
 
  private:
   std::string root, expected, path, operation;
+  std::optional<Publication> publication;
   Descriptor file;
   std::string id;
   std::vector<Entry> entries;
@@ -71,6 +182,11 @@ class Access final : public Napi::AsyncWorker {
     struct stat info;
     if (fstat(base.fd, &info) < 0) return fail(errno);
     if (identity(info) != expected) return fail(EACCES);
+
+    if (publication) {
+      if (!publication->publish(base.fd, path)) return fail(EACCES);
+      return;
+    }
 
     // Only single components are created, relative to the pinned parent.
     // An intervening file, directory or symlink must never be reused.
@@ -152,7 +268,9 @@ class Access final : public Napi::AsyncWorker {
   }
 
   void OnOK() override {
-    if (operation == "file" || operation == "create") {
+    if (publication) {
+      reply.Resolve(Env().Undefined());
+    } else if (operation == "file" || operation == "create") {
       auto result = Napi::Object::New(Env());
       result.Set("fd", file.fd);
       result.Set("identity", id);
@@ -181,8 +299,12 @@ class Access final : public Napi::AsyncWorker {
 };
 
 Napi::Value accessEntry(const Napi::CallbackInfo& args) {
-  if (args.Length() != 4 || !args[0].IsString() || !args[1].IsString() ||
-      !args[2].IsString() || !args[3].IsString()) {
+  if (!args[0].IsString() || !args[1].IsString() || !args[2].IsString() || !args[3].IsString() ||
+      (args[3].As<Napi::String>().Utf8Value() == "publish"
+         ? args.Length() != 7 || !args[4].IsString() ||
+           (!args[5].IsNull() && !args[5].IsString()) ||
+           (!args[6].IsNull() && !args[6].IsString())
+         : args.Length() != 4)) {
     throw Napi::TypeError::New(args.Env(), "Invalid source request");
   }
   auto work = std::make_unique<Access>(args);

@@ -25,6 +25,15 @@ interface Operations {
 }
 
 interface SourceAccess {
+  accessEntry(
+    root: string,
+    identity: string,
+    name: string,
+    operation: 'publish',
+    original: string,
+    before: string | null,
+    after: string | null,
+  ): Promise<void>
   accessEntry<K extends keyof Operations>(
     root: string,
     identity: string,
@@ -48,11 +57,15 @@ function access<K extends keyof Operations>(root: SourceRoot, path: string, oper
     (path && path.split('/').some((part) => part === '' || part === '.' || part === '..'))
   )
     deny()
+  return binding().accessEntry(root.path, root.identity, path || '.', operation)
+}
+
+function binding() {
   // Resolve from src/main during tests and out/main in the Electron build.
   native ??= createRequire(import.meta.url)(
     resolve(import.meta.dirname, '../../out/native/source.node'),
   ) as SourceAccess
-  return native.accessEntry(root.path, root.identity, path || '.', operation)
+  return native
 }
 
 export async function authorizeRoot(path: string): Promise<SourceRoot> {
@@ -171,4 +184,56 @@ export async function createText(parent: SourceRoot, name: string, text: string)
   } finally {
     await release(fd)
   }
+}
+
+export async function checkSyncEntry(
+  parent: SourceRoot,
+  name: string,
+  identity: string,
+  digest: string,
+) {
+  const opened = await access(parent, name, 'file')
+  try {
+    const before = await statFile(opened.fd, { bigint: true })
+    if (opened.identity !== identity || before.nlink !== 1n || before.mode & 0o111n) deny()
+    // A working file may have grown since the Git scan. Bound both memory
+    // and the read range even if another process keeps appending to it.
+    const hash = createHash('sha256')
+    const chunk = Buffer.alloc(65536)
+    let offset = 0
+    while (offset < before.size) {
+      const length = Math.min(chunk.length, Number(before.size) - offset)
+      const { bytesRead } = await readChunk(opened.fd, chunk, 0, length, offset)
+      if (!bytesRead) deny()
+      hash.update(chunk.subarray(0, bytesRead))
+      offset += bytesRead
+    }
+    const after = await statFile(opened.fd, { bigint: true })
+    if (
+      before.ctimeNs !== after.ctimeNs ||
+      before.size !== after.size ||
+      hash.digest('hex') !== digest
+    )
+      deny()
+  } finally {
+    await release(opened.fd)
+  }
+}
+
+export function publishSyncEntry(
+  parent: SourceRoot,
+  name: string,
+  original: string,
+  before: string | null,
+  after: string | null,
+) {
+  return binding().accessEntry(
+    parent.path,
+    parent.identity,
+    name,
+    'publish',
+    original,
+    before,
+    after,
+  )
 }

@@ -102,7 +102,7 @@ async function fixture(t: TestContext) {
       assert.equal(inputs.size, 4)
       for (const change of changes) {
         const text = await readFile(join(root, change.path), 'utf8').catch(() => null)
-        assert.equal(text, applied ? change.after : change.before)
+        if (text !== (applied ? change.after : change.before)) throw new Error('conflict')
       }
     },
     async apply(_, commit, changes) {
@@ -235,3 +235,32 @@ test('review a revised overview once and save without a commit', async (t) => {
   assert.equal(git('rev-parse', 'HEAD'), head)
   assert.deepEqual(await readFile(join(root, '.git/index')), index)
 })
+
+for (const bom of [false, true]) {
+  test(`preserve unstaged BOM edits and accept clean snapshots (committed BOM: ${bom})`, async (t) => {
+    const { root, git, write, run, state } = await fixture(t)
+    const path = 'calendar/github-status.json'
+    const text = '{"schemaVersion":1,"targets":{}}'
+    const original = bom ? '\uFEFF' + text : text
+    const edited = bom ? text : '\uFEFF' + text
+    await write(path, original)
+    git('add', path)
+    git('commit', '-qm', 'save snapshot', '--', path)
+    const head = git('rev-parse', 'HEAD')
+    const index = git('ls-files', '--stage')
+    await write(path, edited)
+    for (state.commit of [false, true]) {
+      await assert.rejects(
+        run(async () => true),
+        /conflict/,
+      )
+      assert.equal(git('rev-parse', 'HEAD'), head)
+      assert.equal(git('ls-files', '--stage'), index)
+      assert.equal(await readFile(join(root, path), 'utf8'), edited)
+      await assert.rejects(readFile(join(root, 'README.md')), { code: 'ENOENT' })
+    }
+    await write(path, original)
+    assert.equal((await run(async () => true)).status, 'saved')
+    assert.match(git('show', 'HEAD:' + path), /merged/)
+  })
+}
