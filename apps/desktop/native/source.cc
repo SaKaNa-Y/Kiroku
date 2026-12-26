@@ -49,11 +49,11 @@ struct Publication {
                       const std::string& expected) {
     struct stat info;
     if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) < 0 ||
-        !S_ISREG(info.st_mode) || identity(info) != id || info.st_nlink != 1)
+        !S_ISREG(info.st_mode) || (info.st_mode & 0111) || identity(info) != id || info.st_nlink != 1)
       return false;
     Descriptor input{openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)};
     if (input.fd < 0 || fstat(input.fd, &info) < 0 || identity(info) != id ||
-        info.st_size != static_cast<off_t>(expected.size())) return false;
+        (info.st_mode & 0111) || info.st_size != static_cast<off_t>(expected.size())) return false;
     size_t offset = 0;
     char chunk[16384];
     while (offset < expected.size()) {

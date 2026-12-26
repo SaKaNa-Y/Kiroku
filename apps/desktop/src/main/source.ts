@@ -195,7 +195,7 @@ export async function checkSyncEntry(
   const opened = await access(parent, name, 'file')
   try {
     const before = await statFile(opened.fd, { bigint: true })
-    if (opened.identity !== identity || before.nlink !== 1n) deny()
+    if (opened.identity !== identity || before.nlink !== 1n || before.mode & 0o111n) deny()
     // A working file may have grown since the Git scan. Bound both memory
     // and the read range even if another process keeps appending to it.
     const hash = createHash('sha256')
