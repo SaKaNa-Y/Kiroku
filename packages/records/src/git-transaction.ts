@@ -112,7 +112,7 @@ interface Batch {
   changes: readonly Change[]
   // The host owns working files, durable recovery and authorization checks.
   commit?: boolean
-  prepare(commit?: string): Promise<void>
+  prepare(commit: string | undefined, originals: ReadonlyMap<string, string>): Promise<void>
   verify(): Promise<void>
 }
 
@@ -158,6 +158,7 @@ export async function commitSnapshots({
         .filter(Boolean)
     const occupied = new Set([...(await paths(next)), ...(await paths(candidate))])
     const seen = new Set<string>()
+    const originals = new Map<string, string>()
     let entries = ''
     for (const { path, before, after } of changes) {
       const key = fold(path)
@@ -185,11 +186,12 @@ export async function commitSnapshots({
         if (committed.length) throw new Error('A sync output changed in Git.')
       } else {
         const [, blob] = committed.toString().split(' ', 2)
-        if (
-          !committed.equals(Buffer.from('100644 ' + blob + ' 0\t' + path + '\0')) ||
-          decodeGitBlob(await git(['cat-file', 'blob', blob])) !== before
-        )
+        if (!committed.equals(Buffer.from('100644 ' + blob + ' 0\t' + path + '\0')))
           throw new Error('A sync output changed in Git.')
+        const bytes = await git(['cat-file', 'blob', blob])
+        if (decodeGitBlob(bytes) !== before) throw new Error('A sync output changed in Git.')
+        // Parsing consumes a leading BOM. The host needs every validated UTF-8 byte.
+        originals.set(path, bytes.toString('utf8'))
       }
       if (!shouldCommit) continue
       const oid =
@@ -200,7 +202,7 @@ export async function commitSnapshots({
     }
     if (!shouldCommit) {
       await checkBase()
-      await prepare()
+      await prepare(undefined, originals)
       await verify()
       await checkBase()
       return
@@ -222,7 +224,7 @@ export async function commitSnapshots({
       .trim()
     await writeFile(lock, await readFile(nextIndex))
     await checkBase()
-    await prepare(commit)
+    await prepare(commit, originals)
     await checkBase()
     if (!(await readFile(index)).equals(original)) throw new Error('The Git index changed.')
     await verify()

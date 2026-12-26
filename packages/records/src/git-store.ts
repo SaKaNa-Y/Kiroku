@@ -134,21 +134,29 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
         return true
       }
       if (!access.write) return false
-      const outputs = [...changes, ...(await data.overviews(changes))]
+      const planned = [...changes, ...(await data.overviews(changes))]
+      let outputs: SnapshotChange[] = []
       const verify = async (applied: boolean) => {
         await host.check(data.inputs, outputs, applied)
         const live = await repository(host.root)
         if (live.head !== base.head || live.branch !== base.branch) throw new Error('conflict')
         await check(revision)
       }
-      const prepare = async (commit?: string) => {
+      const prepare = async (
+        commit: string | undefined,
+        originals: ReadonlyMap<string, string>,
+      ) => {
+        outputs = planned.map((change) => ({
+          ...change,
+          before: originals.get(change.path) ?? null,
+        }))
         await verify(false)
         await host.apply(base.head, commit, outputs)
       }
       const commit = await commitSnapshots({
         root: host.root,
         base,
-        changes: outputs,
+        changes: planned,
         prepare,
         verify: () => verify(true),
         commit: access.commit,
