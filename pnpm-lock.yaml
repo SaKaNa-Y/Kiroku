@@ -451,6 +451,9 @@ importers:
         specifier: catalog:records
         version: 11.0.5
     devDependencies:
+      '@kiroku/github-sync':
+        specifier: workspace:*
+        version: link:../github-sync
       '@types/mdast':
         specifier: catalog:types
         version: 4.0.4
