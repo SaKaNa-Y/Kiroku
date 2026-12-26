@@ -89,6 +89,10 @@ async function setup() {
     },
   }
   const readBatch = vi.fn(async (): Promise<SyncResult[]> => [merged])
+  const destination = vi.fn(async (_version: string, _repo: string, _signal?: AbortSignal) => ({
+    id: 123,
+    visibility: 'private' as const,
+  }))
   const sync = new RecordsSync(
     profile,
     { find: async () => ({ id, sourceId, ...root, cacheKey: id }) },
@@ -108,6 +112,7 @@ async function setup() {
         ],
       }),
       readBatch,
+      destination,
     },
   )
   vi.useFakeTimers()
@@ -147,6 +152,7 @@ async function setup() {
     start,
     decide,
     readBatch,
+    destination,
     save,
     merged,
     rotate: () => {
@@ -319,4 +325,33 @@ it('pauses writes on a private to public change even after a failed visibility c
     grants: { write: false },
     problems: [{ reason: 'exposure' }],
   })
+})
+
+it('stops checking further push destinations when access is revoked during wake', async () => {
+  const { sync, configure, start, decide, destination } = await setup()
+  await configure('off', { verifyRemote: true })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  destination.mockImplementationOnce(async () => {
+    await wait
+    return { id: 123, visibility: 'private' }
+  })
+  vi.mocked(destinationScope).mockImplementationOnce(async (_root, lookup) => {
+    await lookup!('example/one')
+    await lookup!('example/two')
+    return { key: 'local', destination: 'private', proof: '[123,456]' }
+  })
+  sync.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(destination).toHaveBeenCalledOnce()
+  await configure('off', { read: false })
+  expect(destination.mock.calls[0][2]?.aborted).toBe(true)
+  release()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(destination).toHaveBeenCalledOnce()
 })

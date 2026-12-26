@@ -351,13 +351,14 @@ export class Accounts {
     return (await this.readBatch(version, [target], false))?.[0]
   }
 
-  async destination(version: string, repo: string) {
+  async destination(version: string, repo: string, signal?: AbortSignal) {
     const row = this.rows.find((item) => item.info.version === version)
     if (!row || row.info.state !== 'connected') return
     if (!this.clients.has(row.info.id)) await this.recheck(version)
     const client = this.clients.get(row.info.id)
     if (!client || client.isPaused() || !this.rows.includes(row)) return
-    const result = await repositoryVisibility(client.provider, repo).catch(() => undefined)
+    signal?.throwIfAborted()
+    const result = await repositoryVisibility(client.provider, repo, signal).catch(() => undefined)
     if (this.rows.includes(row) && this.clients.get(row.info.id) === client && !client.isPaused())
       return result
   }

@@ -34,7 +34,7 @@
     "permissions": "Permissions on this device",
     "permissionsHint": "Management alone changes no files. Sync never pushes commits to a remote.",
     "archiveCommit": "Archive commit",
-    "verifyRemote": "Check the visibility of GitHub push destinations on the next sync",
+    "verifyRemote": "Ask GitHub about push destination visibility at startup, on wake, when granting private access and during sync",
     "grant": {
       "archive": "Archive verified records after a status commit. Move folders, update links and commit separately.",
       "read": "Check linked pull requests and issues on GitHub",

@@ -1,10 +1,14 @@
 import { statusProvider } from '#src/gh'
 import type { RequestProvider } from '#src/index'
 
-export async function repositoryVisibility(provider: RequestProvider, repo: string) {
+export async function repositoryVisibility(
+  provider: RequestProvider,
+  repo: string,
+  signal?: AbortSignal,
+) {
   if (!/^[a-z0-9_-]+\/(?!\.{1,2}$)[a-z0-9_.-]+$/.test(repo)) return
   const { status, data } = await statusProvider(provider).request('GET', '/repos/' + repo, {
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
   })
   if (
     status !== 200 ||

@@ -34,7 +34,7 @@
     "permissions": "此设备上的权限",
     "permissionsHint": "仅启用管理不会修改文件。同步不会推送提交到远程仓库。",
     "archiveCommit": "归档提交",
-    "verifyRemote": "下次同步时向 GitHub 查询推送目标的可见性",
+    "verifyRemote": "在启动、唤醒、授权保存非公开状态和同步时向 GitHub 查询推送目标的可见性",
     "grant": {
       "archive": "提交状态后自动归档已验证的记录，移动目录、更新链接并单独提交。",
       "read": "在 GitHub 上检查关联的拉取请求和议题",

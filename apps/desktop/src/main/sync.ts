@@ -14,6 +14,7 @@ import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
 
 type Session = SavedSession & {
+  remote?: AbortController
   running?: Promise<void>
   decide?: (approved: boolean) => void
 }
@@ -152,6 +153,8 @@ export class RecordsSync {
     const session = this.sessions.get(id)
     if (!session) return
     session.decide?.(false)
+    session.remote?.abort()
+    session.remote = undefined
     session.generation = randomUUID()
     session.next = undefined
     session.observations = {}
@@ -172,7 +175,7 @@ export class RecordsSync {
   }
   private save(session: Session) {
     if (this.sessions.get(session.connection) !== session) return
-    const { running: _, decide: __, ...saved } = session
+    const { running: _, decide: __, remote: ___, ...saved } = session
     this.queue.put(saved)
   }
   private async account() {
@@ -229,6 +232,8 @@ export class RecordsSync {
       ) {
         // Recheck the old plan locally under fresh authority. Never replay it or transfer observations.
         session.account = account
+        session.remote?.abort()
+        session.remote = undefined
         session.generation = randomUUID()
         session.confirmed = false
         session.rebound = true
@@ -294,6 +299,8 @@ export class RecordsSync {
         )
           throw new Error('access-changed')
       }
+      session.remote?.abort()
+      session.remote = undefined
       session.generation = randomUUID()
       session.decide?.(false)
       const { frequency: _old, ...previous } = state.grants
@@ -541,7 +548,7 @@ export class RecordsSync {
     if (
       current.key !== session.destinationKey ||
       current.proof !== session.proof ||
-      (session.wasPrivate && current.destination === 'unknown')
+      (session.wasPrivate && current.destination === 'unknown' && session.state.grants.verifyRemote)
     ) {
       session.state.grants.privateSources = []
       session.state.destination = current.destination
@@ -550,10 +557,17 @@ export class RecordsSync {
   }
   private async destination(session: Session) {
     const lookup = this.accounts.destination?.bind(this.accounts)
+    const { generation } = session
+    const { signal } = (session.remote ??= new AbortController())
     return destinationScope(
       session.path,
       session.state.grants.verifyRemote && lookup
-        ? (repo) => lookup(session.account, repo)
+        ? async (repo) => {
+            await this.authorized(session, generation)
+            signal.throwIfAborted()
+            if (!session.state.grants.verifyRemote) throw new Error('access-changed')
+            return lookup(session.account, repo, signal)
+          }
         : undefined,
     )
   }
@@ -566,7 +580,8 @@ export class RecordsSync {
     if (this.exposed(session, destination.destination)) return
     state.destination = destination.destination
     if (session.destinationKey !== destination.key || session.proof !== destination.proof) {
-      session.proof = destination.proof
+      if (destination.destination !== 'unknown' || session.destinationKey !== destination.key)
+        session.proof = destination.proof
       state.grants.privateSources = []
       session.observations = Object.fromEntries(
         Object.entries(session.observations).filter(
