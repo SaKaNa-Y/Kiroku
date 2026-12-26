@@ -11,6 +11,7 @@
     "./git": "./src/git-store.ts",
     "./archive": "./src/archive-plan.ts",
     "./eligibility": "./src/eligibility.ts",
+    "./sync/sqlite": "./src/sync-sqlite.ts",
     "./sync": "./src/sync.ts",
     "./targets": "./src/targets.ts",
     "./report": "./src/report.ts"
