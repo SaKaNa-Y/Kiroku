@@ -67,7 +67,11 @@ export interface CollectionView {
   connectionId?: string
   viewId: string
   collection: { sourceId: string; label: string }
-  projects: (ProjectDeclaration & { recordCount: number })[]
+  projects: (ProjectDeclaration & {
+    recordCount: number
+    introduction?: string
+    introductionLinks?: EvidenceCitation[]
+  })[]
   report: ImportReport
 }
 
