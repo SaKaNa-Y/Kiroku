@@ -21,6 +21,8 @@ export function GitHubSettings() {
       }
       setAccount(result.accounts[0])
       setReady(true)
+      if (result.accounts[0]?.state === 'removing')
+        setError(result.deactivationNotSaved ? t('gh.unsaved') : t('gh.cleanup'))
     })
     return () => {
       active = false

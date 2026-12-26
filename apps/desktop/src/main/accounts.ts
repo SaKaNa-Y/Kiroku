@@ -50,7 +50,7 @@ export class Accounts {
   private readonly path: string
   private rows: Binding[] = []
   private loaded = false
-  private readonly unsavedRemovals = new Set<string>()
+  private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
   private readonly reads = new Map<number, AbortController>()
   private readonly clients = new Map<number, Verified>()
@@ -97,15 +97,28 @@ export class Accounts {
     return result
   }
 
+  async drain() {
+    let pending
+    do {
+      pending = this.tail
+      await pending
+    } while (pending !== this.tail)
+    return { deactivationNotSaved: this.unsavedDeactivations.size > 0 }
+  }
+
   private list(): AccountResult {
-    return { kind: 'accounts', accounts: this.rows.map((r) => r.info) }
+    return {
+      kind: 'accounts',
+      accounts: this.rows.map((r) => r.info),
+      ...(this.unsavedDeactivations.size ? { deactivationNotSaved: true as const } : {}),
+    }
   }
 
   private async persist(rows: Binding[]) {
     await writeFileAtomic(this.path, JSON.stringify(rows.filter((r) => !r.info.sessionOnly)), {
       mode: 0o600,
     })
-    this.unsavedRemovals.clear()
+    this.unsavedDeactivations.clear()
   }
 
   private retire(id: number) {
@@ -123,9 +136,9 @@ export class Accounts {
     this.rows = this.rows.map((r) => (r === row ? inactive : r))
     if (
       !row.info.sessionOnly &&
-      (row.info.state !== 'removing' || this.unsavedRemovals.has(version))
+      (row.info.state !== 'removing' || this.unsavedDeactivations.has(version))
     ) {
-      this.unsavedRemovals.add(version)
+      this.unsavedDeactivations.add(version)
       try {
         await this.persist(this.rows)
       } catch {
@@ -221,7 +234,7 @@ export class Accounts {
         return { kind: 'wrong-account' }
       if (previous?.state === 'removing')
         return {
-          kind: this.unsavedRemovals.has(previous.version)
+          kind: this.unsavedDeactivations.has(previous.version)
             ? 'deactivation-not-saved'
             : 'cleanup-incomplete',
         }
@@ -316,6 +329,7 @@ export class Accounts {
     try {
       return await this.save(paused)
     } catch {
+      this.unsavedDeactivations.add(paused.info.version)
       return { kind: 'deactivation-not-saved' }
     }
   }

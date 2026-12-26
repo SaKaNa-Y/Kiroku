@@ -173,7 +173,14 @@ it('blocks reads after failed removal and allows cleanup to be retried', async (
   const remove = () => accounts.run({ action: 'remove', version, confirmed: true })
   await rename(dir, dir + '-moved')
   try {
-    expect(await remove()).toEqual({ kind: 'deactivation-not-saved' })
+    const pending = accounts.drain()
+    const removal = remove()
+    expect(await pending).toEqual({ deactivationNotSaved: true })
+    expect(await removal).toEqual({ kind: 'deactivation-not-saved' })
+    expect(await accounts.run({ action: 'list' })).toMatchObject({
+      accounts: [{ state: 'removing' }],
+      deactivationNotSaved: true,
+    })
     expect(await accounts.run({ action: 'verify-token', token: classic })).toEqual({
       kind: 'deactivation-not-saved',
     })
@@ -185,6 +192,7 @@ it('blocks reads after failed removal and allows cleanup to be retried', async (
     accounts: [{ state: 'connected' }],
   })
   expect(await remove()).toEqual({ kind: 'accounts', accounts: [] })
+  expect(await accounts.drain()).toEqual({ deactivationNotSaved: false })
   expect(await disk()).toBe('[]')
 })
 
@@ -261,7 +269,9 @@ it('reports when a rejected token could only be paused for this process', async 
     })
     expect(await accounts.run({ action: 'list' })).toMatchObject({
       accounts: [{ state: 'paused' }],
+      deactivationNotSaved: true,
     })
+    expect(await accounts.drain()).toEqual({ deactivationNotSaved: true })
   } finally {
     await rename(dir + '-moved', dir)
   }
