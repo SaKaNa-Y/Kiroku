@@ -11,9 +11,10 @@ interface Props {
   view: CollectionView
   disabled: boolean
   refresh: () => void
+  navigate: (project: string, uuid: string) => void
 }
 
-export default function Sync({ view, disabled, refresh }: Props) {
+export default function Sync({ view, disabled, refresh, navigate }: Props) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [state, setState] = useState<SyncState>()
@@ -121,6 +122,11 @@ export default function Sync({ view, disabled, refresh }: Props) {
           aria-hidden="true"
         />
         <span role="status">{label}</span>
+        {!!state?.reminders?.length && (
+          <span className="sync-badge" aria-label={t('sync.followUp')}>
+            {state.reminders.length}
+          </span>
+        )}
         {!!state?.pending && (
           <span className="sync-badge" aria-label={t('sync.pending', { total: state.pending })}>
             {state.pending}
@@ -154,6 +160,10 @@ export default function Sync({ view, disabled, refresh }: Props) {
                   busy={busy || disabled}
                   save={(grants) => void request({ action: 'configure', viewId, grants })}
                   review={(action, preview) => void request({ action, viewId, preview })}
+                  navigate={(project, uuid) => {
+                    setOpen(false)
+                    navigate(project, uuid)
+                  }}
                   retry={() => void request({ action: 'retry', viewId })}
                 />
               ) : (

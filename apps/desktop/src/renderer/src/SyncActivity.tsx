@@ -275,6 +275,7 @@ export function SyncActivity({
   save,
   review,
   retry,
+  navigate,
 }: {
   view: CollectionView
   state: SyncState
@@ -282,6 +283,7 @@ export function SyncActivity({
   save: (grants: SyncGrants) => void
   review: (action: 'confirm' | 'cancel', id: string) => void
   retry: () => void
+  navigate?: (project: string, uuid: string) => void
 }) {
   const { t } = useTranslation()
   const { date, number } = useFormats()
@@ -311,6 +313,24 @@ export function SyncActivity({
             </li>
           ))}
         </ul>
+      )}
+      {state.grants.read && !!state.reminders?.length && (
+        <section className="sync-reminders">
+          <h3>{t('sync.followUp')}</h3>
+          {state.reminders.map((item) => (
+            <Button
+              key={item.projectId + '/' + item.uuid + '/' + item.line}
+              disabled={busy}
+              onClick={() => navigate?.(item.projectId, item.uuid)}
+            >
+              <strong>{item.closed ? t('sync.closedWait') : t('sync.readyWait')}</strong>
+              <span>
+                {item.projectId} · {item.title}
+              </span>
+              <small>{item.description}</small>
+            </Button>
+          ))}
+        </section>
       )}
       {canSave && state.preview && (
         <Preview

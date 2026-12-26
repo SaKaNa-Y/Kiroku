@@ -68,6 +68,14 @@ export interface SyncState {
       revised?: boolean
     }[]
   }
+  reminders?: {
+    projectId: string
+    uuid: string
+    title: string
+    line: number
+    description?: string
+    closed: boolean
+  }[]
   problems?: { reason: string; url?: string; projectId?: string }[]
   destination?: 'public' | 'private' | 'no-remote' | 'unknown'
 }

@@ -564,6 +564,11 @@ export function Workspace({
             key={session + '/' + (account?.version ?? '') + '/' + account?.state}
             view={view}
             disabled={busy || !!unsaved}
+            navigate={(project, record) => {
+              if (!view.connectionId) return
+              setDestination({ connection: view.connectionId, project, record })
+              setSession((s) => s + 1)
+            }}
             refresh={() => void refreshView(true)}
           />
         )}

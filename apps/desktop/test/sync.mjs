@@ -36,6 +36,7 @@ async function repository(root) {
         '## Current summary',
         '- **ID** `' + crypto.randomUUID() + '`',
         '- **Assessment** `confirmed` Cost.',
+        ...(i === 1 ? ['- **Next action** `after-merge` Check [the date](' + target + ').'] : []),
         '- **Delivery** `' + role + '` `external` [Change](' + target + ').',
       ].join('\n'),
     )
@@ -202,6 +203,8 @@ export function registerSync(fixture) {
       await page.locator('.sync-summary').first().getByText('已检查 0 项 · 更改 0 项').waitFor()
       assert.equal(git('rev-list', '--count', 'HEAD'), '2')
       assert.equal((await lookups()).length, 2)
+      await page.getByText('已合并，可以继续', { exact: true }).click()
+      await page.getByRole('heading', { name: 'Calendar cost 2', exact: true }).first().waitFor()
       // The session credential disappears on quit. Reopen the same collection offline.
       const next = await restart()
       const offline = await next.firstWindow()

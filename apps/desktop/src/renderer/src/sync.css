@@ -183,3 +183,13 @@
     font-size: 12px;
   }
 }
+.sync-reminders button {
+  display: grid;
+  width: 100%;
+  gap: 2px;
+  height: auto;
+  padding: 8px;
+  text-align: start;
+  white-space: normal;
+  justify-items: start;
+}

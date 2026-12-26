@@ -8,6 +8,7 @@ import type { Connections } from './connections'
 import type { Accounts } from './accounts'
 import { verifyRoot } from './source'
 import { applySyncFiles, checkSyncFiles } from './sync-files'
+import { mergeReminders } from './merge-reminders'
 import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
 
@@ -60,6 +61,8 @@ export class RecordsSync {
       for (const session of this.queue.all()) {
         if (session.pending || ['checking', 'saving', 'preview'].includes(session.state.stage))
           blocked(session.state, 'conflict')
+        for (const [url, value] of Object.entries(session.observations))
+          if (value.visibility !== 'public') delete session.observations[url]
         this.sessions.set(session.connection, session)
       }
     } catch {
@@ -258,7 +261,10 @@ export class RecordsSync {
         problems: state.problems,
         destination: state.destination,
       }
-    return structuredClone(state)
+    const result = structuredClone(state)
+    if (input.action === 'status' && state.stage === 'idle')
+      result.reminders = mergeReminders(active, session)
+    return result
   }
   private recover(session: Session, retry: boolean) {
     const { pending, generation, state } = session
@@ -456,6 +462,8 @@ export class RecordsSync {
     state.pending = 0
     state.stage = 'idle'
     state.problems = [...result.problems]
+    for (const problem of state.problems)
+      if (problem.url && problem.reason !== 'local-only') delete session.observations[problem.url]
     session.next = period(session)
     if (result.status === 'stale' || result.status === 'blocked') blocked(state, 'conflict')
     const temporary = result.problems.some(({ reason }) =>
