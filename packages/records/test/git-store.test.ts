@@ -84,6 +84,7 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   })
   let firstSave = true
   let scope = 'device'
+  let allowCommit = true
   const host: GitHost = {
     root,
     sourceId: 'sample',
@@ -92,7 +93,7 @@ test('review one shared merge, commit both overviews and reopen offline', async 
         scope,
         read: true,
         write: true,
-        commit: true,
+        commit: allowCommit,
         firstSave,
         destination: 'public',
         privateSources: new Set(),
@@ -136,6 +137,18 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   )
   assert.equal(git('status', '--porcelain'), initial)
   scope = 'device'
+  await write('README.md', 'authored')
+  git('add', 'README.md')
+  await rm(join(root, 'README.md'))
+  for (allowCommit of [false, true]) {
+    await assert.rejects(
+      run(async () => true),
+      /changed in Git/,
+    )
+    assert.equal(git('show', ':README.md'), 'authored')
+    await assert.rejects(readFile(join(root, 'README.md')), { code: 'ENOENT' })
+  }
+  git('update-index', '--force-remove', 'README.md')
   calls = 0
   const saved = await run(async ({ changes }) => {
     assert.deepEqual(changes.map((c) => c.path).sort(), [

@@ -144,19 +144,14 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
         await verify(false)
         await host.apply(base.head, commit, outputs)
       }
-      let commit: string | undefined
-      if (access.commit) {
-        commit = await commitSnapshots({
-          root: host.root,
-          base,
-          changes: outputs,
-          prepare,
-          verify: () => verify(true),
-        })
-      } else {
-        await prepare()
-        await verify(true)
-      }
+      const commit = await commitSnapshots({
+        root: host.root,
+        base,
+        changes: outputs,
+        prepare,
+        verify: () => verify(true),
+        commit: access.commit,
+      })
       await host.complete(outputs, verified, commit)
       return true
     },

@@ -110,11 +110,19 @@ interface Batch {
   base: { head: string; branch: string }
   changes: readonly Change[]
   // The host owns working files, durable recovery and authorization checks.
-  prepare(commit: string): Promise<void>
+  commit?: boolean
+  prepare(commit?: string): Promise<void>
   verify(): Promise<void>
 }
 
-export async function commitSnapshots({ root, base, changes, prepare, verify }: Batch) {
+export async function commitSnapshots({
+  root,
+  base,
+  changes,
+  prepare,
+  verify,
+  commit: shouldCommit = true,
+}: Batch) {
   if (!changes.length) return
   const git = recordsGit(root)
   async function checkBase() {
@@ -180,11 +188,19 @@ export async function commitSnapshots({ root, base, changes, prepare, verify }: 
         if (!(await read(['ls-files', '--stage', '-z', '--', path])).equals(Buffer.from(old)))
           throw new Error('A sync output changed in Git.')
       }
+      if (!shouldCommit) continue
       const oid =
         after === null
           ? '0'.repeat(base.head.length)
           : (await git(['hash-object', '-w', '--stdin'], after)).toString().trim()
       entries += (after === null ? '0' : '100644') + ' ' + oid + '\t' + path + '\0'
+    }
+    if (!shouldCommit) {
+      await checkBase()
+      await prepare()
+      await verify()
+      await checkBase()
+      return
     }
     for (const update of [candidate, next])
       await update(['update-index', '-z', '--index-info'], entries)
