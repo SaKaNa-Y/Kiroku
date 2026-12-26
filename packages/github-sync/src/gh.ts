@@ -32,10 +32,20 @@ export function isCredentialRejected(error: unknown) {
   )
 }
 
+class RecoveryLimited extends ForgeApiError {
+  readonly retryAt: number
+  constructor(retryAt: number) {
+    super('CLI recovery rate limited.', 401, '')
+    this.retryAt = retryAt
+  }
+}
+
 class MissingCliLogin extends ForgeApiError {}
 
 // Expose only the recovery action and deadline. Never return response bodies or CLI output.
 export function verificationFailure(error: unknown) {
+  if (error instanceof RecoveryLimited)
+    return { status: 'rejected', retryAt: error.retryAt } as const
   if (error instanceof MissingCliLogin) return { status: 'cli-missing' } as const
   if (isCredentialRejected(error)) return { status: 'rejected' } as const
   if (error instanceof RateLimitedError) {
@@ -66,14 +76,21 @@ export function githubCliEnvironment(): NodeJS.ProcessEnv {
   }
 }
 
-async function cliToken(host: string, user: string | undefined, env: NodeJS.ProcessEnv) {
+async function cliToken(
+  host: string,
+  user: string | undefined,
+  env: NodeJS.ProcessEnv,
+  desktop: boolean,
+) {
   const args = ['auth', 'token', '--hostname', host]
   if (user) args.push('--user', user)
   try {
-    const { stdout } = await run('gh', args, { env, timeout: 15_000 })
+    const { stdout } = await run('gh', args, { env, timeout: desktop ? 15_000 : 0 })
     const token = stdout.trim()
     if (token && !/\s/.test(token)) return token
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && 'killed' in error && error.killed)
+      throw new Error('GitHub CLI timed out.')
     // The exception may contain the token or CLI diagnostics.
   }
   throw new MissingCliLogin('The selected GitHub CLI login is unavailable.', 401, '')
@@ -97,7 +114,9 @@ async function verify(
   token: string,
   user?: string,
   desktop = true,
+  signal?: AbortSignal,
 ): Promise<Account> {
+  signal?.throwIfAborted()
   const probe = github({
     baseUrl,
     readOnly: true,
@@ -111,7 +130,9 @@ async function verify(
     },
   })
   const { data, headers } = await probe.request<unknown>('GET', '/user', {
-    signal: desktop ? AbortSignal.timeout(15_000) : undefined,
+    signal: desktop
+      ? AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])])
+      : undefined,
   })
   if (!data || typeof data !== 'object' || !('id' in data) || !('login' in data))
     throw unauthorized()
@@ -160,11 +181,16 @@ export function gh({
 export async function verifyCliAccount(
   login: string,
   restoring = false,
+  signal?: AbortSignal,
 ): Promise<
-  Account & { provider: GitHubProvider; isPaused: () => boolean; recheck: () => Promise<void> }
+  Account & {
+    provider: GitHubProvider
+    isPaused: () => boolean
+    recheck: (signal?: AbortSignal) => Promise<void>
+  }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, 'desktop', restoring).verifyAccount()
+  return cliClient('github.com', login, 'desktop', restoring).verifyAccount(signal)
 }
 
 function cliClient(
@@ -180,15 +206,16 @@ function cliClient(
   let paused = false
   let rejected: Credential | undefined
 
-  async function resolve() {
+  async function resolve(signal?: AbortSignal) {
     const login = account?.login ?? user
     const env =
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
-    let token = await cliToken(host, login, env)
+    signal?.throwIfAborted()
+    let token = await cliToken(host, login, env, mode === 'desktop')
     if (rejected?.token === token) throw unauthorized()
     let next: Account
     try {
-      next = await verify(baseUrl, token, login, mode === 'desktop')
+      next = await verify(baseUrl, token, login, mode === 'desktop', signal)
     } catch (error) {
       // Only a real 401 on the bound login can spend the single recovery attempt.
       if (
@@ -198,13 +225,16 @@ function cliClient(
         !(error instanceof TokenRevokedError)
       )
         throw error
-      const replacement = await cliToken(host, login, env)
-      if (token === replacement) throw error
-      token = replacement
+      signal?.throwIfAborted()
       try {
-        next = await verify(baseUrl, token, login)
-      } catch {
-        // The rejected binding cannot continue if its one recovery attempt fails.
+        const replacement = await cliToken(host, login, env, true)
+        if (token === replacement) throw error
+        token = replacement
+        next = await verify(baseUrl, token, login, true, signal)
+      } catch (failure) {
+        signal?.throwIfAborted()
+        const reason = verificationFailure(failure)
+        if (reason.status === 'rate-limited') throw new RecoveryLimited(reason.retryAt)
         throw unauthorized()
       }
     }
@@ -223,11 +253,11 @@ function cliClient(
     return cached
   }
 
-  async function acquire() {
+  async function acquire(signal?: AbortSignal) {
     if (paused) throw unauthorized()
     if (pending) return pending
     if (cached && Date.now() < cached.expires) return cached
-    pending = resolve()
+    pending = resolve(signal)
       .catch((error) => {
         // A desktop binding needs explicit recovery after a rejected token fails to renew.
         if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
@@ -297,16 +327,16 @@ function cliClient(
   })
   return {
     provider: forge,
-    async verifyAccount() {
-      await acquire()
+    async verifyAccount(signal?: AbortSignal) {
+      await acquire(signal)
       if (!account) throw unauthorized()
       const result = {
         ...account,
         provider: forge,
         isPaused: () => paused,
-        async recheck() {
+        async recheck(signal?: AbortSignal) {
           if (cached) cached.expires = 0
-          await acquire()
+          await acquire(signal)
           Object.assign(result, account)
         },
       }

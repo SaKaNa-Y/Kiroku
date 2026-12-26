@@ -66,7 +66,7 @@ it('pins the confirmed identity across restart and pauses a reassigned login', a
     kind: 'stale',
   })
   expect(verify).toHaveBeenCalledTimes(4)
-  expect(verify).toHaveBeenLastCalledWith('work', true)
+  expect(verify).toHaveBeenLastCalledWith('work', true, expect.any(AbortSignal))
   expect(await new Accounts(dir, verify).run({ action: 'list' })).toMatchObject({
     accounts: [{ id: 1, state: 'paused' }],
   })
@@ -297,8 +297,19 @@ it('respects short rate limits even after restart and clears the deadline on rec
     accounts: [{ ...work, status: 'rate-limited', retryAt: Date.now() + 2000 }],
   })
   expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
+  const preview = { action: 'verify-cli', login: 'work', replacing: work.version } as const
+  expect(await restart.run(preview)).toEqual({ kind: 'rate-limited', retryAt: Date.now() + 2000 })
+  expect(
+    await restart.run({
+      action: 'verify-token',
+      token: 'ghp_example',
+      remember: false,
+      replacing: work.version,
+    }),
+  ).toMatchObject({ kind: 'rate-limited' })
   expect(api).toHaveBeenCalledTimes(2)
   clock.mockReturnValue(Date.now() + 2000)
+  expect(await restart.run(preview)).toMatchObject({ kind: 'preview' })
   api.mockResolvedValueOnce(new Response(null, { status: 503 }))
   expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
   expect(await restart.run({ action: 'list' })).toEqual({
@@ -309,4 +320,87 @@ it('respects short rate limits even after restart and clears the deadline on rec
     kind: 'accounts',
     accounts: [{ ...work, verifiedAt: Date.now() }],
   })
+  api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '2' } }))
+  const limited = { kind: 'rate-limited', retryAt: Date.now() + 2000 }
+  expect(await restart.run(preview)).toEqual(limited)
+  const calls = api.mock.calls.length
+  const reopened = new Accounts(dir)
+  expect(await reopened.run(preview)).toEqual(limited)
+  expect(await reopened.run(check)).toEqual({ kind: 'unavailable' })
+  expect(api).toHaveBeenCalledTimes(calls)
+})
+
+for (const outcome of ['remove', 'replace', 'rate-limit'] as const) {
+  it('honors the bound login during a delayed CLI 401: ' + outcome, async () => {
+    const { dir } = await setup()
+    const install = (token: string) =>
+      writeFile(join(dir, 'gh'), '#!/bin/sh\necho ' + token, { mode: 0o700 })
+    await install('first')
+    vi.stubEnv('PATH', dir)
+    const success = () =>
+      Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+    const api = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => success())
+    onTestFinished(() => {
+      api.mockRestore()
+      vi.unstubAllEnvs()
+    })
+    const accounts = new Accounts(dir)
+    const work = await connect(accounts, 'work')
+    const started = deferred<void>()
+    const response = deferred<Response>()
+    api.mockImplementationOnce(async () => {
+      started.resolve()
+      return response.promise
+    })
+    const check = accounts.run({ action: 'recheck', version: work.version })
+    await started.promise
+    await install('second')
+    if (outcome === 'remove')
+      expect(
+        await accounts.run({ action: 'remove', version: work.version, confirmed: true }),
+      ).toEqual({ kind: 'accounts', accounts: [] })
+    if (outcome === 'replace') await connect(accounts, 'work')
+    const before = api.mock.calls.length
+    const earliest = Date.now() + 30_000
+    api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '30' } }))
+    response.resolve(new Response(null, { status: 401 }))
+    const result = await check
+    if (outcome !== 'rate-limit') {
+      expect(result).toEqual({ kind: 'stale' })
+      expect(api).toHaveBeenCalledTimes(before)
+      return
+    }
+    if (result.kind !== 'accounts') throw new Error(result.kind)
+    const paused = result.accounts[0]
+    expect(paused.state).toBe('paused')
+    expect(paused.retryAt).toBeGreaterThanOrEqual(earliest)
+    for (const client of [accounts, new Accounts(dir)])
+      expect(
+        await client.run({ action: 'verify-cli', login: 'work', replacing: paused.version }),
+      ).toEqual({ kind: 'rate-limited', retryAt: paused.retryAt })
+    expect(api).toHaveBeenCalledTimes(before + 1)
+  })
+}
+
+it('keeps the verification budget across windows but starts fresh in another process', async () => {
+  const { accounts, dir, verify } = await setup()
+  const work = await connect(accounts, 'work')
+  const restore = { action: 'list', restore: true } as const
+  expect(await accounts.run(restore)).toMatchObject({ plan: { retry: 0, exhausted: false } })
+  expect(await new Accounts(dir, verify).run(restore)).not.toHaveProperty('plan')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2000000000000)
+  onTestFinished(() => {
+    clock.mockRestore()
+  })
+  const reopened = new Accounts(dir, verify)
+  verify.mockRejectedValue(new Error('unreachable'))
+  for (const [retry, delay] of [30000, 120000, 300000, 3600000].entries()) {
+    await reopened.run({ action: 'recheck', version: work.version })
+    const due = Date.now() + delay
+    clock.mockReturnValue(Date.now() + 5000)
+    expect(await reopened.run(restore)).toMatchObject({
+      plan: { due, retry: retry === 3 ? 0 : retry + 1, exhausted: retry === 3 },
+    })
+    clock.mockReturnValue(due)
+  }
 })
