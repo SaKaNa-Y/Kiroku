@@ -1,6 +1,6 @@
 import { HistoryMenu } from './HistoryMenu'
 import { VisitContext } from './VisitState'
-import { emptyPath, enter, revisit, type Visit, type HistoryPath } from './visits'
+import { emptyPath, enter, startVisit, revisit, type Visit, type HistoryPath } from './visits'
 import type { PassageLocation } from './search'
 import { Find } from './Find'
 import { rememberPage } from './workPage'
@@ -382,6 +382,7 @@ export function Reader({
       setSource(false)
       setTitles(false)
     }
+    if (!choice) setHistory(startVisit(history, record))
     setSelected(record)
     browse(false)
     reveal(false)
@@ -461,7 +462,9 @@ export function Reader({
                 {t('resultsNav')}
               </Button>
             )}
-            {history.visits.length > 0 && <HistoryMenu history={history} go={go} />}
+            {history.visits.length > 0 && (
+              <HistoryMenu current={visit} records={items} history={history} go={go} />
+            )}
             <span className="toolbar-path" title={projectPath}>
               {projectPath}
             </span>

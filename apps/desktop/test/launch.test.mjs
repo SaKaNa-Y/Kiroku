@@ -1645,3 +1645,86 @@ test('opens each project excerpt and finds visible matches in the record', async
   await project.getByText('3 / 3').waitFor()
   assert.equal(await find.inputValue(), 'returning')
 })
+
+test('restores a visit but follows an explicit citation again from its heading', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'kiroku-visits-'))
+  const sample = join(home, 'sample')
+  let app
+  t.after(async () => {
+    await app?.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+    recursive: true,
+  })
+  const travel = join(sample, 'calendar/evidence/travel/README.md')
+  await writeFile(travel, '\n\nLonger example.\n'.repeat(100), { flag: 'a' })
+  app = await launchApp({
+    env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await app.evaluate(({ dialog, BrowserWindow }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    BrowserWindow.getAllWindows()[0].setContentSize(1350, 720)
+  }, sample)
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+  await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  const row = (number) => page.locator('.rows button[aria-current]').filter({ hasText: number })
+  const article = page.locator('article[data-find-record]')
+  const replay = article.locator('.prose button').filter({ hasText: 'booking replay' }).last()
+  const heading = page.locator('.document h2[data-cited]').filter({ hasText: 'Booking replay' })
+  const entries = page.locator('#reading-history button')
+  await row('003').click()
+  await replay.scrollIntoViewIfNeeded()
+  await page.waitForFunction(() => document.querySelector('article').scrollTop > 0)
+  const top = await article.evaluate((el) => el.scrollTop)
+  await replay.click()
+  await heading.waitFor()
+  await page.locator('.document').evaluate((el) => {
+    el.scrollTop = 600
+  })
+  await page
+    .getByRole('navigation')
+    .getByRole('button', { name: /Findings/ })
+    .click()
+  await row('003').click()
+  await article.waitFor()
+  await button('Reading history').click()
+  assert.equal(await entries.count(), 2)
+  assert.equal(await entries.last().locator('small').innerText(), 'Booking replay')
+  await entries.last().click()
+  await heading.waitFor()
+  assert.equal(await page.locator('.document').evaluate((el) => el.scrollTop), 600)
+  await button('Record').click()
+  assert.equal(await article.evaluate((el) => el.scrollTop), top)
+  await replay.click()
+  await heading.waitFor()
+  assert.ok(
+    await heading.evaluate(
+      (el) => el.getBoundingClientRect().top >= el.closest('.document').getBoundingClientRect().top,
+    ),
+  )
+  await row('002').click()
+  await article.locator('.prose h1').filter({ hasText: 'agenda' }).waitFor()
+  await button('Back').click()
+  await heading.waitFor()
+  await page.locator('.focus-toggle').click()
+  await button('Record').click()
+  assert.ok((await article.locator('details.record-chapter').count()) > 0)
+  assert.equal(await article.locator('details.record-chapter:not([open])').count(), 0)
+  await page.locator('.focus-toggle').click()
+
+  await button('Forward').click()
+  await article.getByRole('button', { name: 'Verification', exact: true }).click()
+  await article.locator('.checks[open]').waitFor()
+  await page.locator('.focus-toggle').click()
+  await button('Back').click()
+  await replay.waitFor()
+  await button('Forward').click()
+  await article.locator('.prose h1').filter({ hasText: 'agenda' }).waitFor()
+  await page.locator('.focus-toggle').click()
+  await article.locator('.checks[open]').waitFor()
+})
