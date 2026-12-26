@@ -31,6 +31,8 @@ it('uses numeric record order and puts unknown dates last in both directions', (
     ...base,
     number: '10',
     work: {
+      priority: undefined,
+      attention: [],
       date: '2001-03-17',
       progress: '',
       verification: '',
