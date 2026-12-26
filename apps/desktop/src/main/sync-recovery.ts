@@ -27,14 +27,14 @@ export async function reconcile(
     const root = { path, identity }
     await authorize()
     await verifyRoot(root)
-    const { committed, inputs, verify } = await inspectSnapshotBatch(path, sourceId, plan)
+    const { committed, advanced, inputs, verify } = await inspectSnapshotBatch(path, sourceId, plan)
     // A write-only batch leaves HEAD and the index at their original values.
     // In this case the working files distinguish a full save from a retry.
-    let applied = committed || plan.commit === undefined
+    let applied = committed || (!advanced && plan.commit === undefined)
     try {
       await checkSyncFiles(root, inputs, plan.changes, applied)
     } catch {
-      if (plan.commit !== undefined) return 'blocked'
+      if (advanced || plan.commit !== undefined) return 'blocked'
       await checkSyncFiles(root, inputs, plan.changes, false)
       applied = false
     }

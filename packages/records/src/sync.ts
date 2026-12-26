@@ -6,6 +6,7 @@ import { readSnapshot, serializeSnapshot, targetUrl, type SnapshotEntry } from '
 import {
   mergeConflict,
   nextEntry,
+  sameFacts,
   observation,
   type Observation,
   type Visibility,
@@ -75,6 +76,11 @@ export interface SnapshotPreview {
 
 interface Options {
   background?: boolean
+  /** Keep verified results of a blocked save within the same authorized baseline. */
+  retry?: {
+    read(state: SnapshotState): ReadonlyMap<string, Observation>
+    remember(state: SnapshotState, verified: ReadonlyMap<string, Observation>): void
+  }
   /** Explicit one-shot requests for missing merge revisions on active PRs. */
   completeMerge?: ReadonlySet<string>
   /** Explicit repair only. The host must preserve the exact bytes outside Records or reject. */
@@ -180,6 +186,7 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
   const updates = new Map<string, Observation>()
   const conflicts = new Map<string, ReturnType<typeof mergeConflict>>()
   const lookups: string[] = []
+  const pending = options.retry?.read(state)
   for (const url of active) {
     const sources = mergeSources(state, projects, url)
     const conflict = mergeConflict(sources)
@@ -193,7 +200,7 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
       sources.every((s) => s.visibility === source.visibility)
     ) {
       updates.set(url, source)
-    } else if (!results.has(url)) lookups.push(url)
+    } else if (!results.has(url) && !pending?.has(url)) lookups.push(url)
   }
   if (lookups.length) {
     const batch = await options.client.fetch(lookups, { signal: options.signal })
@@ -203,8 +210,8 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
   const verified = new Map<string, Observation>()
   for (const url of active) {
     if (updates.has(url)) continue
-    const result = results.get(url)!
-    const value = observation(url, result)
+    const result = results.get(url)
+    const value = result ? observation(url, result) : pending?.get(url)
     const conflict = conflicts.get(url)
     if (
       !value ||
@@ -213,11 +220,15 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
     ) {
       problems.push({
         url,
-        reason: conflict ? 'merge-conflict' : result.ok ? 'unverified' : result.error.code,
+        reason: conflict
+          ? 'merge-conflict'
+          : !result || result.ok
+            ? 'unverified'
+            : result.error.code,
       })
       continue
     }
-    verified.set(url, value)
+    verified.set(url, { entry: value.entry, visibility: value.visibility })
     updates.set(url, value)
   }
   const changes: SnapshotChange[] = []
@@ -255,6 +266,16 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
       // Corrections and local verification use the actual response.
       const source = previous ? undefined : conflicts.get(url)?.reusableSource(update)
       const next = nextEntry(previous, source?.entry ?? update.entry)
+      const confirmed = verified.get(url)
+      if (
+        confirmed &&
+        previous === next &&
+        next.state === 'merged' &&
+        sameFacts(next, confirmed.entry)
+      ) {
+        confirmed.retained ??= []
+        confirmed.retained.push([projectId, next])
+      }
       if (previous !== next) {
         entries.set(url, next)
         targets.push(url)
@@ -330,6 +351,7 @@ export async function syncSnapshots(options: Options) {
       continue
     }
     changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    if (changes.length && verified.size) options.retry?.remember(state, verified)
     const preview =
       changes.length && store.overviews
         ? [...changes, ...(await store.overviews(state.revision, changes))]
