@@ -58,6 +58,13 @@ export function workSummary(record: RecordFacts) {
         ? { unknown: 'target' as const }
         : {}),
     verification,
+    deliveryLinks: record.deliveries.flatMap((d) =>
+      d.links.map((link) => ({
+        label: link.label,
+        start: link.at.start,
+        fragment: link.url.startsWith('#') ? link.url.slice(1) : undefined,
+      })),
+    ),
     delivery: reading.implementation.map((i) => i.text).join(' · '),
   }
 }

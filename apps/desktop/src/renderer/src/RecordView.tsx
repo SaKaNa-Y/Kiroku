@@ -27,6 +27,7 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
+  initialCitation?: number
   initialPassage?: BlockLocation
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
@@ -38,6 +39,7 @@ interface Props {
 }
 
 export default function RecordView({
+  initialCitation,
   initialPassage,
   viewId,
   detail,
@@ -97,6 +99,24 @@ export default function RecordView({
     },
     [follow, detail, setShowEvidence, setSelected, setWhole, setNavigation],
   )
+  const opened = useRef(false)
+  useLayoutEffect(() => {
+    if (initialCitation === undefined || opened.current) return
+    opened.current = true
+    const item = detail.citations.find((c) => c.start === initialCitation)
+    const button =
+      item &&
+      original.current?.querySelector<HTMLButtonElement>(
+        `[data-citation="${CSS.escape(item.citationId)}"]`,
+      )
+    if (button) button.click()
+    else {
+      const line = detail.text.slice(0, initialCitation).split('\n').length
+      original.current
+        ?.querySelector<HTMLElement>(`[data-line="${line}"]`)
+        ?.scrollIntoView({ block: 'center' })
+    }
+  }, [initialCitation, detail])
   function links(ids?: string[]) {
     return ids?.map((id) => {
       const item = detail.citations.find((c) => c.citationId === id)
@@ -188,7 +208,7 @@ export default function RecordView({
     if (fragment && fragment !== visited.current) headingTarget(fragment)
     else if (activeHeading.current) headingTarget(activeHeading.current, false)
     visited.current = fragment
-  }, [fragment, headingTarget])
+  }, [fragment, headingTarget, detail, choose])
 
   function jump(target: HTMLElement | null) {
     target?.focus({ preventScroll: true })

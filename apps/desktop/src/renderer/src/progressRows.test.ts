@@ -38,6 +38,7 @@ it('uses numeric record order and puts unknown dates last in both directions', (
       progress: '',
       verification: '',
       delivery: '',
+      deliveryLinks: [],
       now: [],
       waiting: [],
     },

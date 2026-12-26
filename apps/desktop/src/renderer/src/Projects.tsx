@@ -1,3 +1,4 @@
+import type { DeliveryLink } from './Progress'
 import { rememberPage, type WorkPage } from './workPage'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { CollectionView, DuplicateRecord } from '../../shared/bridge'
@@ -75,7 +76,7 @@ export function Projects({
 }: {
   allProjects?: ReactNode
   progress?: (projectId: string) => ReactNode
-  externalRecord?: { projectId: string; record: RecordSummary }
+  externalRecord?: { projectId: string; record: RecordSummary; link?: DeliveryLink }
   extraBack?: ReactNode
   refresh: () => void
   view: CollectionView
@@ -103,10 +104,14 @@ export function Projects({
   )
   const [visitedHome, visitHome] = useState(page === 'home')
   const [visitedOverview, visitOverview] = useState(page === 'overview')
-  const [folder, setFolder] = useState<Folder>()
+  const [folder, setFolder] = useState<Folder | undefined>(destination?.folder)
+  const [origin, setOrigin] = useState<'home' | 'overview' | 'table' | undefined>(
+    externalRecord ? 'table' : undefined,
+  )
   const directorySearch = useRef<HTMLInputElement>(null)
   const [passage, setPassage] = useState<number>()
   function setSelected(project: Project | undefined) {
+    setOrigin(undefined)
     setPassage(undefined)
     setFolder(undefined)
     showPage('reader')
@@ -227,6 +232,7 @@ export function Projects({
   }
   function open(item: HomeItem, line?: number) {
     setSelected(item.project)
+    setOrigin(page === 'overview' ? 'overview' : 'home')
     setPassage(line)
     setDuplicate({
       projectId: item.project.projectId,
@@ -308,8 +314,7 @@ export function Projects({
                 >
                   {choices((next) => {
                     setMenu(false)
-                    if (page === 'overview') overview(next)
-                    else setSelected(next)
+                    overview(next)
                   }, true)}
                   {homeButton}
                 </Popover.Popup>
@@ -356,6 +361,16 @@ export function Projects({
       {page === 'reader' && (
         <Reader
           view={view}
+          returnTo={
+            origin === 'table' ? (
+              extraBack
+            ) : origin === 'home' ? (
+              homeButton
+            ) : origin === 'overview' ? (
+              <Button onClick={() => overview(selected)}>{t('overview')}</Button>
+            ) : undefined
+          }
+          delivery={origin === 'table' ? externalRecord?.link : undefined}
           initialLine={passage}
           initialFolder={folder}
           refresh={refresh}
@@ -382,7 +397,6 @@ export function Projects({
           back={
             <>
               <div className="home-navigation">
-                {extraBack}
                 <Button className="home-link" onClick={() => overview(selected)}>
                   {t('overview')}
                 </Button>

@@ -1,3 +1,4 @@
+import { checkResumeWork } from './resume-work.mjs'
 import { checkHome } from './home.mjs'
 import { registerGitHub } from './github.mjs'
 import { registerEvidenceCopy } from './clipboard.mjs'
@@ -464,6 +465,11 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     .waitFor()
   await page.getByRole('searchbox').fill('rail')
   await page.getByRole('searchbox').press('Enter')
+  await page
+    .locator('.overview-content')
+    .getByRole('button', { name: /记录.*1/ })
+    .first()
+    .click()
   await rows.filter({ hasText: 'Oak Street' }).click()
   await body.getByText(/Oak Street disappears/).waitFor()
   assert.equal(await sidebar.isVisible(), false)
@@ -1861,3 +1867,125 @@ test('restores a visit but follows an explicit citation again from its heading',
   await page.locator('.focus-toggle').click()
   await article.locator('.checks[open]').waitFor()
 })
+
+for (const language of ['English', '简体中文']) {
+  test(
+    `keeps separate evidence headings for repeated visits in ${language}`,
+    { timeout: 35000 },
+    async (t) => {
+      const home = await mkdtemp(join(tmpdir(), 'kiroku-visits-'))
+      let app
+      t.after(async () => {
+        await app?.close()
+        await rm(home, { recursive: true, force: true })
+      })
+      const root = join(home, 'records')
+      await cp(join(import.meta.dirname, '../../../examples/records/records'), root, {
+        recursive: true,
+      })
+      app = await launchApp({
+        env: { ...process.env, HOME: home, PATH: home, KIROKU_DATA_DIR: join(home, 'profile') },
+      })
+      await app.evaluate(({ dialog, BrowserWindow }, path) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+        BrowserWindow.getAllWindows()[0].setContentSize(1250, 730)
+      }, root)
+      const page = await app.firstWindow()
+      page.setDefaultTimeout(5000)
+      const narrow = language === 'English'
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      const mark = (name) =>
+        page.locator('.evidence-pane h2[data-cited]').filter({ hasText: name }).waitFor()
+      const menu = button(/^(Reading history|阅读历史)$/)
+      const entries = page.locator('#reading-history button')
+      await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+      await button(/Settings|设置/).click()
+      await page.getByRole('combobox').click()
+      await page.getByRole('option', { name: language, exact: true }).click()
+      await page.keyboard.press('Escape')
+      await button(/Open Existing Collection|打开已有集合/).click()
+      await page.locator('.project-query').fill('train')
+      const rows = page.locator('.rows button[aria-current]')
+      await rows.nth(1).click()
+      await page
+        .locator('article')
+        .getByRole('button', { name: /^(Verification|验证)$/ })
+        .click()
+      await page.locator('.case-row').last().click()
+      const retry = page.locator('.attempt').last().locator('.inspect')
+      await retry.click()
+      await page.locator('.held-elsewhere button').filter({ hasText: 'Review note' }).click()
+      await mark('Review note')
+      if (narrow) {
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(605, 730),
+        )
+        await button('Previous result').click()
+      } else {
+        await rows.first().hover()
+        await page.locator('.record-peek').waitFor()
+        await rows.first().focus()
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('ArrowUp')
+        await page.keyboard.press('Escape')
+        await mark('Review note')
+        await rows.first().press('Enter')
+      }
+      await page
+        .locator('article button:visible')
+        .filter({ hasText: 'travel notes' })
+        .first()
+        .click()
+      await mark('Booking replay')
+      if (narrow) await button('Next result').click()
+      else await rows.last().click()
+      await page
+        .locator('article button:visible')
+        .filter({ hasText: 'Preview B, compact retry' })
+        .first()
+        .click()
+      await mark('Compact retry')
+      for (const [direction, heading] of [
+        [/^(Back|后退)$/, 'Booking replay'],
+        [/^(Back|后退)$/, 'Review note'],
+        [/^(Forward|前进)$/, 'Booking replay'],
+        [/^(Forward|前进)$/, 'Compact retry'],
+      ]) {
+        await button(direction).click()
+        await mark(heading)
+      }
+      await menu.click()
+      assert.deepEqual(await entries.locator('small').allTextContents(), [
+        'Compact retry',
+        'Booking replay',
+        'Review note',
+      ])
+      assert.equal(await entries.first().getAttribute('aria-current'), 'true')
+      await entries.last().click()
+      await mark('Review note')
+      await button(/^(Record|记录)$/).click()
+      await page
+        .getByRole('tab', { selected: true })
+        .filter({ hasText: 'Preview B, compact retry' })
+        .waitFor()
+      await menu.click()
+      assert.equal(await entries.count(), 3)
+      assert.equal(await entries.last().getAttribute('aria-current'), 'true')
+      await entries.first().click()
+      await mark('Compact retry')
+      if (narrow) {
+        await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(1250, 730),
+        )
+        await menu.click()
+        await entries.last().click()
+        await page
+          .locator('.view-tabs')
+          .getByRole('button', { name: 'Evidence', exact: true })
+          .click()
+        await mark('Review note')
+        await checkResumeWork(page, app, root)
+      }
+    },
+  )
+}

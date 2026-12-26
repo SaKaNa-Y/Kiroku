@@ -72,10 +72,11 @@ export function PinButton({
     </>
   )
 }
+export type DeliveryLink = NonNullable<RecordSummary['work']>['deliveryLinks'][number]
 interface ProgressProps {
   view: CollectionView
   projectId?: string
-  onOpen: (projectId: string, record: RecordSummary) => void
+  onOpen: (projectId: string, record: RecordSummary, link?: DeliveryLink) => void
   onBack: () => void
 }
 
@@ -330,6 +331,10 @@ function ProjectTable({
       }),
     [all, columns, groups, pins, query, state, t],
   )
+  function openRecord(projectId: string, record: RecordSummary, link?: DeliveryLink) {
+    sessions.set(sessionKey, { ...sessions.get(sessionKey)!, selected: record.uuid })
+    onOpen(projectId, record, link)
+  }
   const unavailable =
     all && groups
       ? unavailablePins(
@@ -482,18 +487,24 @@ function ProjectTable({
                           ) : col.field === 'record' ? (
                             <button
                               className="progress-open"
-                              onClick={() => {
-                                sessions.set(sessionKey, {
-                                  ...sessions.get(sessionKey)!,
-                                  selected: record.uuid,
-                                })
-                                onOpen(project.projectId, record)
-                              }}
+                              onClick={() => openRecord(project.projectId, record)}
                             >
                               <Highlight value={text.record} query={query} />
                             </button>
                           ) : (
-                            <Highlight value={text[col.field] || '—'} query={query} />
+                            <>
+                              <Highlight value={text[col.field] || '—'} query={query} />
+                              {col.field === 'delivery' &&
+                                record.work?.deliveryLinks.map((link) => (
+                                  <button
+                                    className="progress-open"
+                                    key={link.start}
+                                    onClick={() => openRecord(project.projectId, record, link)}
+                                  >
+                                    <Highlight value={link.label} query={query} />
+                                  </button>
+                                ))}
+                            </>
                           )}
                         </td>
                       ))}
