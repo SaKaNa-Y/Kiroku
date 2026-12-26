@@ -79,8 +79,7 @@ export async function directoryChain(root: SourceRoot, path: string) {
 }
 
 export async function listDirectory(root: SourceRoot, path: string) {
-  const entries = await access(root, path, 'list')
-  return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  return access(root, path, 'list')
 }
 
 export async function readSourceFile(root: SourceRoot, path: string, signal?: AbortSignal) {

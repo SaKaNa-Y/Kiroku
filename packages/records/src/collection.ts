@@ -91,12 +91,13 @@ async function discover(
   const files: Discovered[] = []
   const list = async (file: string) => {
     signal.throwIfAborted()
-    return root.listDirectory(file).catch((error: { code?: string }) => {
+    const entries = await root.listDirectory(file).catch((error: { code?: string }) => {
       throw new ImportFailure(report, {
         code: disappeared(error) ? 'SOURCE_CHANGED' : 'UNREADABLE',
         file,
       })
     })
+    return entries.toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   }
   const entries = await list('')
   // A hard link shares the file identity but still needs its own report entry.

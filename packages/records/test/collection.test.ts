@@ -56,3 +56,18 @@ test('report both paths for duplicate record IDs', async () => {
   const duplicates = report.diagnostics.filter((d) => d.reason === 'duplicate-id')
   assert.equal(new Set(duplicates.map((d) => d.file)).size, 2)
 })
+
+test('accept the same records listed in a different order without retrying', async () => {
+  const source = example('records')
+  const list = source.listDirectory
+  let scans = 0
+  source.listDirectory = async (path) => {
+    const entries = await list(path)
+    if (path !== 'calendar/findings') return entries
+    return ++scans % 2 === 0 ? entries.reverse() : entries
+  }
+
+  const result = await readCollection(source)
+  assert.equal(result.files.size, 8)
+  assert.equal(scans, 2)
+})
