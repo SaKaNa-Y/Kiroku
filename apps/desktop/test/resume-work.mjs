@@ -34,6 +34,7 @@ export async function checkResumeWork(page) {
   await button('Reading history').click()
   assert.equal(await page.locator('#reading-history button[aria-current=true]').count(), 1)
   await page.keyboard.press('Escape')
+  const visits = await page.locator('#reading-history button').count()
   await button('Progress').click()
   const table = page.locator('.progress-page')
   await table.locator('.progress-open').nth(5).waitFor()
@@ -45,4 +46,7 @@ export async function checkResumeWork(page) {
   assert.equal(await search.inputValue(), '002')
   await table.getByRole('button', { name: 'Back', exact: true }).click()
   await title.filter({ hasText: /itinerary/i }).waitFor()
+  await button('Reading history').click()
+  assert.equal(await page.locator('#reading-history button').count(), visits + 1)
+  await page.keyboard.press('Escape')
 }

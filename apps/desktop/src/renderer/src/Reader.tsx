@@ -178,11 +178,15 @@ export function Reader({
   )
   const scope = (key: Folder) => JSON.stringify([connection ?? viewId, projectId, key])
   const [direct, setDirect] = useState(!!returnTo)
-  const sessionKey = direct ? 'direct:' + scope(folder) : scope(folder)
+  const sessionKey = scope(folder)
   const [history, setHistory] = useState(() => {
     const stored = histories.get(historyKey) ?? emptyPath()
     const previous = sessions.get(sessionKey)?.visit
-    return previous && !initialDuplicate && !restoreRecord ? revisit(stored, previous) : stored
+    return previous &&
+      !initialDuplicate &&
+      (!restoreRecord || previous.record.uuid === restoreRecord)
+      ? revisit(stored, previous)
+      : stored
   })
   const [state, setState] = useState(() => sessions.get(sessionKey)?.state ?? defaults(folder))
   function changeFolder(key: Folder) {
@@ -340,8 +344,13 @@ export function Reader({
   const { rows, excerpts, loading, incomplete } = useProjectSearch(items, listedView, state)
   useLayoutEffect(() => {
     const current = sessions.get(sessionKey)
-    sessions.set(sessionKey, { state, choice, visit, top: current?.top ?? 0 })
-  }, [sessionKey, state, choice, visit])
+    sessions.set(sessionKey, {
+      state,
+      choice: direct ? current?.choice : choice,
+      visit: direct ? current?.visit : visit,
+      top: current?.top ?? 0,
+    })
+  }, [sessionKey, state, choice, visit, direct])
   useLayoutEffect(() => {
     const list = rowsRef.current
     if (!list) return
@@ -718,7 +727,7 @@ export function Reader({
       <ReadingContext.Provider value={mode}>
         <div className="reading">
           <Find record={selected} initialPassage={passage} query={state.query} />
-          {!direct && selected && position < 0 && (
+          {(!direct || !narrow) && selected && position < 0 && (
             <div className="list-mismatch" role="status">
               {t('listUI.outside')}{' '}
               {rows.length > 0 && (
