@@ -79,6 +79,13 @@ export function importBridge(
         ipc.removeListener(channels.changed, forward)
       }
     },
+    onGitHubPower(listener) {
+      const forward = (_event: IpcRendererEvent, sleeping: boolean) => listener(sleeping)
+      ipc.on(channels.githubPower, forward)
+      return () => {
+        ipc.removeListener(channels.githubPower, forward)
+      }
+    },
     onWatchStatus(listener) {
       const forward = (
         _event: IpcRendererEvent,

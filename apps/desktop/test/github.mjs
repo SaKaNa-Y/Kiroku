@@ -118,10 +118,35 @@ esac
       await page.context().setOffline(true)
       await alert.filter({ hasText: /Offline|当前离线/ }).waitFor()
       await page.context().setOffline(false)
-      await alert.filter({ hasText: /Check your connection|请检查网络/ }).waitFor()
+      // Network recovery starts a quiet automatic retry after the manual failure.
+      const quiet = page.locator('.gh-settings p[role=status]')
+      await quiet.filter({ hasText: /Check your connection|请检查网络/ }).waitFor()
+      await page.locator('.gh-recheck:enabled').waitFor()
+      assert.equal(await alert.count(), 0)
       await page.keyboard.press('Escape')
       await click('.gear')
-      await page.locator('.gh-settings [role=alert]').waitFor()
+      await quiet.waitFor()
+
+      if (process.platform === 'darwin') {
+        const plan = (window) =>
+          window.evaluate(
+            async () =>
+              (await window.kiroku.githubAccounts({ action: 'list', restore: true })).data.plan,
+          )
+        const pending = await plan(page)
+        assert.equal(pending.retry, 1)
+        const next = app.waitForEvent('window', { timeout: 6000 })
+        await app.evaluate(({ app, BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0].destroy()
+          app.emit('activate')
+        })
+        const reopened = await next
+        reopened.setDefaultTimeout(6000)
+        await reopened.locator('.gh-profile').first().waitFor()
+        await reopened.locator('.gear').first().click()
+        await reopened.locator('.gh-settings p[role=status]').waitFor()
+        assert.deepEqual(await plan(reopened), pending)
+      }
     },
   )
 

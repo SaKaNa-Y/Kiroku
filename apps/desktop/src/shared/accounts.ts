@@ -1,10 +1,11 @@
+import type { VerificationPlan } from './verification'
 import * as z from 'zod/mini'
 
 export const login = z.string().check(z.regex(/^[a-z0-9][a-z0-9_-]{0,38}$/i))
 const version = z.uuidv4()
 
 export const accountRequest = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('list'), restore: z.optional(z.literal(true)) }),
   z.strictObject({ action: z.literal('list-cli') }),
   z.strictObject({ action: z.literal('verify-cli'), login, replacing: z.optional(version) }),
   z.strictObject({
@@ -16,7 +17,7 @@ export const accountRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('remove'), version, confirmed: z.literal(true) }),
   z.strictObject({ action: z.literal('cancel') }),
   z.strictObject({ action: z.literal('confirm'), preview: version }),
-  z.strictObject({ action: z.literal('recheck'), version }),
+  z.strictObject({ action: z.literal('recheck'), version, manual: z.optional(z.boolean()) }),
 ])
 export type AccountRequest = z.infer<typeof accountRequest>
 
@@ -50,7 +51,7 @@ export type Account = z.infer<typeof account>
 
 export type AccountResult =
   | { kind: 'rate-limited'; retryAt: number }
-  | { kind: 'accounts'; accounts: Account[]; deactivationNotSaved?: true }
+  | { kind: 'accounts'; accounts: Account[]; plan?: VerificationPlan; deactivationNotSaved?: true }
   | { kind: 'choices'; choices: { login: string; active: boolean }[] }
   | {
       kind: 'preview'
