@@ -558,7 +558,7 @@ export function Reader({
             onKeyDown={(event) => {
               if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
               const buttons = Array.from(
-                event.currentTarget.querySelectorAll('button[aria-current]'),
+                event.currentTarget.querySelectorAll<HTMLButtonElement>('button[aria-current]'),
               )
               const i = buttons.findIndex((b) => b === event.target)
               if (i < 0) return

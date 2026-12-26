@@ -29,7 +29,7 @@ export function useProjectSearch(items: RecordSummary[], viewId: string, state: 
   const ordered = listRows(items, state)
   const excerpts = new Map<string, Excerpt[]>()
   if (!searching) return { rows: ordered, excerpts }
-  if (!data) return { rows: [], excerpts, loading: items.length > 0 }
+  if (!data) return { rows: [] as RecordSummary[], excerpts, loading: items.length > 0 }
   const matches = searchRecords(
     ordered.map((r) => data.get(r) ?? r),
     state.query,
