@@ -115,6 +115,7 @@ it('explains a delayed retry without offering private writes to an unknown desti
           stage: 'waiting',
           preview: undefined,
           retryAt: 1777888888888,
+          retryScheduled: true,
           destination: 'unknown',
           problems: [{ reason: 'rate_limited' }],
         }}

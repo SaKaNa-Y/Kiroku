@@ -9,6 +9,7 @@ import {
 import { github, type GitHubProvider } from 'forges/github'
 import type {
   ClientFor,
+  FetchOptions,
   GitHubSync,
   GitHubTarget,
   RequestProvider,
@@ -64,7 +65,7 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
       try {
         const outcomes =
           read === undefined
-            ? await readStatus(provider, refs, { signal }, limit)
+            ? await readStatus(provider, refs, { signal }, limit, options.onBudget)
             : await read(provider, refs, { signal })
         return new Map(outcomes.map((result) => [threadKey(result.ref), result]))
       } catch (cause) {
@@ -74,13 +75,17 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
         )
       }
     },
+    options.backoffOnLimit,
   )
 
-  async function fetch(input: GitHubTarget, options?: BaseOptions): Promise<SyncResult>
-  async function fetch(input: readonly GitHubTarget[], options?: BaseOptions): Promise<SyncResult[]>
+  async function fetch(input: GitHubTarget, options?: FetchOptions): Promise<SyncResult>
+  async function fetch(
+    input: readonly GitHubTarget[],
+    options?: FetchOptions,
+  ): Promise<SyncResult[]>
   async function fetch(
     input: GitHubTarget | readonly GitHubTarget[],
-    options: BaseOptions = {},
+    options: FetchOptions = {},
   ): Promise<SyncResult | SyncResult[]> {
     const { signal } = options
     signal?.throwIfAborted()
@@ -91,7 +96,7 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
       if (ref) unique.set(threadKey(ref), ref)
       return { input, ref }
     })
-    const byKey = await enqueue(unique, signal).catch((cause) => {
+    const byKey = await enqueue(unique, signal, options.canDispatch).catch((cause) => {
       signal?.throwIfAborted()
       const error = describeFailure(cause)
       return new Map<string, Outcome>(

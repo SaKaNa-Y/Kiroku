@@ -53,6 +53,8 @@ function describe(identity: Verified, method: Account['method']): Binding {
   })
 }
 
+const manualReserve = 10
+
 export class Accounts {
   private readonly avatars: AvatarCache
   private readonly path: string
@@ -61,6 +63,10 @@ export class Accounts {
   private readonly unsavedDeactivations = new Set<string>()
   private tail = Promise.resolve()
   private readonly activity = new Map<number, AbortController>()
+  private readonly budgets = new WeakMap<
+    Verified,
+    { remaining: number; cost: number; resetAt: number; observedAt: number }
+  >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
@@ -346,10 +352,22 @@ export class Accounts {
     return (await this.readBatch(version, [target], false))?.[0]
   }
 
+  backgroundAt(version: string, targets: number) {
+    const row = this.rows.find((r) => r.info.version === version)
+    const client = row && this.clients.get(row.info.id)
+    const budget = client && this.budgets.get(client)
+    if (!budget) return 0
+    const window = Math.max(0, budget.resetAt - budget.observedAt)
+    const cost = Math.max(1, Math.ceil(targets / 50)) * budget.cost
+    // Leave ten points for explicit reads when scheduling the next round.
+    const rounds = Math.floor((budget.remaining - manualReserve) / cost)
+    return budget.observedAt + Math.ceil(window / Math.max(1, rounds))
+  }
+
   async readBatch(
     version: string,
     targets: readonly string[],
-    shared = true,
+    shared: boolean | 'automatic' = true,
     signal?: AbortSignal,
   ): Promise<SyncResult[] | undefined> {
     const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
@@ -372,9 +390,24 @@ export class Accounts {
     try {
       const reader =
         (shared ? this.readers.get(client) : undefined) ??
-        createGitHubSync({ provider: client.provider })
+        createGitHubSync({
+          provider: client.provider,
+          backoffOnLimit: true,
+          onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
+        })
       if (shared) this.readers.set(client, reader)
       result = await reader.fetch(targets, {
+        canDispatch:
+          shared === 'automatic'
+            ? () => {
+                const budget = this.budgets.get(client)
+                return (
+                  !budget ||
+                  budget.resetAt <= Date.now() ||
+                  budget.remaining - budget.cost >= manualReserve
+                )
+              }
+            : undefined,
         signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       })
     } catch (error) {
