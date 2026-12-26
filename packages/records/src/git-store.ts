@@ -26,7 +26,12 @@ export interface GitHost {
     applied: boolean,
   ): Promise<void>
   // Persist the recovery plan before applying any working file.
-  apply(head: string, commit: string | undefined, changes: readonly SnapshotChange[]): Promise<void>
+  apply(
+    head: string,
+    commit: string | undefined,
+    changes: readonly SnapshotChange[],
+    branch: string,
+  ): Promise<void>
   complete(
     changes: readonly SnapshotChange[],
     verified: ReadonlyMap<string, Observation>,
@@ -151,7 +156,7 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
           before: originals.get(change.path) ?? null,
         }))
         await verify(false)
-        await host.apply(base.head, commit, outputs)
+        await host.apply(base.head, commit, outputs, base.branch)
       }
       const commit = await commitSnapshots({
         root: host.root,
@@ -182,3 +187,5 @@ export async function destinationScope(root: string) {
     key: createHash('sha256').update(JSON.stringify(destinations)).digest('hex'),
   }
 }
+
+export { inspectSnapshotBatch } from '#src/git-recovery'

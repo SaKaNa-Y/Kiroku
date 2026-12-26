@@ -22,7 +22,13 @@ export interface SavedSession {
     }
   >
   unsaved?: { baseline: string; results: SavedSession['observations'] }
-  pending?: { head: string; commit?: string; changes: readonly SnapshotChange[] }
+  pending?: {
+    id?: string
+    head: string
+    branch: string
+    commit?: string
+    changes: readonly SnapshotChange[]
+  }
   next?: number
   attempts: number
   manual: boolean

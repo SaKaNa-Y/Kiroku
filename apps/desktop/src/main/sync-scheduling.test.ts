@@ -8,8 +8,11 @@ import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import type { SyncGrants } from '../shared/sync'
 import type { ActiveCollection } from './collection'
 import { SyncQueue } from './sync-queue'
+import { reconcile } from './sync-recovery'
 import { RecordsSync } from './sync'
 
+vi.mock('./sync-recovery', () => ({ reconcile: vi.fn() }))
+vi.mock('./sync-files', () => ({ applySyncFiles: async () => {} }))
 vi.mock('./source', () => ({ verifyRoot: async () => {} }))
 vi.mock('@kiroku/records/git', () => ({
   destinationScope: async () => ({ destination: 'no-remote', key: 'local' }),
@@ -68,6 +71,7 @@ async function setup(reference = false) {
     }),
     save: async (_, changes, verified) => {
       preflight()
+      if (changes.length) await host.apply('base', undefined, changes, 'refs/heads/main')
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
       await host.complete(changes, verified)
@@ -100,27 +104,29 @@ async function setup(reference = false) {
       _signal?: AbortSignal,
     ): Promise<SyncResult[]> => [merged],
   )
-  const sync = new RecordsSync(
-    profile,
-    { find: async () => ({ id, sourceId, ...root, cacheKey: id }) },
-    {
-      run: async () => ({
-        kind: 'accounts',
-        accounts: [
-          {
-            host: 'github.com',
-            id: 1,
-            login: 'calendar',
-            method: 'cli',
-            version,
-            state: 'connected',
-            notifications: 'unknown',
-          },
-        ],
-      }),
-      readBatch,
-    },
-  )
+  const create = () =>
+    new RecordsSync(
+      profile,
+      { find: async () => ({ id, sourceId, ...root, cacheKey: id }) },
+      {
+        run: async () => ({
+          kind: 'accounts',
+          accounts: [
+            {
+              host: 'github.com',
+              id: 1,
+              login: 'calendar',
+              method: 'cli',
+              version,
+              state: 'connected',
+              notifications: 'unknown',
+            },
+          ],
+        }),
+        readBatch,
+      },
+    )
+  let sync = create()
   vi.useFakeTimers()
   sync.restore()
   onTestFinished(async () => {
@@ -155,7 +161,17 @@ async function setup(reference = false) {
   }
   await configure('15')
   return {
-    sync,
+    get sync() {
+      return sync
+    },
+    queue: new SyncQueue(profile),
+    dismiss: (plan: string) => sync.request(active, { viewId, action: 'dismiss', plan }),
+    restart: async () => {
+      await sync.drain()
+      sync = create()
+      sync.restore()
+      await vi.advanceTimersByTimeAsync(0)
+    },
     id,
     root,
     files,
@@ -415,4 +431,139 @@ it('requires a fresh lookup if another writer changes a blocked snapshot', async
   await retry()
   await vi.advanceTimersByTimeAsync(0)
   expect(readBatch).toHaveBeenCalledTimes(2)
+})
+it('revokes access and closes pending previews on sign-out without a status poll', async () => {
+  const { sync, start, status, save } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await status()).preview).toBeDefined()
+  sync.accountChanged()
+  await sync.drain()
+  sync.resume()
+  expect((await status()).grants.read).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+})
+
+async function interrupt() {
+  const test = await setup(true)
+  await test.configure('off')
+  const retryAt = Date.now() + minute
+  test.readBatch.mockImplementationOnce(async (_, targets) =>
+    targets.map((input) =>
+      input === url
+        ? test.merged
+        : {
+            ok: false,
+            ref: null,
+            input,
+            error: { code: 'rate_limited', retryAt: new Date(retryAt), message: 'Wait' },
+          },
+    ),
+  )
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  const snapshots: ReturnType<SyncQueue['all']> = []
+  const save = SyncQueue.prototype.put
+  const capture = vi.spyOn(SyncQueue.prototype, 'put').mockImplementation(function (
+    this: SyncQueue,
+    row,
+  ) {
+    save.call(this, row)
+    snapshots.push(this.all()[0])
+  })
+  try {
+    await test.decide('confirm')
+  } finally {
+    capture.mockRestore()
+  }
+  const pending = snapshots.find((row) => row.pending)
+  if (!pending) throw new Error('Missing plan')
+  expect(snapshots.some((row) => row.state.stage === 'saving' && !row.pending)).toBe(false)
+  expect(test.queue.all()[0].state.latestChange?.changed).toBe(1)
+  test.queue.put(pending)
+  return {
+    ...test,
+    retryAt,
+    get sync() {
+      return test.sync
+    },
+  }
+}
+
+it('keeps the manual deadline and the saved result through two restarts', async () => {
+  const test = await interrupt()
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  for (let i = 0; i < 2; i++) {
+    await test.restart()
+    expect(await test.status()).toMatchObject({
+      stage: 'waiting',
+      pending: 1,
+      retryAt: test.retryAt,
+      latestChange: { changed: 1 },
+    })
+    expect(test.queue.all()[0].pending).toBeUndefined()
+    expect(test.queue.all()[0].observations[url].entry.state).toBe('merged')
+  }
+  expect(test.save).toHaveBeenCalledOnce()
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(minute)
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch.mock.calls[1][1]).toEqual([issue])
+})
+
+it('keeps the untouched plan when Retry is too early', async () => {
+  const test = await interrupt()
+  test.files.set('app', null)
+  vi.mocked(reconcile).mockResolvedValue('retry')
+  await test.restart()
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await test.status()).toMatchObject({ stage: 'waiting', pending: 1, retryAt: test.retryAt })
+  expect(test.queue.all()[0].pending).toBeDefined()
+  await vi.advanceTimersByTimeAsync(minute)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  expect(test.readBatch.mock.calls[1][1]).toEqual([issue])
+})
+
+it('requires explicit dismissal of the old plan and new grants after signing in again', async () => {
+  const test = await interrupt()
+  vi.mocked(reconcile).mockResolvedValue('blocked')
+  await test.restart()
+  test.sync.accountChanged()
+  test.rotate()
+  await test.restart()
+  const blocked = await test.configure('off')
+  expect(blocked.grants.read).toBe(false)
+  expect(blocked.pending).toBe(1)
+  expect(test.queue.all()[0].unsaved).toBeUndefined()
+  await expect(test.dismiss(crypto.randomUUID())).rejects.toThrow('access-changed')
+  expect((await test.dismiss(blocked.dismissible!)).grants.read).toBe(false)
+  expect(test.queue.all()).toHaveLength(0)
+  expect((await test.configure('off')).grants.read).toBe(true)
+  expect(test.queue.all()[0].confirmed).toBe(false)
+  expect(test.save).toHaveBeenCalledOnce()
+})
+
+it('keeps a paused background batch until explicit retry and reuses its offline result', async () => {
+  const test = await interrupt()
+  const [row] = test.queue.all()
+  row.manual = false
+  row.state.retryAt = undefined
+  test.queue.put(row)
+  test.files.set('app', null)
+  vi.mocked(reconcile).mockResolvedValue('retry')
+  await test.restart()
+  expect((await test.status()).stage).toBe('blocked')
+  expect(test.queue.all()[0].pending).toBeDefined()
+  test.readBatch.mockRejectedValue(new Error('offline'))
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).stage).toBe('preview')
+  await test.decide('confirm')
+  expect(test.files.get('app')).toContain(url)
+  expect(test.readBatch).toHaveBeenCalledOnce()
 })
