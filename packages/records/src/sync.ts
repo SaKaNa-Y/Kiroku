@@ -12,6 +12,7 @@ import {
 } from '#src/observations'
 
 import { snapshotName } from '#src/snapshot-files'
+export { renderOverviews, canReplaceOverview } from '#src/overviews'
 export { readSnapshotFiles, stageSnapshots, type SnapshotTransaction } from '#src/snapshot-files'
 export { readSnapshot, type SnapshotEntry } from '#src/snapshot'
 
