@@ -49,4 +49,23 @@ export async function checkResumeWork(page) {
   await button('Reading history').click()
   assert.equal(await page.locator('#reading-history button').count(), visits + 1)
   await page.keyboard.press('Escape')
+
+  await button('All projects').click()
+  const summary = table.locator('th[scope=rowgroup]')
+  await summary.waitFor()
+  assert.match(await summary.innerText(), /6 records/)
+  await table.getByRole('button', { name: 'Back', exact: true }).click()
+  await button('Progress').click()
+  await search.fill('004')
+  await button('Columns').click()
+  await page.getByRole('checkbox', { name: 'Delivery' }).check()
+  await page.keyboard.press('Escape')
+  await button('Time zone label change').click()
+  await page
+    .locator('article h2[data-marked]')
+    .filter({ hasText: 'Time zone label change' })
+    .waitFor()
+  await button('Back · Progress').click()
+  await table.getByRole('button', { name: 'Back', exact: true }).click()
+  await title.filter({ hasText: /itinerary/i }).waitFor()
 }
