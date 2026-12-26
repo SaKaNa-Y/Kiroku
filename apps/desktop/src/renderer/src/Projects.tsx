@@ -105,7 +105,7 @@ export function Projects({
   const [visitedOverview, visitOverview] = useState(page === 'overview')
   const [folder, setFolder] = useState<Folder>()
   const directorySearch = useRef<HTMLInputElement>(null)
-  const [passage, setPassage] = useState<string>()
+  const [passage, setPassage] = useState<number>()
   function setSelected(project: Project | undefined) {
     setPassage(undefined)
     setFolder(undefined)
@@ -225,9 +225,9 @@ export function Projects({
     showPage('home')
     rememberPage(view.connectionId, undefined, undefined, 'home')
   }
-  function open(item: HomeItem, text?: string) {
+  function open(item: HomeItem, line?: number) {
     setSelected(item.project)
-    setPassage(text)
+    setPassage(line)
     setDuplicate({
       projectId: item.project.projectId,
       path: item.project.path,
@@ -356,7 +356,8 @@ export function Projects({
       {page === 'reader' && (
         <Reader
           view={view}
-          {...{ initialPassage: passage, initialFolder: folder }}
+          initialLine={passage}
+          initialFolder={folder}
           refresh={refresh}
           key={selected.projectId}
           connection={view.connectionId}
@@ -365,7 +366,11 @@ export function Projects({
           projectId={selected.projectId}
           projectPath={selected.path}
           initialDuplicate={
-            duplicate?.projectId === selected.projectId ? duplicate.record : view.initialRecord
+            duplicate?.projectId === selected.projectId
+              ? duplicate.record
+              : folder
+                ? undefined
+                : view.initialRecord
           }
           switchProject={(item) => {
             setDuplicate(item)

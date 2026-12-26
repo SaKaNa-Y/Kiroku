@@ -19,7 +19,7 @@ import './home.css'
 export interface BoardProps {
   view: CollectionView
   details: Map<string, string>
-  open: (item: HomeItem, passage?: string) => void
+  open: (item: HomeItem, line?: number) => void
 }
 
 export function useWork(viewId: string, projects: Project[]) {
@@ -141,7 +141,7 @@ export function WorkRow({
 }) {
   const { t } = useTranslation()
   const { project, record: r } = item
-  const lines = steps(r, group)
+  const lines = steps(r, group).map((text, index) => ({ text, line: r.work!.lines[group][index] }))
   const shown = visibleSteps(lines, query, expanded)
   const hidden = lines.length - visibleSteps(lines, query, false).length
   const priority = r.work?.priority
@@ -166,13 +166,13 @@ export function WorkRow({
         )}
         <time>{r.work?.date}</time>
       </div>
-      <button className="home-title" onClick={() => open(item, shown[0])}>
+      <button className="home-title" onClick={() => open(item, shown[0]?.line)}>
         {r.title || t('untitled')}
       </button>
       {reason && <div className="home-reason">{reason}</div>}
-      {shown.map((step, index) => (
-        <button className="home-step" key={index} onClick={() => open(item, step)}>
-          {step}
+      {shown.map((step) => (
+        <button className="home-step" key={step.line} onClick={() => open(item, step.line)}>
+          {step.text}
         </button>
       ))}
       {hidden > 0 && (

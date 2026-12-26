@@ -94,10 +94,18 @@ export default memo(function Body({
           ),
           p: ({ node, ...props }) => <p {...props} data-search-line={node?.position?.start.line} />,
           td: ({ node, ...props }) => (
-            <td {...props} data-search-line={node?.position?.start.line} />
+            <td
+              {...props}
+              data-search-cell={node?.position?.start.offset}
+              data-search-line={node?.position?.start.line}
+            />
           ),
           th: ({ node, ...props }) => (
-            <th {...props} data-search-line={node?.position?.start.line} />
+            <th
+              {...props}
+              data-search-cell={node?.position?.start.offset}
+              data-search-line={node?.position?.start.line}
+            />
           ),
           li: ({ node, ...props }) => <li {...props} data-line={node?.position?.start.line} />,
           a: ({ node, children }) => {

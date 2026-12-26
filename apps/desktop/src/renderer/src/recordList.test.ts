@@ -28,7 +28,9 @@ it('suspends archive outcomes during active browsing and restores them for all',
 })
 it('combines filters without duplicating matches', () => {
   const state = { ...defaults('findings'), indicators: ['reviewHold', 'conflict'] }
-  expect(listRows(items, state)).toEqual([active])
+  const held = { ...active, recordRef: 'c', number: '009', conflict: false }
+  const conflicting = { ...active, recordRef: 'd', number: '008', reviewHold: false }
+  expect(listRows([...items, held, conflicting], state)).toEqual([active, held, conflicting])
   expect(listRows(items, { ...state, assessment: ['proposed'] })).toEqual([])
   expect(listRows(items, defaults('archive'))).toEqual([archived])
 })
