@@ -103,7 +103,22 @@ esac
         }
       })
       await click('.gh-recheck')
-      await page.locator('.gh-settings [role=alert]').waitFor()
+      const alert = page.locator('.gh-settings [role=alert]')
+      await alert.filter({ hasText: /Check your connection|请检查网络/ }).waitFor()
+      const result = await page.evaluate(() => window.kiroku.githubAccounts({ action: 'list' }))
+      const saved = result.data.accounts[0]
+      assert.equal(saved.status, 'unreachable')
+      assert.equal(saved.state, 'connected')
+      assert.ok(saved.verifiedAt > 0)
+      const timestamp = await page.evaluate(
+        (time) => new Date(time).toLocaleString(),
+        saved.verifiedAt,
+      )
+      assert.ok((await page.locator('.gh-verified').innerText()).includes(timestamp))
+      await page.context().setOffline(true)
+      await alert.filter({ hasText: /Offline|当前离线/ }).waitFor()
+      await page.context().setOffline(false)
+      await alert.filter({ hasText: /Check your connection|请检查网络/ }).waitFor()
       await page.keyboard.press('Escape')
       await click('.gear')
       await page.locator('.gh-settings [role=alert]').waitFor()

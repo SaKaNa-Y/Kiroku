@@ -7,11 +7,41 @@ import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 export function GitHubSettings() {
   const { t } = useTranslation()
-  const { account, setAccount, ready, reload, checking, verify, failed, unsaved, unverified } =
-    useGitHub()
+  const {
+    account,
+    setAccount,
+    offline,
+    ready,
+    reload,
+    checking,
+    verify,
+    failed,
+    unsaved,
+    unverified,
+  } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
+  function reason(current: Account) {
+    if (current.state !== 'connected') return
+    if (offline || current.status === 'offline') return t('gh.offline')
+    if (unverified === 'save-failed') return t('gh.failed')
+    switch (current.status) {
+      case 'unreachable':
+        return t('gh.unavailable')
+      case 'unavailable':
+        return t('gh.service')
+      case 'permission':
+        return t('gh.denied')
+      case 'rate-limited':
+        return current.retryAt
+          ? t('gh.limit', { time: new Date(current.retryAt).toLocaleString() })
+          : t('gh.unavailable')
+      default:
+        return unverified ? t('gh.unavailable') : undefined
+    }
+  }
+  const message = account && reason(account)
   function close() {
     setFlow(undefined)
   }
@@ -52,7 +82,7 @@ export function GitHubSettings() {
                 {checking ? (
                   <span role="status">{t('gh.working')}</span>
                 ) : account.state === 'connected' ? (
-                  unverified ? (
+                  message ? (
                     t('gh.attention')
                   ) : (
                     t('gh.connected')
@@ -66,6 +96,12 @@ export function GitHubSettings() {
                 )}
               </small>
             </div>
+            {account.verifiedAt && (
+              <small className="gh-verified">
+                {t('gh.verified', { time: new Date(account.verifiedAt).toLocaleString() })}
+              </small>
+            )}
+            {message && !error && <p role="alert">{message}</p>}
             {account.state === 'paused' && (
               <p>{account.method === 'cli' ? t('gh.cliPaused') : t('gh.tokenPaused')}</p>
             )}
@@ -111,9 +147,6 @@ export function GitHubSettings() {
         <p role="alert">
           {t('gh.failed')} <button onClick={reload}>{t('gh.retry')}</button>
         </p>
-      )}
-      {unverified && !error && (
-        <p role="alert">{unverified === 'save-failed' ? t('gh.failed') : t('gh.unavailable')}</p>
       )}
       {unsaved ? (
         <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
@@ -169,7 +202,7 @@ export function GitHubSettings() {
 }
 
 export function GitHubShortcut() {
-  const { account, ready, checking, unverified } = useGitHub()
+  const { account, ready, checking, offline, unverified } = useGitHub()
   const { t } = useTranslation()
   if (!ready) return null
   return (
@@ -180,12 +213,26 @@ export function GitHubShortcut() {
             <span className="gh-avatar" aria-hidden>
               {account.login[0]?.toUpperCase()}
             </span>
-            <span>@{account.login}</span>
+            <span title={'@' + account.login}>
+              @{account.login}
+              {account.state === 'paused' && <small>{t('gh.reconnect')}</small>}
+              {account.state === 'locked' && <small>{t('gh.locked')}</small>}
+            </span>
+
             {checking ? (
               <span role="status">{t('gh.working')}</span>
             ) : (
-              (account.state !== 'connected' || unverified) && (
-                <span className="icon i-lucide-triangle-alert" aria-label={t('gh.attention')} />
+              (account.state !== 'connected' || offline || unverified) && (
+                <span
+                  className={
+                    account.state === 'locked'
+                      ? 'icon i-lucide-lock'
+                      : account.state === 'connected'
+                        ? 'gh-dot'
+                        : 'icon i-lucide-triangle-alert'
+                  }
+                  aria-label={t('gh.attention')}
+                />
               )
             )}
           </>

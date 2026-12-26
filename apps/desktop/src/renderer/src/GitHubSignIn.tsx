@@ -72,6 +72,10 @@ export function GitHubSignIn({
       done(result.accounts[0])
       return
     }
+    if (result.kind === 'rate-limited') {
+      setError(t('gh.limit', { time: new Date(result.retryAt).toLocaleString() }))
+      return
+    }
     if (result.kind === 'preview') {
       if (result.previous?.version !== current?.version) {
         operation.pending = false

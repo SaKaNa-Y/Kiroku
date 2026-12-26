@@ -20,6 +20,7 @@ type Status = {
 }
 const Context = createContext<
   | (Status & {
+      offline: boolean
       setAccount: (account?: Account, unsaved?: boolean) => void
       verify: (account: Account) => Promise<void>
       reload: () => void
@@ -29,6 +30,16 @@ const Context = createContext<
 
 export function GitHubProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>({ ready: false })
+  const [offline, setOffline] = useState(!navigator.onLine)
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
   const [attempt, reload] = useState(0)
   const revision = useRef(0)
   const verify = useCallback(async (account: Account) => {
@@ -77,7 +88,9 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
     setStatus({ ready: true, account, unsaved })
   }
   return (
-    <Context.Provider value={{ ...status, setAccount, verify, reload: () => reload((n) => n + 1) }}>
+    <Context.Provider
+      value={{ ...status, offline, setAccount, verify, reload: () => reload((n) => n + 1) }}
+    >
       {children}
     </Context.Provider>
   )

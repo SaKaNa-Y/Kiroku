@@ -243,3 +243,19 @@
     padding-inline: 5vw;
   }
 }
+
+.gh-profile small,
+.gh-verified {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.78;
+}
+.gh-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.65;
+}

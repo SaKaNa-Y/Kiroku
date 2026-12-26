@@ -49,7 +49,12 @@
     "attention": "检查连接",
     "exit": "退出教程",
     "tutorial": "日历为什么发出了两次提醒？打开记录 001 中的证据，查看重复提醒的原因。",
-    "dismiss": "知道了"
+    "dismiss": "知道了",
+    "offline": "当前离线，仍可阅读本地记录。",
+    "service": "GitHub 暂时不可用，请稍后重试。",
+    "denied": "GitHub 拒绝了此请求，请检查权限。",
+    "limit": "已达到 GitHub 请求上限，请在 {{time}} 后重试。",
+    "verified": "上次验证于 {{time}}"
   },
   "tokenForm": {
     "label": "个人访问令牌",

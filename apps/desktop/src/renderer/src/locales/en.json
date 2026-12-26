@@ -49,7 +49,12 @@
     "attention": "Check your connection",
     "exit": "Exit tutorial",
     "tutorial": "Why did Calendar send two reminders? Open the evidence in finding 001 to trace the duplicate.",
-    "dismiss": "Got it"
+    "dismiss": "Got it",
+    "offline": "Offline. You can still read local records.",
+    "service": "GitHub is temporarily unavailable. Try again later.",
+    "denied": "GitHub denied this request. Check your permissions.",
+    "limit": "GitHub rate limit reached. Retry after {{time}}.",
+    "verified": "Last verified {{time}}"
   },
   "tokenForm": {
     "label": "Personal access token",
