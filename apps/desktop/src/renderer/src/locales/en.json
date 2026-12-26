@@ -517,5 +517,11 @@
     "more": "Show {{count}} more",
     "less": "Show less",
     "none": "No matching items"
+  },
+  "progressTable": {
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "ambiguous": "This record needs a unique ID to pin it.",
+    "failed": "Could not read or save all pins on this device."
   }
 }

@@ -306,6 +306,7 @@ export function Projects({
   )
   return (
     <Reader
+      view={view}
       {...{ initialPassage: passage }}
       refresh={refresh}
       key={selected.projectId}

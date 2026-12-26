@@ -1,3 +1,4 @@
+import { PinButton } from './Progress'
 import { HistoryMenu } from './HistoryMenu'
 import { VisitContext } from './VisitState'
 import { emptyPath, enter, revisit, type Visit, type HistoryPath } from './visits'
@@ -9,7 +10,7 @@ import { Divider, ReadingContext, useLayout, useWindowWidth } from './ReaderLayo
 import { fitPanes } from './panes'
 import type { CSSProperties } from 'react'
 import type { ReactNode } from 'react'
-import type { ReaderApi, RecordSummary, DuplicateRecord } from '../../shared/bridge'
+import type { ReaderApi, RecordSummary, DuplicateRecord, CollectionView } from '../../shared/bridge'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
@@ -126,6 +127,7 @@ function Detail({
 }
 
 interface ReaderProps {
+  view?: CollectionView
   connection: string | undefined
   restoreRecord: string | undefined
   initialPassage?: string
@@ -143,6 +145,7 @@ interface ReaderProps {
 }
 
 export function Reader({
+  view,
   connection,
   restoreRecord,
   initialPassage,
@@ -462,6 +465,7 @@ export function Reader({
               </Button>
             )}
             {history.visits.length > 0 && <HistoryMenu history={history} go={go} />}
+            {view && selected && <PinButton view={view} record={selected} projectId={projectId} />}
             <span className="toolbar-path" title={projectPath}>
               {projectPath}
             </span>
