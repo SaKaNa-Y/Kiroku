@@ -154,6 +154,7 @@ function createWindow() {
     new Calendar(workspace, connections, homedir(), choose, (path) => shell.showItemInFolder(path)),
     () => hasActivation(contents),
     accounts,
+    (url) => shell.openExternal(url),
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     diagnostics.observeWatch(failed)

@@ -92,8 +92,34 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
   const workspace = new Workspace(async () => [])
   const choose = vi.fn(async () => undefined)
   const cancel = vi.spyOn(workspace, 'cancel')
-  registerImports(contents as unknown as WebContents, frame.url, workspace, choose)
+  const activated = vi.fn(async () => false)
+  const openForm = vi.fn(async (_url: string) => {})
+  registerImports(
+    contents as unknown as WebContents,
+    frame.url,
+    workspace,
+    choose,
+    undefined,
+    undefined,
+    undefined,
+    activated,
+    undefined,
+    openForm,
+  )
   const event = { sender: contents, senderFrame: frame }
+  const form = handlers.get(channels.openTokenForm)!
+  const invoke = (type: string) => form(event as unknown as IpcMainInvokeEvent, { type })
+  expect(await invoke('classic')).toMatchObject({ error: { code: 'ACCESS_DENIED' } })
+  activated.mockResolvedValue(true)
+  expect(await invoke('other')).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
+  await invoke('classic')
+  await invoke('fine-grained')
+  expect(openForm.mock.calls).toEqual([
+    ['https://github.com/settings/tokens/new?description=Kiroku'],
+    [
+      'https://github.com/settings/personal-access-tokens/new?name=Kiroku&issues=read&pull_requests=read',
+    ],
+  ])
   const input = { importId: randomUUID() }
   const viewId = randomUUID()
   const evidence = {
@@ -109,6 +135,7 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
     }),
   ).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
   for (const [channel, request] of [
+    [channels.openTokenForm, { type: 'classic' }],
     [channels.githubAccounts, { action: 'verify-cli', login: 'reader' }],
     [channels.githubAccounts, { action: 'verify-token', token: 'ghp_sentinel' }],
     [channels.githubAccounts, { action: 'remove', version: randomUUID(), confirmed: true }],
