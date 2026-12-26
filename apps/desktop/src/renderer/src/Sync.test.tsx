@@ -68,6 +68,7 @@ it('switches languages for the toolbar, preview, warnings and separate sync summ
           busy={false}
           save={noop}
           retry={noop}
+          dismiss={noop}
           review={noop}
         />
       </I18nextProvider>,
@@ -115,12 +116,14 @@ it('explains a delayed retry without offering private writes to an unknown desti
           stage: 'waiting',
           preview: undefined,
           retryAt: 1777888888888,
+          retryScheduled: true,
           destination: 'unknown',
           problems: [{ reason: 'rate_limited' }],
         }}
         busy={false}
         save={noop}
         retry={noop}
+        dismiss={noop}
         review={noop}
       />
     </I18nextProvider>,
@@ -163,14 +166,20 @@ it('hides previous private preview and commit details when read access stops', a
     <I18nextProvider i18n={i18n}>
       <SyncActivity
         view={view}
-        state={{ ...state, grants: { ...state.grants, read: false, frequency: 'off' } }}
+        state={{
+          ...state,
+          dismissible: crypto.randomUUID(),
+          grants: { ...state.grants, read: false, frequency: 'off' },
+        }}
         busy={false}
         save={noop}
         retry={noop}
+        dismiss={noop}
         review={noop}
       />
     </I18nextProvider>,
   )
   expect(html).toContain('Access changed')
+  expect(html).toContain('End task and reset sync')
   expect(html).not.toMatch(/123abc456d|pull\/123|pull\/999|Save all changes/)
 })

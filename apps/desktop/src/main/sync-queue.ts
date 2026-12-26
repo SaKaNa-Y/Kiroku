@@ -14,19 +14,25 @@ export interface SavedSession {
   wasPrivate?: boolean
   state: SyncState
   confirmed: boolean
-  rebound?: boolean
   generation: string
   observations: Record<
     string,
-    { entry: SnapshotEntry; visibility: 'private' | 'internal' | 'public' }
+    {
+      entry: SnapshotEntry
+      visibility: 'private' | 'internal' | 'public'
+      retained?: [string, SnapshotEntry][]
+    }
   >
+  unsaved?: { baseline: string; results: SavedSession['observations'] }
   archivePlan?: {
+    id: string
     plan: import('@kiroku/records/archive').ArchivePlan
     commit: string
     branch: string
   }
   archiveDue?: { branch: string; revision: string; targets: string[] }
   pending?: {
+    id?: string
     publicResults?: SavedSession['observations']
     head: string
     branch: string

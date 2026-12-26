@@ -28,6 +28,8 @@ export interface EligibilityEvidence {
   requirements?: readonly CaseRequirement[]
   /** Lines of non-PR fixes whose delivery the owner has confirmed. */
   confirmedDeliveries?: ReadonlySet<number>
+  /** Instructions subject to a specific limit, resolved by the caller for this target. */
+  heldActions?: ReadonlySet<number>
   completedActions?: ReadonlySet<number>
   /** For a multi-PR wait, identify a build containing every required PR.
    * Use false only when the instruction explicitly needs no common build. */
@@ -246,7 +248,7 @@ function deliveryPlan(record: RecordFacts, evidence: EligibilityEvidence, held: 
         return row('unknown')
     } else if (action.when !== 'now') return row('unknown')
     if (evidence.completedActions?.has(line)) return row('complete')
-    return row(held ? 'held' : 'due')
+    return row(held || evidence.heldActions?.has(line) ? 'held' : 'due')
   })
   return { outstanding, actions }
 }
@@ -305,7 +307,12 @@ export function evaluateRecord(record: RecordFacts, evidence: EligibilityEvidenc
       )
     })
   if (held) blockers.add('hold')
-  const { actions, outstanding } = deliveryPlan(record, evidence, held)
+  // A stage disposition or a scoped decision can block archival without stopping an
+  // independent retest. Only an unscoped pause or stop applies to every instruction.
+  const stopped = effective.some(
+    (d) => !d.scope && (d.choice === 'paused' || d.choice === 'stopped'),
+  )
+  const { actions, outstanding } = deliveryPlan(record, evidence, stopped || !!evidence.held)
   if (outstanding) blockers.add('delivery')
   if (actions.some((a) => a.status !== 'complete')) blockers.add('action')
   return { eligible: !blockers.size, blockers: [...blockers], cases, actions }

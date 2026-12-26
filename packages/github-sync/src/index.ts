@@ -37,6 +37,8 @@ export type SyncOptions = (
   | { token: string; provider?: never }
   | { provider: RequestProvider; token?: never }
 ) & {
+  /** Share a backoff across callers when a rate limit has no deadline. */
+  backoffOnLimit?: boolean
   onBudget?: (budget: { remaining: number; cost: number; resetAt: number }) => void
 }
 
@@ -70,6 +72,7 @@ export type SyncError = ForgeWarning & {
     | 'forbidden'
     | 'unauthorized'
     | 'rate_limited'
+    | 'budget_deferred'
     | 'network_error'
     | 'timeout'
     | 'provider_error'
@@ -86,11 +89,16 @@ export type SyncResult = TargetResult & {
   input: GitHubTarget
 }
 
+export type FetchOptions = BaseOptions & {
+  /** Check a background allowance before each batch. Explicit reads can still share a lookup. */
+  canDispatch?: () => boolean
+}
+
 export interface GitHubSync<Forge extends GitHubProvider | undefined = GitHubProvider | undefined> {
   readonly forge: Forge
-  fetch(target: GitHubTarget, options?: BaseOptions): Promise<SyncResult>
+  fetch(target: GitHubTarget, options?: FetchOptions): Promise<SyncResult>
   /** One result per input, in order. Cancellation rejects with the caller's reason. */
-  fetch(targets: readonly GitHubTarget[], options?: BaseOptions): Promise<SyncResult[]>
+  fetch(targets: readonly GitHubTarget[], options?: FetchOptions): Promise<SyncResult[]>
 }
 
 // A provider typed as RequestProvider can still be a full GitHub client at runtime.

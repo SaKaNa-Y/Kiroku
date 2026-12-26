@@ -134,3 +134,18 @@ it('rejects an unexpected extra change in the saved commit', async () => {
   session.pending!.commit = git('rev-parse', 'HEAD')
   expect(await reconcile(session, allow)).toBe('blocked')
 })
+
+it('rebuilds only untouched batches after an unrelated commit on the original branch', async () => {
+  const { write, git, session } = await fixture()
+  await write('note', 'independent')
+  git('add', 'note')
+  git('commit', '-qm', 'note')
+  expect(await reconcile(session, allow)).toBe('retry')
+  await write(status, '{}')
+  await write(overview, 'new')
+  expect(await reconcile(session, allow)).toBe('blocked')
+  git('add', '.')
+  git('commit', '-qm', 'other save')
+  git('revert', '--no-edit', 'HEAD')
+  expect(await reconcile(session, allow)).toBe('blocked')
+})

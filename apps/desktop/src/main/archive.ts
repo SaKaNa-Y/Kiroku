@@ -1,5 +1,5 @@
 import { join, posix } from 'node:path'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { archiveVerified, inspectArchive } from '@kiroku/records/git'
 import type { ArchivePlan } from '@kiroku/records/archive'
 import {
@@ -12,6 +12,7 @@ import {
   publishSyncEntry,
   type SourceRoot,
 } from './source'
+import { inspectSyncEntries } from './sync-files'
 import type { SavedSession } from './sync-queue'
 
 function conflict(): never {
@@ -31,11 +32,10 @@ async function check(
   plan: ArchivePlan,
   applied: boolean,
 ) {
-  for (const [path, digest] of files) {
-    const parent = await folder(root, posix.dirname(path))
-    const entry = (await listDirectory(parent, '')).find((e) => e.name === posix.basename(path))
-    if (entry?.kind !== 'file') conflict()
-    await checkSyncEntry(parent, entry.name, entry.identity, digest)
+  const inspect = inspectSyncEntries(root)
+  for (const [path, digest] of files) await inspect(path, digest)
+  if (!applied) {
+    for (const change of plan.changes) if (change.before === null) await inspect(change.path, null)
   }
   async function contents(path: string) {
     for (const item of await listDirectory(root, path)) {
@@ -71,29 +71,34 @@ export async function archiveAfterSave(
   authorize: () => Promise<void>,
   journal: () => void,
 ) {
+  // A grant change can invalidate the cache while the status commit is still due.
+  const unverified = new Set(targets.filter((url) => !session.observations[url]))
   const observed = new Map(
     targets.flatMap((url) => {
       const item = session.observations[url]
       return item?.visibility === 'public' ? [[url, item.entry] as const] : []
     }),
   )
-  if (!observed.size) return
+  if (!observed.size && !unverified.size) return
   const guard = async () => {
     await authorize()
     const grants = session.state.grants
     if (!grants.managed || !grants.write || !grants.commit || !grants.archive) conflict()
   }
-  return archiveVerified({
+  const notes: NonNullable<SavedSession['state']['archiveNotes']> = []
+  const result = await archiveVerified({
+    skipped: (path, reason, cases) => notes.push({ path, reason, cases }),
     root: session.path,
     sourceId: session.sourceId,
     observed,
+    unverified,
     revision,
     branch,
     on: new Date().toISOString().slice(0, 10),
     authorize: guard,
     check: (files, plan, applied) => check(session, files, plan, applied),
     async apply(plan, commit, branch) {
-      session.archivePlan = { plan, commit, branch }
+      session.archivePlan = { id: randomUUID(), plan, commit, branch }
       journal()
       for (const { from } of plan.moves) {
         const category = posix.dirname(from)
@@ -134,6 +139,9 @@ export async function archiveAfterSave(
       }
     },
   })
+  await guard()
+  session.state.archiveNotes = notes
+  return result
 }
 
 export async function checkArchive(session: SavedSession, authorize: () => Promise<void>) {

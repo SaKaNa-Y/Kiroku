@@ -90,7 +90,15 @@ export function registerImports(
       workspace.current.view.viewId !== request.viewId
     )
       return fail('ACCESS_DENIED')
-    return { status: 'ok' as const, data: await sync.request(workspace.current, request) }
+    const active = workspace.current
+    return {
+      status: 'ok' as const,
+      data: await sync.request(
+        active,
+        request,
+        () => workspace.current === active && !frame.detached,
+      ),
+    }
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')
@@ -142,7 +150,7 @@ export function registerImports(
     'disconnectCollection',
     z.strictObject({ connectionId: z.uuidv4() }),
     async ({ connectionId }) => {
-      const result = await workspace.disconnect(connectionId)
+      const result = await workspace.disconnect(connectionId, () => sync?.suspend(connectionId))
       if (result.status === 'ok') sync?.disconnect(connectionId)
       return result
     },
@@ -191,8 +199,10 @@ export function registerImports(
     status: 'ok' as const,
     data: { accepted: workspace.cancel(importId) || (calendar?.cancel(importId) ?? false) },
   }))
-  handle('listRecords', z.strictObject({ viewId: z.uuidv4(), projectId: z.string() }), (input) =>
-    workspace.listRecords(input),
+  handle(
+    'listRecords',
+    z.strictObject({ viewId: z.uuidv4(), projectId: z.string(), work: z.optional(z.boolean()) }),
+    (input) => workspace.listRecords(input),
   )
   handle('getRecord', z.strictObject({ viewId: z.uuidv4(), recordRef: z.uuidv4() }), (input) =>
     workspace.getRecord(input),

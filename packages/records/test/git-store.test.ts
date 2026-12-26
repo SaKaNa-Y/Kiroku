@@ -1,14 +1,19 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createGitHubSync } from '@kiroku/github-sync'
-import { destinationScope, gitSnapshotStore, type GitHost } from '@kiroku/records/git'
+import {
+  exposureReport,
+  destinationScope,
+  gitSnapshotStore,
+  type GitHost,
+} from '@kiroku/records/git'
 import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
 
-test('review one shared merge, commit both overviews and reopen offline', async (t) => {
+async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-round-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args: string[]) =>
@@ -51,11 +56,11 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   git('add', 'note')
   await write('note', 'draft')
   const date = '2026-04-07T09:08:07Z'
-  let calls = 0
+  const state = { calls: 0, scope: 'device', write: true, commit: true }
   const client = createGitHubSync({
     provider: {
       async request() {
-        calls++
+        state.calls++
         return {
           status: 200,
           headers: new Headers(),
@@ -83,17 +88,15 @@ test('review one shared merge, commit both overviews and reopen offline', async 
     },
   })
   let firstSave = true
-  let scope = 'device'
-  let allowCommit = true
   const host: GitHost = {
     root,
     sourceId: 'sample',
     async access() {
       return {
-        scope,
+        scope: state.scope,
         read: true,
-        write: true,
-        commit: allowCommit,
+        write: state.write,
+        commit: state.commit,
         firstSave,
         destination: 'public',
         privateSources: new Set(),
@@ -104,11 +107,11 @@ test('review one shared merge, commit both overviews and reopen offline', async 
       assert.equal(inputs.size, 4)
       for (const change of changes) {
         const text = await readFile(join(root, change.path), 'utf8').catch(() => null)
-        assert.equal(text, applied ? change.after : change.before)
+        if (text !== (applied ? change.after : change.before)) throw new Error('conflict')
       }
     },
     async apply(_, commit, changes) {
-      assert.ok(commit)
+      assert.equal(!!commit, state.commit)
       for (const change of changes) await write(change.path, change.after!)
     },
     async complete(changes) {
@@ -117,10 +120,15 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   }
   const run = (confirm: (preview: SnapshotPreview) => Promise<boolean>) =>
     syncSnapshots({ client, store: gitSnapshotStore(host), confirm })
+  return { root, git, write, run, state, host }
+}
+
+test('review one shared merge, commit both overviews and reopen offline', async (t) => {
+  const { root, git, write, run, state } = await fixture(t)
   const initial = git('status', '--porcelain')
   await write('.git/MERGE_HEAD', git('rev-parse', 'HEAD'))
   const paused = await run(async () => assert.fail('cannot save during merge'))
-  assert.equal(calls, 1)
+  assert.equal(state.calls, 1)
   assert.ok(paused.problems.some((item) => item.reason === 'write-blocked'))
   assert.equal(git('status', '--porcelain'), initial)
   await rm(join(root, '.git/MERGE_HEAD'))
@@ -129,18 +137,18 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   assert.equal(
     (
       await run(async () => {
-        scope = 'revoked'
+        state.scope = 'revoked'
         return true
       })
     ).status,
     'blocked',
   )
   assert.equal(git('status', '--porcelain'), initial)
-  scope = 'device'
+  state.scope = 'device'
   await write('README.md', 'authored')
   git('add', 'README.md')
   await rm(join(root, 'README.md'))
-  for (allowCommit of [false, true]) {
+  for (state.commit of [false, true]) {
     await assert.rejects(
       run(async () => true),
       /changed in Git/,
@@ -149,7 +157,7 @@ test('review one shared merge, commit both overviews and reopen offline', async 
     await assert.rejects(readFile(join(root, 'README.md')), { code: 'ENOENT' })
   }
   git('update-index', '--force-remove', 'README.md')
-  calls = 0
+  state.calls = 0
   const saved = await run(async ({ changes }) => {
     assert.deepEqual(changes.map((c) => c.path).sort(), [
       'README.md',
@@ -159,7 +167,7 @@ test('review one shared merge, commit both overviews and reopen offline', async 
     return true
   })
   assert.equal(saved.status, 'saved')
-  assert.equal(calls, 1)
+  assert.equal(state.calls, 1)
   assert.equal(git('rev-list', '--count', 'HEAD'), '2')
   assert.equal(git('status', '--porcelain'), initial)
   assert.equal(git('show', ':note'), 'stage')
@@ -170,6 +178,97 @@ test('review one shared merge, commit both overviews and reopen offline', async 
   assert.equal(git('rev-list', '--count', 'HEAD'), '2')
 })
 
+test('keep authorized lookups available when a README alias blocks writes', async (t) => {
+  const { root, git, write, run, state } = await fixture(t)
+  await write('readme.md', 'authored')
+  git('add', 'readme.md')
+  git('commit', '-qm', 'add introduction', '--', 'readme.md')
+  const head = git('rev-parse', 'HEAD')
+  const index = git('ls-files', '--stage')
+  const status = git('status', '--porcelain')
+  state.write = false
+  const result = await run(async () => assert.fail('read only'))
+  assert.equal(state.calls, 1)
+  assert.ok(result.problems.some((item) => item.reason === 'write-blocked'))
+  state.write = true
+  await assert.rejects(
+    run(async () => true),
+    /conflict/,
+  )
+  assert.equal(state.calls, 2)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.equal(git('ls-files', '--stage'), index)
+  assert.equal(git('status', '--porcelain'), status)
+  assert.equal(await readFile(join(root, 'readme.md'), 'utf8'), 'authored')
+})
+
+test('review a revised overview once and save without a commit', async (t) => {
+  const { root, git, write, run, state } = await fixture(t)
+  state.commit = false
+  const path = 'calendar/findings/001-cost/record.md'
+  const previews: SnapshotPreview[] = []
+  let head = ''
+  let index: Buffer | undefined
+  const result = await run(async (preview) => {
+    previews.push(preview)
+    if (previews.length === 1) {
+      const record = await readFile(join(root, path), 'utf8')
+      await write(path, record.replace('# Cost', '# Revised'))
+      git('add', path)
+      git('commit', '-qm', 'rename record', '--', path)
+    } else {
+      await write('unrelated', 'other change')
+      git('add', 'unrelated')
+      git('commit', '-qm', 'unrelated', '--', 'unrelated')
+    }
+    head = git('rev-parse', 'HEAD')
+    index = await readFile(join(root, '.git/index'))
+    return true
+  })
+  assert.equal(result.status, 'saved')
+  assert.equal(state.calls, 1)
+  assert.equal(previews.length, 2)
+  const snapshot = (preview: SnapshotPreview) =>
+    preview.changes.find((item) => item.path === 'calendar/github-status.json')
+  assert.deepEqual(snapshot(previews[0]), snapshot(previews[1]))
+  const overview = await readFile(join(root, 'calendar/README.md'), 'utf8')
+  assert.match(overview, /Revised/)
+  assert.equal(
+    overview,
+    previews[1].changes.find((item) => item.path === 'calendar/README.md')?.after,
+  )
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.deepEqual(await readFile(join(root, '.git/index')), index)
+})
+
+for (const bom of [false, true]) {
+  test(`preserve unstaged BOM edits and accept clean snapshots (committed BOM: ${bom})`, async (t) => {
+    const { root, git, write, run, state } = await fixture(t)
+    const path = 'calendar/github-status.json'
+    const text = '{"schemaVersion":1,"targets":{}}'
+    const original = bom ? '\uFEFF' + text : text
+    const edited = bom ? text : '\uFEFF' + text
+    await write(path, original)
+    git('add', path)
+    git('commit', '-qm', 'save snapshot', '--', path)
+    const head = git('rev-parse', 'HEAD')
+    const index = git('ls-files', '--stage')
+    await write(path, edited)
+    for (state.commit of [false, true]) {
+      await assert.rejects(
+        run(async () => true),
+        /conflict/,
+      )
+      assert.equal(git('rev-parse', 'HEAD'), head)
+      assert.equal(git('ls-files', '--stage'), index)
+      assert.equal(await readFile(join(root, path), 'utf8'), edited)
+      await assert.rejects(readFile(join(root, 'README.md')), { code: 'ENOENT' })
+    }
+    await write(path, original)
+    assert.equal((await run(async () => true)).status, 'saved')
+    assert.match(git('show', 'HEAD:' + path), /merged/)
+  })
+}
 test('verify all effective push URLs and withhold private approval on a partial result', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-dest-')))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -218,4 +317,39 @@ test('verify all effective push URLs and withhold private approval on a partial 
   git('remote', 'set-url', '--push', 'mirror', 'https://user@github.com/example/private')
   assert.equal((await destinationScope(root, lookup)).destination, 'unknown')
   assert.ok(!calls.includes('example/private'))
+})
+
+test('a rejected preview leaves no unreachable snapshot objects', async (t) => {
+  const { git, run, state, host } = await fixture(t)
+  const objects = () => git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)')
+  const original = objects()
+  const status = git('status', '--porcelain')
+  for (state.commit of [true, false]) {
+    await assert.rejects(
+      run(async () => {
+        host.beforeWrite = async () => {
+          throw new Error('exposure')
+        }
+        return true
+      }),
+      /exposure/,
+    )
+    assert.equal(objects(), original)
+    assert.equal(git('status', '--porcelain'), status)
+  }
+})
+
+test('report local snapshot and relationship paths separately from historical paths', async (t) => {
+  const { git, root, write } = await fixture(t)
+  await write('calendar/github-status.json', '{}')
+  await write('RELATIONSHIPS.md', 'links')
+  await write('README.md', 'overview')
+  git('rm', '-q', 'calendar/findings/001-cost/record.md')
+  git('commit', '-qm', 'retire record')
+  const report = await exposureReport(root)
+  assert.equal(report.files, 5)
+  assert.equal(report.history, 3)
+  assert.ok(report.paths.includes('calendar/findings/001-cost/record.md'))
+  assert.ok(report.paths.includes('calendar/github-status.json'))
+  assert.ok(!report.paths.includes('note'))
 })

@@ -14,7 +14,9 @@ export interface ArchiveHost {
   revision: string
   branch: string
   observed: ReadonlyMap<string, SnapshotEntry>
+  unverified: ReadonlySet<string>
   on: string
+  skipped(path: string, reason: 'revision' | 'cases' | 'snapshot', cases?: string[]): void
   authorize(): Promise<void>
   check(files: ReadonlyMap<string, string>, plan: ArchivePlan, applied: boolean): Promise<void>
   apply(plan: ArchivePlan, commit: string, branch: string): Promise<void>
@@ -63,8 +65,14 @@ export async function archiveVerified(host: ArchiveHost) {
       const ref = resolve(fixes[0].target.url)
       if (ref?.kind !== 'pull_request') continue
       const url = targetUrl(ref)
+      // Only a still-active, unchanged candidate needs a fresh observation.
+      if (host.unverified.has(url)) throw new Error('archive-unverified')
       const status = host.observed.get(url)
-      if (status?.state !== 'merged' || !status.mergeCommit) continue
+      if (status?.state !== 'merged') continue
+      if (!status.mergeCommit) {
+        host.skipped(input.path, 'revision')
+        continue
+      }
       const build =
         'commit:' +
         ref.repo.owner.toLowerCase() +
@@ -73,7 +81,20 @@ export async function archiveVerified(host: ArchiveHost) {
         '@' +
         status.mergeCommit
       const evidence = { verified: host.observed, target: { build, phase: 'integrated' as const } }
-      if (!evaluateRecord(record, evidence).eligible) continue
+      const assessment = evaluateRecord(record, evidence)
+      if (!assessment.eligible) {
+        if (
+          assessment.blockers.some((reason) =>
+            ['cases', 'decision', 'verification'].includes(reason),
+          )
+        ) {
+          const missing = assessment.cases
+            .filter((c) => c.status !== 'passed')
+            .map((c) => c.decisionId + '/' + c.caseId)
+          host.skipped(input.path, 'cases', missing)
+        }
+        continue
+      }
       const folder = collection.projects.find((p) => p.projectId === project.projectId)!.path
       const snapshot = readSnapshot(
         (await source.readSourceFile(folder + '/github-status.json', new AbortController().signal))
@@ -84,8 +105,10 @@ export async function archiveVerified(host: ArchiveHost) {
         entry?.state !== 'merged' ||
         entry.mergeCommit !== status.mergeCommit ||
         entry.mergedAt !== status.mergedAt
-      )
+      ) {
+        host.skipped(input.path, 'snapshot')
         continue
+      }
       requests.push({
         uuid: record.uuid,
         digest: collection.files.get(record.recordRef)!.digest,
@@ -161,7 +184,7 @@ export async function archiveVerified(host: ArchiveHost) {
     root: host.root,
     base,
     changes,
-    archive: true,
+    archive: plan.moves,
     async prepare(commit) {
       if (!commit) throw new Error('conflict')
       await host.authorize()

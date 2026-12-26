@@ -28,7 +28,7 @@ function outputPath(change: SnapshotChange) {
 
 // Check spelling in addition to identity. An absent name must also be
 // unoccupied on volumes with case-insensitive or normalized lookups.
-function inspect(root: SourceRoot) {
+export function inspectSyncEntries(root: SourceRoot) {
   const directories = new Map<string, ReturnType<typeof listDirectory>>()
   const list = (parent: SourceRoot) => {
     const cached = directories.get(parent.identity)
@@ -71,7 +71,7 @@ async function checkBatch(
   applied: boolean,
 ) {
   await verifyRoot(root)
-  const check = inspect(root)
+  const check = inspectSyncEntries(root)
   const outputs = []
   const seen = new Set<string>()
   for (const change of changes) {
@@ -99,14 +99,16 @@ export async function applySyncFiles(
   root: SourceRoot,
   changes: readonly SnapshotChange[],
   authorize: () => Promise<void>,
+  signal?: AbortSignal,
 ): Promise<void> {
   const batch = structuredClone(changes)
   const outputs = await checkBatch(root, new Map(), batch, false).catch(conflict)
   for (const [index, { before, after, path }] of batch.entries()) {
     const { parent, name, original } = outputs[index]
     await authorize()
-    const fresh = await inspect(root)(path, digest(before)).catch(conflict)
+    const fresh = await inspectSyncEntries(root)(path, digest(before)).catch(conflict)
     if (fresh.parent.identity !== parent.identity || fresh.original !== original) conflict()
+    signal?.throwIfAborted()
     await publishSyncEntry(parent, name, original, before, after).catch(conflict)
   }
   await checkSyncFiles(root, new Map(), batch, true)

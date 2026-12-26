@@ -199,6 +199,8 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.overview')
     case 'access-changed':
       return t('sync.problem.access')
+    case 'archive-unverified':
+      return t('sync.problem.archiveUnverified')
     case 'exposure':
       return t('sync.problem.exposure')
     case 'archive-blocked':
@@ -223,6 +225,8 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.merge')
     case 'invalid_target':
       return t('sync.problem.invalid')
+    case 'budget_deferred':
+      return t('sync.problem.budget')
     case 'rate-limited':
     case 'rate_limited':
       return t('sync.problem.limit')
@@ -317,6 +321,7 @@ export function SyncActivity({
   save,
   review,
   retry,
+  dismiss,
   navigate,
 }: {
   view: CollectionView
@@ -325,6 +330,7 @@ export function SyncActivity({
   save: (grants: SyncGrants) => void
   review: (action: 'confirm' | 'cancel', id: string) => void
   retry: () => void
+  dismiss: (plan: string) => void
   navigate?: (project: string, uuid: string) => void
 }) {
   const { t } = useTranslation()
@@ -341,7 +347,11 @@ export function SyncActivity({
           <span>{t('sync.pending', { total: number.format(state.pending) })}</span>
         )}
         {state.retryAt !== undefined && (
-          <small>{t('sync.retryAt', { time: date.format(state.retryAt) })}</small>
+          <small>
+            {state.retryScheduled
+              ? t('sync.retryAt', { time: date.format(state.retryAt) })
+              : t('sync.retryAllowed', { time: date.format(state.retryAt) })}
+          </small>
         )}
       </section>
       {!!state.problems?.length && (
@@ -349,9 +359,38 @@ export function SyncActivity({
           {state.problems.map(({ reason, projectId, url }, index) => (
             <li key={index}>
               <Problem reason={reason} />
+              {reason === 'exposure' &&
+                state.grants.read &&
+                (state.exposure ? (
+                  <details>
+                    <summary>
+                      {t('sync.exposureReport', {
+                        files: state.exposure.files,
+                        history: state.exposure.history,
+                      })}
+                    </summary>
+                    <p>{t('sync.exposureLimits')}</p>
+                    {state.exposure.paths.map((path) => (
+                      <div key={path}>{path}</div>
+                    ))}
+                  </details>
+                ) : (
+                  <small>{t('sync.exposureUnavailable')}</small>
+                ))}
               {state.grants.read && (projectId || url) && (
                 <small>{[projectId, url].filter(Boolean).join(' · ')}</small>
               )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {state.grants.read && !!state.archiveNotes?.length && (
+        <ul className="sync-problems">
+          {state.archiveNotes.map(({ path, reason, cases }) => (
+            <li key={path}>
+              <strong>{path}</strong>
+              <div>{t(`sync.archiveNote.${reason}`)}</div>
+              {!!cases?.length && <small>{cases.join(', ')}</small>}
             </li>
           ))}
         </ul>
@@ -383,7 +422,17 @@ export function SyncActivity({
           review={review}
         />
       )}
+      {state.dismissible && (
+        <details key={state.dismissible}>
+          <summary>{t('sync.endTask')}</summary>
+          <p>{t('sync.endHint')}</p>
+          <Button disabled={busy} onClick={() => dismiss(state.dismissible!)}>
+            {t('sync.endConfirm')}
+          </Button>
+        </details>
+      )}
       {!state.preview &&
+        state.grants.read &&
         (state.stage === 'blocked' || state.stage === 'failed' || state.stage === 'waiting') && (
           <Button disabled={busy} onClick={retry}>
             {t('sync.retry')}
