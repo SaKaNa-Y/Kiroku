@@ -10,8 +10,10 @@ import type { ActiveCollection } from './collection'
 import { SyncQueue } from './sync-queue'
 import { RecordsSync } from './sync'
 
+vi.mock('./archive', () => ({ archiveAfterSave: async () => undefined }))
 vi.mock('./source', () => ({ verifyRoot: async () => {} }))
 vi.mock('@kiroku/records/git', () => ({
+  archiveBase: async () => ({ head: 'base', branch: 'main' }),
   destinationScope: vi.fn(async () => ({ destination: 'no-remote', key: 'local' })),
   gitSnapshotStore: vi.fn(),
 }))
@@ -155,6 +157,7 @@ async function setup() {
     destination,
     save,
     merged,
+    archive: () => sync.request(active, { viewId, action: 'archive' }),
     rotate: () => {
       version = crypto.randomUUID()
     },
@@ -354,4 +357,24 @@ it('stops checking further push destinations when access is revoked during wake'
   release()
   await vi.advanceTimersByTimeAsync(0)
   expect(destination).toHaveBeenCalledOnce()
+})
+
+it('keeps unresolved reads visible after a local archive check finds no work', async () => {
+  const { configure, start, status, readBatch, merged, decide, archive } = await setup()
+  readBatch.mockResolvedValueOnce([
+    { ...merged, data: { ...merged.data, state: 'open', mergedAt: undefined } },
+  ])
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  await decide('confirm')
+  await configure('off', { commit: true, archive: true })
+  readBatch.mockResolvedValueOnce([{ ...merged, data: { ...merged.data, visibility: 'private' } }])
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  const { problems } = await status()
+  expect(problems).toContainEqual(expect.objectContaining({ reason: 'local-only' }))
+  await archive()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await status()).toMatchObject({ stage: 'idle', evaluated: true, problems })
+  expect(readBatch).toHaveBeenCalledTimes(2)
 })

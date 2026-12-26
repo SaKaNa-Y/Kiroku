@@ -433,7 +433,7 @@ export class RecordsSync {
         state.latestChange = { at: Date.now(), checked: 0, changed: 0, archiveCommit: saved }
       state.stage = 'idle'
       state.pending = 0
-      state.problems = []
+      if (!explicit) state.problems = []
       session.next = period(session)
     })()
       .catch(() => {
