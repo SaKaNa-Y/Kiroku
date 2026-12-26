@@ -29,6 +29,7 @@ function canArchive(session: Session) {
   const { grants, stage } = session.state
   return (
     stage === 'idle' &&
+    !session.running &&
     session.confirmed &&
     grants.archive === true &&
     grants.managed &&
@@ -436,7 +437,7 @@ export class RecordsSync {
         blocked(state, 'queue')
       }
     } else if (input.action === 'archive') {
-      if (session.running || !canArchive(session)) throw new Error('access-changed')
+      if (!canArchive(session)) throw new Error('access-changed')
       const targets = Object.entries(session.observations)
         .filter(([, item]) => item.visibility === 'public' && item.entry.state === 'merged')
         .map(([url]) => url)
