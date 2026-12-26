@@ -203,11 +203,13 @@ export default function RecordView({
     [detail.text],
   )
   const visited = useRef<string | undefined>(undefined)
+  // The original Markdown can remount when verified citations arrive.
+  // Reapply the marker without moving the reader a second time.
   useLayoutEffect(() => {
     if (fragment && fragment !== visited.current) headingTarget(fragment)
     else if (activeHeading.current) headingTarget(activeHeading.current, false)
     visited.current = fragment
-  }, [fragment, headingTarget])
+  }, [fragment, headingTarget, detail, choose])
 
   function jump(target: HTMLElement | null) {
     target?.focus({ preventScroll: true })
