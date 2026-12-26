@@ -111,7 +111,10 @@ export function registerImports(
       await openExternal('https://github.com/' + account.login)
       return { status: 'ok' as const, data: { kind: 'opened' as const } }
     }
-    return { status: 'ok' as const, data: await accounts.run(request) }
+    const data = await accounts.run(request)
+    if (request.action !== 'list' && data.kind === 'accounts')
+      sync?.accountChanged(data.accounts[0]?.version)
+    return { status: 'ok' as const, data }
   })
   handle('getGitHubCliHint', z.strictObject({}), async () => ({
     status: 'ok' as const,

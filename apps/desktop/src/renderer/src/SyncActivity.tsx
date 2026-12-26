@@ -161,6 +161,8 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.overview')
     case 'access-changed':
       return t('sync.problem.access')
+    case 'queue':
+      return t('sync.problem.queue')
     case 'write-blocked':
       return t('sync.problem.write')
     case 'unreadable':

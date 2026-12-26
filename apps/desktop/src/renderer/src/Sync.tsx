@@ -51,6 +51,7 @@ export default function Sync({ view, disabled, refresh }: Props) {
       setFailed(false)
       setState(next)
       if (
+        input.action !== 'configure' &&
         manual.current !== undefined &&
         next.latestManual &&
         next.latestManual.at !== manual.current &&
@@ -64,7 +65,10 @@ export default function Sync({ view, disabled, refresh }: Props) {
       manual.current = next.latestManual?.at ?? null
       const updated = next.latestChange?.at
       const reload =
-        changed.current !== undefined && updated !== undefined && updated !== changed.current
+        input.action !== 'configure' &&
+        changed.current !== undefined &&
+        updated !== undefined &&
+        updated !== changed.current
       changed.current = updated ?? null
       if (reload) refresh()
     } catch {

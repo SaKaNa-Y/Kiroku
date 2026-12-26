@@ -90,6 +90,11 @@ export class RecordsSync {
     for (const session of this.sessions.values()) session.decide?.(false)
     await Promise.allSettled([...this.sessions.values()].map((session) => session.running))
   }
+  accountChanged(version?: string) {
+    for (const session of this.sessions.values()) {
+      if (session.account && session.account !== version) this.disconnect(session.connection)
+    }
+  }
   disconnect(id: string) {
     const session = this.sessions.get(id)
     if (!session) return
@@ -138,6 +143,11 @@ export class RecordsSync {
         session.path !== root.path ||
         session.sourceId !== view.collection.sourceId)
     ) {
+      if (session.decide) {
+        session.decide(false)
+        await session.running
+        if (this.sessions.get(id) !== session) throw new Error('access-changed')
+      }
       if (input.action !== 'configure' || session.running || session.pending) {
         const state = empty(root.path)
         state.problems = [{ reason: account ? 'access-changed' : 'sign-in' }]
@@ -179,7 +189,13 @@ export class RecordsSync {
       state.pending = 0
       session.next = period(session)
       if (session.pending) blocked(state, 'conflict')
-      this.save(session)
+      try {
+        this.save(session)
+      } catch {
+        state.grants = empty(root.path).grants
+        session.next = undefined
+        blocked(state, 'queue')
+      }
     } else if (input.action === 'start' || input.action === 'retry') {
       if (
         !session.running &&
@@ -198,6 +214,7 @@ export class RecordsSync {
     if (!state.grants.read)
       return {
         ...empty(root.path),
+        stage: state.stage,
         grants: state.grants,
         problems: state.problems,
         destination: state.destination,
@@ -214,7 +231,12 @@ export class RecordsSync {
     state.checked = 0
     state.retryAt = undefined
     state.problems = []
-    this.save(session)
+    try {
+      this.save(session)
+    } catch {
+      blocked(state, 'queue')
+      return
+    }
     session.running = this.round(session, generation)
       .catch((error) => {
         if (session.generation !== generation) return
@@ -232,7 +254,7 @@ export class RecordsSync {
         state.preview = undefined
         this.save(session)
       })
-      .catch(() => blocked(state, 'write-blocked'))
+      .catch(() => blocked(state, 'queue'))
   }
   private async round(session: Session, generation: string) {
     const { state, account } = session

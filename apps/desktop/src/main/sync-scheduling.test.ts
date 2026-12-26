@@ -7,6 +7,7 @@ import { gitSnapshotStore } from '@kiroku/records/git'
 import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import type { SyncGrants } from '../shared/sync'
 import type { ActiveCollection } from './collection'
+import { SyncQueue } from './sync-queue'
 import { RecordsSync } from './sync'
 
 vi.mock('./source', () => ({ verifyRoot: async () => {} }))
@@ -69,7 +70,7 @@ async function setup() {
       return true
     },
   }))
-  const version = crypto.randomUUID()
+  let version = crypto.randomUUID()
   const ref = targetResolver()(url)
   if (ref?.kind !== 'pull_request') throw new Error('Invalid fixture')
   const merged: SyncResult = {
@@ -138,7 +139,19 @@ async function setup() {
     await vi.advanceTimersByTimeAsync(0)
   }
   await configure('15')
-  return { sync, configure, status, start, decide, readBatch, save, merged }
+  return {
+    sync,
+    configure,
+    status,
+    start,
+    decide,
+    readBatch,
+    save,
+    merged,
+    rotate: () => {
+      version = crypto.randomUUID()
+    },
+  }
 }
 
 it('drains during a lookup without waiting for a future preview and resumes scheduling after a cancelled quit', async () => {
@@ -200,4 +213,31 @@ it('keeps verified merges across a frequency change without repeating the lookup
   expect(readBatch).toHaveBeenCalledOnce()
   expect((await status()).checked).toBe(0)
   expect((await status()).latestChange).toEqual(latest)
+})
+
+it('drops an outstanding preview when a new account takes over', async () => {
+  const { start, status, rotate, configure, save } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await status()).preview).toBeDefined()
+  rotate()
+  expect((await status()).preview).toBeUndefined()
+  expect((await configure('off')).grants.read).toBe(true)
+  expect(save).not.toHaveBeenCalled()
+})
+
+it('pauses scheduled checks and refuses unsaved permissions after storage failures', async () => {
+  const { status, configure, readBatch } = await setup()
+  const put = vi.spyOn(SyncQueue.prototype, 'put').mockImplementation(() => {
+    throw new Error('full')
+  })
+  onTestFinished(() => {
+    put.mockRestore()
+  })
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect((await status()).stage).toBe('blocked')
+  expect((await configure('5')).grants.read).toBe(false)
+  put.mockRestore()
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(readBatch).not.toHaveBeenCalled()
 })

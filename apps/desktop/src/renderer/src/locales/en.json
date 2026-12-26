@@ -70,6 +70,7 @@
       "conflict": "Local files or the Git branch changed. Check your edits before you retry.",
       "overview": "An overview contains custom content. Kiroku cannot replace it.",
       "access": "Access changed. Check permissions before you retry.",
+      "queue": "Could not save sync settings or progress. Sync has paused. Check disk space and save again before restarting. Previous permissions may still apply on restart.",
       "write": "Kiroku could not save these changes. Check file permissions and pending edits.",
       "unreadable": "Kiroku cannot read the project snapshot. Check the file and its permissions.",
       "damaged": "The saved snapshot is damaged. Repair it before you retry.",
