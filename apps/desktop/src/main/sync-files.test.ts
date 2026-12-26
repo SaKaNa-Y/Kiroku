@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  chmod,
   mkdtemp,
   mkdir,
   writeFile,
@@ -158,4 +159,24 @@ it('recheck the selected inode and bytes inside the native publication operation
   await expect(publishSyncEntry(root, 'README.md', '', null, 'proposed')).rejects.toThrow()
   expect(await read('README.md')).toBe('old')
   expect(await readdir(path(''))).not.toContainEqual(expect.stringMatching(/^\.kiroku-sync-/))
+})
+
+it('protect executable mode edits on replacement and deletion', async () => {
+  const { root, write, path, read } = await fixture()
+  await write(file, 'original')
+  await chmod(path(file), 0o755)
+  for (const after of [null, 'updated']) {
+    await expect(applySyncFiles(root, [change(file, 'original', after)], allow)).rejects.toThrow(
+      'conflict',
+    )
+    const { identity } = await readSourceFile(root, file)
+    const parent = {
+      path: path('calendar'),
+      identity: (await authorizeRoot(path('calendar'))).identity,
+    }
+    await expect(
+      publishSyncEntry(parent, 'github-status.json', identity, 'original', after),
+    ).rejects.toThrow()
+    expect(await read(file)).toBe('original')
+  }
 })
