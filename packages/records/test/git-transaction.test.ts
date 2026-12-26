@@ -124,10 +124,19 @@ test('reject a different branch at the same commit during the last authorization
   assert.equal(git('rev-parse', batch.base.branch), batch.base.head)
 })
 
-for (const path of ['calendar', 'calendar/GITHUB-STATUS.json']) {
+for (const path of [
+  'calendar',
+  'calendar/GITHUB-STATUS.json',
+  'calendar/github-ſtatus.json',
+  '\uFEFFcalendar',
+]) {
   test('protect staged aliases and ancestors: ' + path, async (t) => {
     const { batch, git } = await fixture(t)
-    git('update-index', '--add', '--cacheinfo', '100644', git('rev-parse', ':note'), path)
+    if (path.startsWith('\uFEFF')) {
+      git('update-index', '--force-remove', 'README.md', 'note')
+      batch.changes = [{ path: path + '/github-status.json', before: null, after: '{}' }]
+    }
+    git('update-index', '--add', '--cacheinfo', '100644', git('rev-parse', 'HEAD:note'), path)
     const before = git('ls-files', '--stage')
     let prepared = false
     await assert.rejects(
