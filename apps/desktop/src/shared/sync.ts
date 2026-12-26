@@ -34,6 +34,7 @@ export const syncRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), viewId }),
   z.strictObject({ action: z.literal('start'), viewId }),
   z.strictObject({ action: z.literal('retry'), viewId }),
+  z.strictObject({ action: z.literal('dismiss'), viewId, plan: z.uuidv4() }),
   z.strictObject({ action: z.literal('configure'), viewId, grants: syncGrants }),
   z.strictObject({ action: z.literal('confirm'), viewId, preview }),
   z.strictObject({ action: z.literal('cancel'), viewId, preview }),
@@ -52,6 +53,7 @@ export interface SyncState {
   folder: string
   stage: 'idle' | 'checking' | 'saving' | 'preview' | 'blocked' | 'failed' | 'waiting'
   pending: number
+  dismissible?: string
   checked?: number
   retryAt?: number
   latestManual?: SyncSummary

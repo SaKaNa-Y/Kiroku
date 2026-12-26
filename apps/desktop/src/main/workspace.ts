@@ -2,6 +2,7 @@ import { savedStatus } from './saved-status'
 import type { ParseCache } from './parse-cache'
 import type { Connections, ExampleCopy } from './connections'
 import type { ImportApi, ResumeRequest } from '../shared/bridge'
+import { workSummary } from '../shared/records/work'
 import { projectOutline } from '../shared/records/outline'
 import type { CollectionWatch } from './watch'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -23,7 +24,7 @@ import { projectReading, hasReviewHold, hasConflict } from '../shared/records/re
 import type { ActiveCollection, ParseBatch } from './collection'
 import type { Locate } from './evidence'
 import { evidenceDirectory, previewEvidence, selectCitation } from './evidence'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { importCollection } from './collection'
 import { declaration, ImportFailure, SourceMismatch } from '@kiroku/records'
@@ -90,12 +91,16 @@ export class Workspace {
     private readonly external?: { reveal(path: string): void; open(url: string): Promise<void> },
   ) {}
 
-  async disconnect(id: string): ReturnType<ImportApi['disconnectCollection']> {
+  async disconnect(
+    id: string,
+    suspend?: () => void,
+  ): ReturnType<ImportApi['disconnectCollection']> {
     if (this.task || this.disconnecting) return { status: 'error', error: { code: 'IMPORT_BUSY' } }
     if (!this.connections) return invalid
     this.disconnecting = true
     if (this.current?.view.connectionId === id) this.reset()
     try {
+      suspend?.()
       const removed = await this.connections.disconnect(id)
       if (removed) await this.cache?.cleanup()
       return removed ? { status: 'ok', data: true } : invalid
@@ -209,6 +214,9 @@ export class Workspace {
       for (let attempt = 0; ; attempt++) {
         try {
           candidate = await scan()
+          await this.readIntroductions(candidate, signal)
+          // Introduction reads can span a branch switch after the scan's final check.
+          await verifySource(candidate)
           if (!refreshing || revision === undefined || !this.watch?.changedSince(revision)) break
           if (attempt)
             throw new ImportFailure(candidate.view.report, { code: 'SOURCE_CHANGED', file: '.' })
@@ -319,6 +327,37 @@ export class Workspace {
     }
   }
 
+  private async readIntroductions(active: ActiveCollection, signal: AbortSignal) {
+    for (const project of active.view.projects) {
+      signal.throwIfAborted()
+      const path = project.path + '/ABOUT.md'
+      // A missing or unreadable optional document must not block the record list.
+      const source = await readBoundedFile(active.root, path, 256 * 1024).catch(() => undefined)
+      if (!source?.bytes?.length) continue
+      const text = new TextDecoder('utf-8', { fatal: true })
+      let markdown: string
+      try {
+        markdown = text.decode(source.bytes)
+      } catch {
+        continue
+      }
+      if (!markdown.trim()) continue
+      project.introduction = markdown
+      const links = await this.links(markdown, true).catch(() => null)
+      if (!links?.length) continue
+      const ref = randomUUID()
+      const citations = evidenceDirectory(path, links)
+      if (!citations.length) continue
+      active.files.set(ref, {
+        path,
+        size: source.size,
+        digest: createHash('sha256').update(source.bytes).digest('hex'),
+        citations,
+      })
+      project.introductionLinks = citations.map((c) => ({ ...c, recordRef: ref }))
+    }
+  }
+
   private async canRead(active: ActiveCollection) {
     if (this.current !== active) return false
     try {
@@ -337,13 +376,15 @@ export class Workspace {
     }
   }
 
-  listRecords: ReaderApi['listRecords'] = async ({ viewId, projectId }) => {
+  listRecords: ReaderApi['listRecords'] = async ({ viewId, projectId, work }) => {
     const active = this.current
     if (!active || active.view.viewId !== viewId) return stale
     if (!(await this.canRead(active))) return stale
     const project = active.inventory.projects.find((project) => project.projectId === projectId)
     if (!project) return invalid
-    const rows = project.records.map(summary)
+    const rows = project.records.map((record) =>
+      work ? { ...summary(record), work: workSummary(record) } : summary(record),
+    )
     return { status: 'ok', data: rows.sort((a, b) => byNumber.compare(b.number, a.number)) }
   }
 

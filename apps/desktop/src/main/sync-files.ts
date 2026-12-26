@@ -99,6 +99,7 @@ export async function applySyncFiles(
   root: SourceRoot,
   changes: readonly SnapshotChange[],
   authorize: () => Promise<void>,
+  signal?: AbortSignal,
 ): Promise<void> {
   const batch = structuredClone(changes)
   const outputs = await checkBatch(root, new Map(), batch, false).catch(conflict)
@@ -107,6 +108,7 @@ export async function applySyncFiles(
     await authorize()
     const fresh = await inspect(root)(path, digest(before)).catch(conflict)
     if (fresh.parent.identity !== parent.identity || fresh.original !== original) conflict()
+    signal?.throwIfAborted()
     await publishSyncEntry(parent, name, original, before, after).catch(conflict)
   }
   await checkSyncFiles(root, new Map(), batch, true)

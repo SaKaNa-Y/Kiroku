@@ -4,6 +4,10 @@ import type { CollectionSource } from '#src/collection'
 type Entry = Awaited<ReturnType<CollectionSource['listDirectory']>>[number]
 const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 
+export function decodeGitBlob(bytes: Buffer) {
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+}
+
 function kind(mode: string, type: string): Entry['kind'] {
   if (type === 'tree' && mode === '040000') return 'directory'
   if (type === 'blob') {
@@ -63,7 +67,7 @@ export async function gitSource(
   async function readBlob(oid: string) {
     const bytes = await git(['cat-file', 'blob', oid])
     return {
-      text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      text: decodeGitBlob(bytes),
       digest: createHash('sha256').update(bytes).digest('hex'),
       size: bytes.length,
     }

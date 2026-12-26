@@ -15,9 +15,20 @@ export interface SavedSession {
   generation: string
   observations: Record<
     string,
-    { entry: SnapshotEntry; visibility: 'private' | 'internal' | 'public' }
+    {
+      entry: SnapshotEntry
+      visibility: 'private' | 'internal' | 'public'
+      retained?: [string, SnapshotEntry][]
+    }
   >
-  pending?: { head: string; branch: string; commit?: string; changes: readonly SnapshotChange[] }
+  unsaved?: { baseline: string; results: SavedSession['observations'] }
+  pending?: {
+    id?: string
+    head: string
+    branch: string
+    commit?: string
+    changes: readonly SnapshotChange[]
+  }
   next?: number
   attempts: number
   manual: boolean

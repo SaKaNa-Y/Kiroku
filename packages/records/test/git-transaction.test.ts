@@ -4,7 +4,9 @@ import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { commitSnapshots, repository, type Change } from '#src/git-transaction'
+import { readSnapshotFiles } from '@kiroku/records/sync'
+import { gitSource } from '#src/git-source'
+import { commitSnapshots, recordsGit, repository, type Change } from '#src/git-transaction'
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-git-')))
@@ -185,3 +187,42 @@ test('avoid two Git entries for equivalent project directory names', async (t) =
     /overlaps/,
   )
 })
+
+for (const committed of [false, true]) {
+  for (const staged of [false, true]) {
+    test(`snapshot BOM in HEAD: ${committed}, in index: ${staged}`, async (t) => {
+      const { root, git, write, batch } = await fixture(t)
+      const path = 'calendar/github-status.json'
+      const text = '{"schemaVersion":1,"targets":{}}'
+      const original = committed ? '\uFEFF' + text : text
+      await write(path, original)
+      git('add', path)
+      git('commit', '-qm', 'save snapshot', '--', path)
+      const base = await repository(root)
+      await write(path, staged ? '\uFEFF' + text : text)
+      git('add', path)
+      await write(path, original)
+      const source = await gitSource(recordsGit(root), base.head, 'Calendar')
+      const files = await readSnapshotFiles(source, [
+        { projectId: 'calendar', path: 'calendar', label: 'Calendar' },
+      ])
+      const before = files.get('calendar')
+      assert.equal(before, text)
+      const after = text + '\n'
+      batch.changes.splice(0, batch.changes.length, { path, before, after })
+      const index = await readFile(join(root, '.git/index'))
+      if (committed !== staged) {
+        await assert.rejects(commitSnapshots({ ...batch, base }), /changed in Git/)
+        assert.equal(git('rev-parse', 'HEAD'), base.head)
+        assert.deepEqual(await readFile(join(root, '.git/index')), index)
+        assert.equal(await readFile(join(root, path), 'utf8'), original)
+      } else {
+        await commitSnapshots({ ...batch, base })
+        const oid = git('hash-object', path)
+        assert.equal(await readFile(join(root, path), 'utf8'), after)
+        assert.equal(git('rev-parse', 'HEAD:' + path), oid)
+        assert.equal(git('rev-parse', ':' + path), oid)
+      }
+    })
+  }
+}

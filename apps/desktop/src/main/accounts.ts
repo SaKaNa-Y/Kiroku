@@ -350,10 +350,12 @@ export class Accounts {
     version: string,
     targets: readonly string[],
     shared = true,
+    signal?: AbortSignal,
   ): Promise<SyncResult[] | undefined> {
     const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     let row = await find()
     if (!row || row.info.state !== 'connected') return
+    if (signal?.aborted) return
     if (!this.clients.has(row.info.id)) {
       const outcome = await this.recheck(version)
       if (outcome.kind === 'deactivation-not-saved')
@@ -363,7 +365,7 @@ export class Accounts {
     }
     const id = row.info.id
     const client = this.clients.get(id)
-    if (!client || !this.rows.includes(row)) return
+    if (!client || !this.rows.includes(row) || signal?.aborted) return
     const controller = this.activity.get(id) ?? new AbortController()
     this.activity.set(id, controller)
     let result: SyncResult[]
@@ -373,10 +375,10 @@ export class Accounts {
         createGitHubSync({ provider: client.provider })
       if (shared) this.readers.set(client, reader)
       result = await reader.fetch(targets, {
-        signal: controller.signal,
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
       })
     } catch (error) {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || signal?.aborted) return
       throw error
     }
     return this.exclusive(async () => {

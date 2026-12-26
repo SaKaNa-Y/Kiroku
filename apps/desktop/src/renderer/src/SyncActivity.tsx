@@ -275,6 +275,7 @@ export function SyncActivity({
   save,
   review,
   retry,
+  dismiss,
 }: {
   view: CollectionView
   state: SyncState
@@ -282,6 +283,7 @@ export function SyncActivity({
   save: (grants: SyncGrants) => void
   review: (action: 'confirm' | 'cancel', id: string) => void
   retry: () => void
+  dismiss: (plan: string) => void
 }) {
   const { t } = useTranslation()
   const { date, number } = useFormats()
@@ -321,7 +323,17 @@ export function SyncActivity({
           review={review}
         />
       )}
+      {state.dismissible && (
+        <details key={state.dismissible}>
+          <summary>{t('sync.endTask')}</summary>
+          <p>{t('sync.endHint')}</p>
+          <Button disabled={busy} onClick={() => dismiss(state.dismissible!)}>
+            {t('sync.endConfirm')}
+          </Button>
+        </details>
+      )}
       {!state.preview &&
+        state.grants.read &&
         (state.stage === 'blocked' || state.stage === 'failed' || state.stage === 'waiting') && (
           <Button disabled={busy} onClick={retry}>
             {t('sync.retry')}

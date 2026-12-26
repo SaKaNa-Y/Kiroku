@@ -22,7 +22,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { CollectionMenu } from './CollectionMenu'
 import Refresh from './Refresh'
 import Sync from './Sync'
-import { Projects } from './Projects'
+import { ProjectRoutes } from './ProjectRoutes'
 import { ExampleDialog } from './ExampleDialog'
 import { Wave } from './Wave'
 
@@ -603,7 +603,7 @@ export function Workspace({
         </aside>
       )}
       <LayoutContext.Provider value={layout}>
-        <Projects
+        <ProjectRoutes
           destination={destination}
           key={session}
           refresh={refresh}
