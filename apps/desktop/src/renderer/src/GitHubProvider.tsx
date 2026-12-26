@@ -6,6 +6,7 @@ import { requestAccount } from './GitHubSignIn'
 type Status = {
   account?: Account
   interactive?: boolean
+  avatarMode?: 'cached' | 'refresh' | 'manual'
   checking?: boolean
   ready: boolean
   failed?: boolean
@@ -15,6 +16,7 @@ type Status = {
 const Context = createContext<
   | (Status & {
       setAccount: (account?: Account, unsaved?: boolean) => void
+      avatar?: string
       offline: boolean
       exhausted: boolean
       verify: () => void
@@ -25,6 +27,25 @@ const Context = createContext<
 
 export function GitHubProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>({ ready: false })
+  const [picture, setPicture] = useState<{ version: string; image: string }>()
+  const { account: owner, avatarMode } = status
+  useEffect(() => {
+    if (!owner || owner.state === 'removing') return
+    let active = true
+    async function load(version: string) {
+      const result = await requestAccount({
+        action: 'avatar',
+        version,
+        mode: avatarMode ?? 'cached',
+      })
+      if (active && result.kind === 'avatar' && result.image)
+        setPicture({ version, image: result.image })
+    }
+    void load(owner.version)
+    return () => {
+      active = false
+    }
+  }, [owner, avatarMode])
   const [attempt, reload] = useState(0)
   const revision = useRef(0)
   const [offline, setOffline] = useState(!navigator.onLine)
@@ -50,6 +71,12 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
           setStatus({
             account: next,
             interactive: manual,
+            avatarMode:
+              checked.kind === 'accounts' && next?.status === 'connected'
+                ? manual
+                  ? 'manual'
+                  : 'refresh'
+                : 'cached',
             ready: true,
             unsaved: latest.deactivationNotSaved === true,
             ...(checked.kind === 'unavailable' || checked.kind === 'save-failed'
@@ -115,13 +142,15 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
   }, [attempt])
   function setAccount(account?: Account, unsaved = false) {
     revision.current++
+    setPicture(undefined)
     schedule.current?.set(account)
-    setStatus({ ready: true, account, unsaved })
+    setStatus({ ready: true, account, unsaved, avatarMode: 'refresh' })
   }
   return (
     <Context.Provider
       value={{
         ...status,
+        avatar: picture && picture.version === owner?.version ? picture.image : undefined,
         offline,
         exhausted,
         verify: () => void schedule.current?.manual(),

@@ -1,5 +1,5 @@
 import { markTutorial, tutorialStatus, lastPage, rememberPage, type WorkPage } from './workPage'
-import { GitHubShortcut } from './GitHubSettings'
+import { GitHubShortcut, SettingsScope } from './GitHubSettings'
 import { GitHubSignIn } from './GitHubSignIn'
 import { useGitHub } from './GitHubProvider'
 import { LayoutContext, useReaderLayout } from './ReaderLayout'
@@ -600,10 +600,10 @@ export function Workspace({
           refresh={refresh}
           view={view}
           settings={
-            <>
+            <SettingsScope>
               <GitHubShortcut />
               {children}
-            </>
+            </SettingsScope>
           }
         />
       </LayoutContext.Provider>

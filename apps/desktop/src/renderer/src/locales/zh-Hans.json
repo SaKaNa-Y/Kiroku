@@ -54,7 +54,10 @@
     "service": "GitHub 暂时不可用，请稍后重试。",
     "denied": "GitHub 拒绝了此请求，请检查权限。",
     "limit": "已达到 GitHub 请求上限，请在 {{time}} 后重试。",
-    "verified": "上次验证于 {{time}}"
+    "verified": "上次验证于 {{time}}",
+    "manage": "管理账号",
+    "profile": "在 GitHub 查看个人资料",
+    "linkFailed": "无法打开 GitHub 个人资料。"
   },
   "tokenForm": {
     "label": "个人访问令牌",

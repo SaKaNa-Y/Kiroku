@@ -5,7 +5,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SessionDiagnostics } from './SessionDiagnostics'
-import { GitHubSettings } from './GitHubSettings'
+import { GitHubSettings, useSettingsDialog } from './GitHubSettings'
 import './settings.css'
 
 export function Settings({
@@ -19,6 +19,7 @@ export function Settings({
   reset: () => void
   children: ReactNode
 }) {
+  const [settingsOpen, showSettings] = useSettingsDialog()
   const { t } = useTranslation()
   const [diagnostics, show] = useState(false)
   const [attempt, retried] = useState<number>()
@@ -34,7 +35,9 @@ export function Settings({
   const blocked = problem === 'newer' || problem === 'denied'
   return (
     <Dialog.Root
+      open={settingsOpen}
       onOpenChange={(open) => {
+        showSettings(open)
         if (!open) show(false)
       }}
     >

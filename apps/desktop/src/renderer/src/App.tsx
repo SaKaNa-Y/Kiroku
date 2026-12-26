@@ -1,3 +1,4 @@
+import { SettingsScope } from './GitHubSettings'
 import { GitHubProvider } from './GitHubProvider'
 import type { PreferenceState } from '../../shared/preferences'
 import { usePreferences } from './preferences'
@@ -98,15 +99,17 @@ export function App({
   return (
     <main className="shell">
       <GitHubProvider>
-        <Workspace firstUseControls={controls('first-')}>
-          <Settings
-            state={state}
-            retry={() => change(state.retry ?? { kind: 'read' })}
-            reset={() => void change({ kind: 'reset' })}
-          >
-            {controls('settings-')}
-          </Settings>
-        </Workspace>
+        <SettingsScope>
+          <Workspace firstUseControls={controls('first-')}>
+            <Settings
+              state={state}
+              retry={() => change(state.retry ?? { kind: 'read' })}
+              reset={() => void change({ kind: 'reset' })}
+            >
+              {controls('settings-')}
+            </Settings>
+          </Workspace>
+        </SettingsScope>
       </GitHubProvider>
     </main>
   )

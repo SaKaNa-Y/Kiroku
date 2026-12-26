@@ -6,6 +6,12 @@ const version = z.uuidv4()
 
 export const accountRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list'), restore: z.optional(z.literal(true)) }),
+  z.strictObject({ action: z.literal('open-profile'), version }),
+  z.strictObject({
+    action: z.literal('avatar'),
+    version,
+    mode: z.enum(['cached', 'refresh', 'manual']),
+  }),
   z.strictObject({ action: z.literal('list-cli') }),
   z.strictObject({ action: z.literal('verify-cli'), login, replacing: z.optional(version) }),
   z.strictObject({
@@ -26,6 +32,8 @@ export const account = z.strictObject({
   id: z.int().check(z.positive()),
   login,
   version,
+  name: z.optional(z.string().check(z.maxLength(128))),
+  avatarUrl: z.optional(z.string().check(z.maxLength(2048))),
   method: z.enum(['cli', 'classic', 'fine-grained']),
   sessionOnly: z.optional(z.literal(true)),
   state: z.enum(['connected', 'paused', 'locked', 'removing']),
@@ -52,6 +60,8 @@ export type Account = z.infer<typeof account>
 export type AccountResult =
   | { kind: 'rate-limited'; retryAt: number }
   | { kind: 'accounts'; accounts: Account[]; plan?: VerificationPlan; deactivationNotSaved?: true }
+  | { kind: 'opened' }
+  | { kind: 'avatar'; image?: string }
   | { kind: 'choices'; choices: { login: string; active: boolean }[] }
   | {
       kind: 'preview'
