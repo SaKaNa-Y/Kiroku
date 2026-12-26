@@ -1,3 +1,5 @@
+import type { RecordsSync } from './sync'
+import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
 import type { WebContents, WebFrameMain } from 'electron'
@@ -30,6 +32,7 @@ export function registerImports(
   activated: () => Promise<boolean> = async () => false,
   accounts?: Accounts,
   openExternal?: (url: string) => Promise<void>,
+  sync?: RecordsSync,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -78,6 +81,17 @@ export function registerImports(
       return { status: 'ok' as const, data: null }
     },
   )
+  handle('sync', syncRequest, async (request, frame) => {
+    if (
+      !sync ||
+      (request.action !== 'status' && !(await activated())) ||
+      frame.detached ||
+      !workspace.current ||
+      workspace.current.view.viewId !== request.viewId
+    )
+      return fail('ACCESS_DENIED')
+    return { status: 'ok' as const, data: await sync.request(workspace.current, request) }
+  })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')
     if (request.action === 'open-profile') {
@@ -121,8 +135,14 @@ export function registerImports(
     if (!workspace.connections) return fail('INTERNAL')
     return { status: 'ok' as const, data: await workspace.connections.list() }
   })
-  handle('disconnectCollection', z.strictObject({ connectionId: z.uuidv4() }), ({ connectionId }) =>
-    workspace.disconnect(connectionId),
+  handle(
+    'disconnectCollection',
+    z.strictObject({ connectionId: z.uuidv4() }),
+    async ({ connectionId }) => {
+      const result = await workspace.disconnect(connectionId)
+      if (result.status === 'ok') sync?.disconnect(connectionId)
+      return result
+    },
   )
   handle(
     'resumeCollection',

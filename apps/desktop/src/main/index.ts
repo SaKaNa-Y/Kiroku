@@ -1,3 +1,4 @@
+import { RecordsSync } from './sync'
 import type { LanguageResult } from '../shared/bridge'
 import { homedir } from 'node:os'
 import { Calendar } from './calendar'
@@ -59,6 +60,7 @@ preferences.subscribe(({ problem }, request) =>
   diagnostics.observePreference(problem, request.kind),
 )
 const connections = new Connections(profile)
+const sync = new RecordsSync(profile, connections, accounts)
 const entry = dev
   ? new URL(process.env.ELECTRON_RENDERER_URL ?? '')
   : pathToFileURL(join(import.meta.dirname, '../renderer/index.html'))
@@ -155,6 +157,7 @@ function createWindow() {
     () => hasActivation(contents),
     accounts,
     (url) => shell.openExternal(url),
+    sync,
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     diagnostics.observeWatch(failed)
@@ -227,6 +230,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else
   app.whenReady().then(async () => {
     await layout.load()
+    sync.restore()
     let quitting = false
     function beforeQuit(event: Electron.Event) {
       event.preventDefault()
@@ -234,7 +238,7 @@ else
       quitting = true
       saveWindow?.()
       // Settings can still submit a sign-out while the other stores finish.
-      void Promise.all([connections.drain(), preferences.drain(), layout.drain()])
+      void Promise.all([sync.drain(), connections.drain(), preferences.drain(), layout.drain()])
         .then(() => accounts.drain())
         .then((result) => {
           if (result.deactivationNotSaved) {

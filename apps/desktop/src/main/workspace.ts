@@ -1,3 +1,4 @@
+import { savedStatus } from './saved-status'
 import type { ParseCache } from './parse-cache'
 import type { Connections, ExampleCopy } from './connections'
 import type { ImportApi, ResumeRequest } from '../shared/bridge'
@@ -402,9 +403,14 @@ export class Workspace {
                     Number(a.record.recordRef === recordRef),
                 )
             : undefined
+          const saved = await savedStatus(active, project.projectId, recordRef).catch(
+            () => undefined,
+          )
+          if (!(await this.canRead(active))) return stale
           return {
             status: 'ok',
             data: {
+              ...(saved?.length && { saved }),
               recordRef,
               text,
               diagnostics,

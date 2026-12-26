@@ -1,3 +1,4 @@
+import { registerSync } from './sync.mjs'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
@@ -47,6 +48,7 @@ async function fixture(t) {
 }
 
 export function registerGitHub() {
+  registerSync(fixture)
   test(
     'chooses a named CLI login and keeps it through method changes',
     { timeout: 30000 },

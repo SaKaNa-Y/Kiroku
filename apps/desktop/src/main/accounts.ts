@@ -342,6 +342,10 @@ export class Accounts {
 
   // Main process only. A caller must authorize the repository before requesting a status.
   async readStatus(version: string, target: string): Promise<SyncResult | undefined> {
+    return (await this.readBatch(version, [target]))?.[0]
+  }
+
+  async readBatch(version: string, targets: readonly string[]): Promise<SyncResult[] | undefined> {
     const find = () => this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     let row = await find()
     if (!row || row.info.state !== 'connected') return
@@ -357,9 +361,9 @@ export class Accounts {
     if (!client || !this.rows.includes(row)) return
     const controller = this.activity.get(id) ?? new AbortController()
     this.activity.set(id, controller)
-    let result: SyncResult
+    let result: SyncResult[]
     try {
-      result = await createGitHubSync({ provider: client.provider }).fetch(target, {
+      result = await createGitHubSync({ provider: client.provider }).fetch(targets, {
         signal: controller.signal,
       })
     } catch (error) {
@@ -368,7 +372,7 @@ export class Accounts {
     }
     return this.exclusive(async () => {
       if (!row || !this.rows.includes(row) || this.clients.get(id) !== client) return
-      if (!result.ok && client.isPaused()) {
+      if (result.some((item) => !item.ok) && client.isPaused()) {
         const outcome = await this.pause(row)
         if (outcome.kind === 'deactivation-not-saved')
           throw new Error('Account paused only until restart.')
