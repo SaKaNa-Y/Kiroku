@@ -45,7 +45,11 @@
     "reconnect": "重新连接",
     "retry": "重试",
     "pauseFailed": "暂停状态未保存。重启后可能重新连接，请在退出前重新连接或退出登录。",
-    "recheck": "验证"
+    "recheck": "验证",
+    "attention": "检查连接",
+    "exit": "退出教程",
+    "tutorial": "日历为什么发出了两次提醒？打开记录 001 中的证据，查看重复提醒的原因。",
+    "dismiss": "知道了"
   },
   "tokenForm": {
     "label": "个人访问令牌",

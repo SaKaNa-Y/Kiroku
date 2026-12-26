@@ -1,63 +1,17 @@
+import { useGitHub } from './GitHubProvider'
 import { Dialog } from '@base-ui/react/dialog'
-import { type RefObject, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../../shared/accounts'
 import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
-export function GitHubSettings({
-  verificationRef,
-}: {
-  verificationRef: RefObject<ReturnType<typeof requestAccount> | null>
-}) {
+export function GitHubSettings() {
   const { t } = useTranslation()
-  const [account, setAccount] = useState<Account>()
-  const [ready, setReady] = useState(false)
+  const { account, setAccount, ready, reload, checking, verify, failed, unsaved, unverified } =
+    useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
-  useEffect(() => {
-    let active = true
-    async function restore() {
-      const check = await verificationRef.current
-      if (!active) return
-      const result = await requestAccount({ action: 'list' })
-      if (!active) return
-      if (result.kind !== 'accounts') {
-        setError(t('gh.failed'))
-        return
-      }
-      const current = result.accounts[0]
-      setAccount(current)
-      setReady(true)
-      if (current?.state === 'removing')
-        setError(result.deactivationNotSaved ? t('gh.unsaved') : t('gh.cleanup'))
-      else if (result.deactivationNotSaved) setError(t('gh.pauseFailed'))
-      else if (check?.kind === 'unavailable') setError(t('gh.unavailable'))
-      else if (check?.kind === 'save-failed') setError(t('gh.failed'))
-    }
-    void restore()
-    return () => {
-      active = false
-    }
-  }, [t, verificationRef])
-  async function retry(current: Account) {
-    setBusy(true)
-    verificationRef.current = requestAccount({ action: 'recheck', version: current.version })
-    const check = await verificationRef.current
-    verificationRef.current = null
-    const result = check.kind === 'accounts' ? check : await requestAccount({ action: 'list' })
-    if (result.kind === 'accounts') setAccount(result.accounts[0])
-    setError(
-      check.kind === 'deactivation-not-saved'
-        ? t('gh.pauseFailed')
-        : check.kind === 'unavailable'
-          ? t('gh.unavailable')
-          : check.kind === 'save-failed'
-            ? t('gh.failed')
-            : '',
-    )
-    setBusy(false)
-  }
   function close() {
     setFlow(undefined)
   }
@@ -73,7 +27,7 @@ export function GitHubSettings({
       setError('')
     } else {
       const latest = await requestAccount({ action: 'list' })
-      if (latest.kind === 'accounts') setAccount(latest.accounts[0])
+      if (latest.kind === 'accounts') setAccount(latest.accounts[0], latest.deactivationNotSaved)
       setError(result.kind === 'deactivation-not-saved' ? t('gh.unsaved') : t('gh.cleanup'))
     }
     setBusy(false)
@@ -82,7 +36,7 @@ export function GitHubSettings({
   return (
     <section className="gh-settings">
       <h3>GitHub</h3>
-      {!ready && !error && <span role="status">{t('gh.working')}</span>}
+      {!ready && !failed && <span role="status">{t('gh.working')}</span>}
       {ready &&
         (account ? (
           <>
@@ -95,13 +49,21 @@ export function GitHubSettings({
                 </small>
               </div>
               <small>
-                {account.state === 'connected'
-                  ? t('gh.connected')
-                  : account.state === 'removing'
-                    ? t('gh.removing')
-                    : account.state === 'locked'
-                      ? t('gh.locked')
-                      : t('gh.paused')}
+                {checking ? (
+                  <span role="status">{t('gh.working')}</span>
+                ) : account.state === 'connected' ? (
+                  unverified ? (
+                    t('gh.attention')
+                  ) : (
+                    t('gh.connected')
+                  )
+                ) : account.state === 'removing' ? (
+                  t('gh.removing')
+                ) : account.state === 'locked' ? (
+                  t('gh.locked')
+                ) : (
+                  t('gh.paused')
+                )}
               </small>
             </div>
             {account.state === 'paused' && (
@@ -114,11 +76,22 @@ export function GitHubSettings({
                 </button>
               ) : (
                 <>
-                  <button className="gh-change" disabled={busy} onClick={() => setFlow('connect')}>
+                  <button
+                    className="gh-change"
+                    disabled={busy || checking}
+                    onClick={() => setFlow('connect')}
+                  >
                     {account.state === 'connected' ? t('gh.change') : t('gh.reconnect')}
                   </button>
                   {account.state !== 'paused' && (
-                    <button className="gh-recheck" disabled={busy} onClick={() => retry(account)}>
+                    <button
+                      className="gh-recheck"
+                      disabled={busy || checking}
+                      onClick={() => {
+                        setError('')
+                        void verify(account)
+                      }}
+                    >
                       {account.state === 'connected' ? t('gh.recheck') : t('gh.retry')}
                     </button>
                   )}
@@ -134,7 +107,19 @@ export function GitHubSettings({
             {t('gh.connect')}
           </button>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {failed && (
+        <p role="alert">
+          {t('gh.failed')} <button onClick={reload}>{t('gh.retry')}</button>
+        </p>
+      )}
+      {unverified && !error && (
+        <p role="alert">{unverified === 'save-failed' ? t('gh.failed') : t('gh.unavailable')}</p>
+      )}
+      {unsaved ? (
+        <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
+      ) : (
+        (error || account?.state === 'removing') && <p role="alert">{error || t('gh.cleanup')}</p>
+      )}
       {flow && (
         <Dialog.Root
           open
@@ -180,5 +165,43 @@ export function GitHubSettings({
         </Dialog.Root>
       )}
     </section>
+  )
+}
+
+export function GitHubShortcut() {
+  const { account, ready, checking, unverified } = useGitHub()
+  const { t } = useTranslation()
+  if (!ready) return null
+  return (
+    <Dialog.Root>
+      <Dialog.Trigger className="gh-profile">
+        {account ? (
+          <>
+            <span className="gh-avatar" aria-hidden>
+              {account.login[0]?.toUpperCase()}
+            </span>
+            <span>@{account.login}</span>
+            {checking ? (
+              <span role="status">{t('gh.working')}</span>
+            ) : (
+              (account.state !== 'connected' || unverified) && (
+                <span className="icon i-lucide-triangle-alert" aria-label={t('gh.attention')} />
+              )
+            )}
+          </>
+        ) : (
+          t('gh.connect')
+        )}
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="shade" />
+        <Dialog.Popup className="popup preferences" aria-label="GitHub">
+          <Dialog.Close className="close" aria-label={t('close')}>
+            <span className="icon i-lucide-x" aria-hidden />
+          </Dialog.Close>
+          <GitHubSettings />
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

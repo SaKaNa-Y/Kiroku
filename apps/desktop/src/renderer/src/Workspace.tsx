@@ -1,3 +1,7 @@
+import { markTutorial, tutorialStatus, lastPage, rememberPage, type WorkPage } from './workPage'
+import { GitHubShortcut } from './GitHubSettings'
+import { GitHubSignIn } from './GitHubSignIn'
+import { useGitHub } from './GitHubProvider'
 import { LayoutContext, useReaderLayout } from './ReaderLayout'
 import type { ReactNode } from 'react'
 import type {
@@ -11,7 +15,7 @@ import type {
   RefreshResult,
 } from '../../shared/bridge'
 import { isReferenceReason } from '../../shared/bridge'
-import { useEffect, useRef, useState } from 'react'
+import { useEffectEvent, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { Dialog } from '@base-ui/react/dialog'
@@ -127,6 +131,10 @@ export function Workspace({
 }) {
   const { t, i18n } = useTranslation()
   const layout = useReaderLayout()
+  const { account, setAccount, ready } = useGitHub()
+  const [signIn, showSignIn] = useState(false)
+  const [tutorial, showTutorial] = useState(false)
+  const [tip, showTip] = useState(false)
   const [connections, setConnections] = useState<ConnectionList>({
     items: [],
     cleanupPending: false,
@@ -137,21 +145,33 @@ export function Workspace({
   const [uncertain, setUncertain] = useState(false)
   const [unsaved, setUnsaved] = useState<string>()
   const revision = useRef(0)
-  async function loadConnections() {
+  const [destination, setDestination] = useState<WorkPage>()
+  const touched = useRef(false)
+  async function loadConnections(restore = false) {
     const current = ++revision.current
     const result = await window.kiroku.listConnections()
     if (current !== revision.current) return
     setUnreadable(result.status === 'error')
     if (result.status === 'ok') {
       setConnections(result.data)
+      const page = restore ? lastPage() : undefined
+      if (
+        !touched.current &&
+        page &&
+        page.connection === result.data.last &&
+        result.data.items.some((item) => item.id === page.connection)
+      ) {
+        void open(page.connection, false, undefined, page)
+      }
       setUnsaved((id) => (result.data.items.some((item) => item.id === id) ? id : undefined))
     }
   }
+  const initialize = useEffectEvent((restore: boolean) => loadConnections(restore))
   useEffect(() => {
-    void Promise.resolve().then(loadConnections)
+    void Promise.resolve().then(() => initialize(true))
     return window.kiroku.onCacheRebuilt(() => {
       setDisconnected(false)
-      void loadConnections()
+      void initialize(false)
     })
   }, [])
   const [view, setView] = useState<CollectionView>()
@@ -249,6 +269,8 @@ export function Workspace({
       setError(result.error)
     } else {
       if (view?.connectionId === id) {
+        if (tutorial) markTutorial('finished')
+        rememberPage()
         setView(undefined)
         setWarning(undefined)
       }
@@ -259,11 +281,13 @@ export function Workspace({
     }
     setBusy(false)
   }
-  async function open(id?: string, locate = false, example?: ExampleAction) {
+  async function open(id?: string, locate = false, example?: ExampleAction, page?: WorkPage) {
+    touched.current = true
     if (busy) return
     setSuccess(false)
     setBusy(true)
     setError(undefined)
+    if (example === 'open') markTutorial('started')
     const result = example
       ? await window.kiroku.calendarExample({ action: example })
       : id
@@ -287,6 +311,19 @@ export function Workspace({
     )
       await loadConnections()
     if (result.status === 'ok') {
+      setDestination(page)
+      if (!page) rememberPage(result.data.connectionId)
+      const id = result.data.connectionId
+      const history = tutorialStatus()
+      const started = !!example && !!result.data.initialRecord
+      if (started && id) markTutorial(id)
+      const resumed =
+        !!page &&
+        !!id &&
+        result.data.example === true &&
+        (history === id || history === id + '-dismissed')
+      showTutorial(started || resumed)
+      showTip(started || (resumed && history === id))
       setView(result.data)
       setDisconnected(false)
       setSession((s) => s + 1)
@@ -328,7 +365,7 @@ export function Workspace({
   ) : unreadable ? (
     <div className="connection-problem" role="alert">
       {t('workspaceDamaged')}{' '}
-      <button disabled={busy} onClick={loadConnections}>
+      <button disabled={busy} onClick={() => loadConnections()}>
         {t('retryEvidence')}
       </button>
     </div>
@@ -359,6 +396,9 @@ export function Workspace({
       aria-label={t('open')}
       title={t('open')}
     >
+      <span className="launch-icon" aria-hidden>
+        <span className="icon i-lucide-folder-open" />
+      </span>
       {t('open')}
       <span aria-hidden="true" className="icon i-lucide-arrow-right" />
     </Button>
@@ -386,6 +426,27 @@ export function Workspace({
     </div>
   )
 
+  if (!view && signIn)
+    return (
+      <section className="launch gh-welcome">
+        <Wave />
+        <GitHubSignIn
+          saving={setBusy}
+          close={() => showSignIn(false)}
+          done={(next) => {
+            setAccount(next)
+            showSignIn(false)
+            if (
+              connections.firstUse &&
+              !unreadable &&
+              tutorialStatus() === null &&
+              markTutorial('started')
+            )
+              void open(undefined, false, 'open')
+          }}
+        />
+      </section>
+    )
   if (!view)
     return (
       <section className="launch first">
@@ -400,13 +461,33 @@ export function Workspace({
           <h1>{t('title')}</h1>
           <p>{t('intro')}</p>
         </div>
-        {connections.firstUse && !unreadable && (
+        {connections.firstUse && !unreadable && !account && (
           <div className="inlinePrefs">{firstUseControls}</div>
         )}
         <div className="slot">
           {connectionProblem}
           {menu}
           {action}
+          {ready &&
+            !importing &&
+            (account ? (
+              <GitHubShortcut />
+            ) : (
+              <button
+                className="open gh-launch"
+                disabled={busy}
+                onClick={() => {
+                  touched.current = true
+                  showSignIn(true)
+                }}
+              >
+                <span className="launch-icon" aria-hidden>
+                  <span className="icon i-lucide-github" />
+                </span>
+                {t('gh.connect')}
+                <span className="icon i-lucide-arrow-right" aria-hidden />
+              </button>
+            ))}
           {!importing && !unreadable && (
             <button
               className="example"
@@ -441,6 +522,15 @@ export function Workspace({
     <>
       <header className="toolbar">
         <div className="reader-tools" ref={layout.setBeforeMenu} />
+        {tutorial && view.connectionId && (
+          <button
+            className="gh-exit"
+            disabled={busy}
+            onClick={() => view.connectionId && disconnect(view.connectionId)}
+          >
+            {t('gh.exit')}
+          </button>
+        )}
         {menu}
         {action}
         <Dialog.Root key={session}>
@@ -490,8 +580,32 @@ export function Workspace({
       </header>
       {connectionProblem}
       {failure}
+      {tutorial && tip && (
+        <aside className="gh-tip">
+          <span>{t('gh.tutorial')}</span>
+          <button
+            onClick={() => {
+              markTutorial(view.connectionId + '-dismissed')
+              showTip(false)
+            }}
+          >
+            {t('gh.dismiss')}
+          </button>
+        </aside>
+      )}
       <LayoutContext.Provider value={layout}>
-        <Projects key={session} refresh={refresh} view={view} settings={children} />
+        <Projects
+          destination={destination}
+          key={session}
+          refresh={refresh}
+          view={view}
+          settings={
+            <>
+              <GitHubShortcut />
+              {children}
+            </>
+          }
+        />
       </LayoutContext.Provider>
     </>
   )

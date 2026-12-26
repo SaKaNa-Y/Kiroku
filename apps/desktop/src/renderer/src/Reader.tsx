@@ -1,3 +1,4 @@
+import { rememberPage } from './workPage'
 import { createPortal } from 'react-dom'
 import { PreviewCard } from '@base-ui/react/preview-card'
 import { Divider, ReadingContext, useLayout, useWindowWidth } from './ReaderLayout'
@@ -108,6 +109,8 @@ function Detail({
 }
 
 interface ReaderProps {
+  connection: string | undefined
+  restoreRecord: string | undefined
   initialDuplicate?: RecordSummary
   switchProject: (item: DuplicateRecord) => void
   refresh: () => void
@@ -121,6 +124,8 @@ interface ReaderProps {
 }
 
 export function Reader({
+  connection,
+  restoreRecord,
   initialDuplicate,
   switchProject,
   refresh,
@@ -149,6 +154,7 @@ export function Reader({
       document.querySelector('.rows [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
   }, [initialDuplicate, result])
   const [listedView, setListedView] = useState(viewId)
+  const restore = useRef(initialDuplicate ? undefined : restoreRecord)
   const focusOnOpen = useRef(false)
   const [peek, setPeek] = useState(false)
   const timer = useRef<number>(undefined)
@@ -158,6 +164,15 @@ export function Reader({
     let current = true
     void window.kiroku.listRecords({ viewId, projectId }).then((reply) => {
       if (current) {
+        if (reply.status === 'ok' && restore.current) {
+          const uuid = restore.current
+          restore.current = undefined
+          const item = reply.data.find((row) => row.uuid === uuid)
+          if (item) {
+            setSelected(item)
+            if (item.lifecycle === 'archived') setFolder('archive')
+          }
+        }
         setResult(reply)
         setListedView(viewId)
       }
@@ -225,6 +240,10 @@ export function Reader({
     items.find(
       (item) => item.recordRef === choice.recordRef || (choice.uuid && item.uuid === choice.uuid),
     )
+  useEffect(() => {
+    if (result?.status === 'ok' && listedView === viewId)
+      rememberPage(connection, projectId, browsing ? undefined : selected?.uuid)
+  }, [connection, projectId, browsing, selected?.uuid, result, listedView, viewId])
   const ambiguous =
     choice && (!choice.uuid || items.some((item) => item.duplicateUuid === choice.uuid))
   if (selected && choice !== selected) {

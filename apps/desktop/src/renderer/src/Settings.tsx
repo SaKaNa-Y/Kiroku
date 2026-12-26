@@ -1,4 +1,3 @@
-import type { requestAccount } from './GitHubSignIn'
 import type { ReactNode } from 'react'
 import type { PreferenceState } from '../../shared/preferences'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
@@ -21,8 +20,6 @@ export function Settings({
   children: ReactNode
 }) {
   const { t } = useTranslation()
-  // Diagnostics and closing the dialog both unmount GitHubSettings during verification.
-  const verificationRef = useRef<ReturnType<typeof requestAccount> | null>(null)
   const [diagnostics, show] = useState(false)
   const [attempt, retried] = useState<number>()
   const entry = useRef<HTMLButtonElement>(null)
@@ -66,7 +63,7 @@ export function Settings({
             <>
               <Dialog.Title>{t('settings')}</Dialog.Title>
               {children}
-              <GitHubSettings verificationRef={verificationRef} />
+              <GitHubSettings />
               {problem && (
                 <div className={'notice ' + problem} role="alert">
                   <span
