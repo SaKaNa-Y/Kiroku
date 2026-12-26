@@ -64,7 +64,7 @@ it('switches languages for the toolbar, preview, warnings and separate sync summ
         <Sync view={view} disabled={false} navigate={noop} refresh={noop} />
         <SyncActivity
           view={view}
-          state={state}
+          state={{ ...state, grants: { ...state.grants, verifyRemote: true } }}
           busy={false}
           save={noop}
           retry={noop}
@@ -95,6 +95,7 @@ it('switches languages for the toolbar, preview, warnings and separate sync summ
   expect(zh).toContain('已检查 2 项')
   expect(zh).toContain('自动（推荐）')
   expect(zh).toContain('允许保存以下仓库的非公开状态')
+  expect(zh).toContain('下次同步时向 GitHub 查询推送目标的可见性')
   expect(zh).toContain('无法完成此项检查')
   for (const html of [en, zh]) {
     expect(html).toContain('123abc456d')
