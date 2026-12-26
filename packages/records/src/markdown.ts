@@ -3,7 +3,7 @@ import { definitions } from 'mdast-util-definitions'
 import { toString } from 'mdast-util-to-string'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
-import type { Citation, Field, Location } from './facts'
+import type { Citation, Field, Location } from '#src/facts'
 
 const markdown = unified().use(remarkParse)
 

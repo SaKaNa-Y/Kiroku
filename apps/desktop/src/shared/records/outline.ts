@@ -1,4 +1,4 @@
-import type { Field, RecordFacts } from './facts'
+import type { Field, RecordFacts } from '@kiroku/records'
 import type { EvidenceCitation, Reading } from '../bridge'
 
 type Purpose =

@@ -2,7 +2,7 @@ import type { AccountRequest, AccountResult } from './accounts'
 import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
 import type { Outline } from './records/outline'
-import type { Assessment, RecordKind, ArchiveOutcome } from './records/facts'
+import type { Assessment, RecordKind, ArchiveOutcome } from '@kiroku/records'
 import type { Language } from './language'
 
 export const layoutChannel = 'kiroku:layout'

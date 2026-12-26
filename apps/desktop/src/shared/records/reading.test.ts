@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { resolveInventory } from './inventory'
-import { parseRecord } from './parser'
+import { parseRecord } from '@kiroku/records'
 import { progressFor } from './progress'
 import { hasConflict, hasReviewHold, projectReading } from './reading'
 

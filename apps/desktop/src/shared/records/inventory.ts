@@ -1,5 +1,5 @@
-import type { Decision, Field, RecordFacts } from './facts'
-import { problem, pullRequest } from './fields'
+import type { Decision, Field, RecordFacts } from '@kiroku/records'
+import { problem, pullRequest } from '@kiroku/records'
 
 interface Project {
   projectId: string

@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { parseRecord } from '../shared/records/parser'
+import { parseRecord } from '@kiroku/records'
 import { importCollection } from './collection'
 import { declaration } from './declaration'
 import * as source from './source'
