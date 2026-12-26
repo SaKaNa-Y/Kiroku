@@ -100,6 +100,8 @@ export interface ImportReport {
 
 export interface ProjectDeclaration {
   projectId: string
+  introduction?: string
+  introductionLinks?: EvidenceCitation[]
   label: string
   path: string
   repositoryUrl?: string

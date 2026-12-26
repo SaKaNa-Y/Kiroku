@@ -566,6 +566,34 @@ async function reader(root: string) {
   return { workspace, viewId, list }
 }
 
+it('opens introduction links only while the verified introduction is current', async () => {
+  const root = await copy()
+  const path = join(root, 'calendar/ABOUT.md')
+  const text = 'Read [details](details.md) and [invalid](../../outside.md)'
+  await writeFile(path, text)
+  await writeFile(join(root, 'calendar/details.md'), '# Calendar')
+  const { workspace, viewId, list } = await reader(root)
+  const project = workspace.current!.view.projects[0]
+  expect(project.introduction).toBe(text)
+  expect(project.introductionLinks).toHaveLength(1)
+  expect(await list()).toHaveLength(8)
+  const link = project.introductionLinks![0]
+  const request = {
+    viewId,
+    recordRef: link.recordRef!,
+    target: { kind: 'citation' as const, citationId: link.citationId },
+  }
+  expect(await workspace.openEvidence(request)).toMatchObject({
+    status: 'ok',
+    data: { text: '# Calendar' },
+  })
+  await writeFile(path, 'changed')
+  expect(await workspace.openEvidence(request)).toMatchObject({
+    status: 'error',
+    error: { code: 'STALE_VIEW' },
+  })
+})
+
 it('projects current work only when requested and keeps conditional steps separate', async () => {
   const { workspace, viewId } = await reader(await copy())
   const reply = await workspace.listRecords({ viewId, projectId: 'example-calendar', work: true })
