@@ -109,6 +109,37 @@ interface Credential {
   expires: number
 }
 
+// forges normally sleeps and replays short Retry-After responses. Records
+// returns the deadline immediately so only the scheduler decides when to retry.
+function reportLimit({ wait }: { wait: number }): never {
+  throw new RateLimitedError('GitHub rate limit reached.', 429, '', {
+    resetAt: new Date(Date.now() + wait),
+  })
+}
+
+// forges prefers Retry-After even when the exhausted budget resets later.
+// Keep the budget scoped to this request, including concurrent client calls.
+const budget = new AsyncLocalStorage<{ resetAt?: Date }>()
+export const recordsLimits = {
+  onRetry: reportLimit,
+  onRateLimit({ rateLimit }: { rateLimit: { remaining?: number; resetAt?: Date } }) {
+    const current = budget.getStore()
+    if (current) current.resetAt = rateLimit.remaining === 0 ? rateLimit.resetAt : undefined
+  },
+}
+
+export async function withRecordsLimits<T>(request: () => Promise<T>): Promise<T> {
+  const current: { resetAt?: Date } = {}
+  try {
+    return await budget.run(current, request)
+  } catch (error) {
+    const { resetAt } = current
+    if (error instanceof RateLimitedError && resetAt && (!error.resetAt || resetAt > error.resetAt))
+      throw new RateLimitedError('GitHub rate limit reached.', error.status, '', { resetAt })
+    throw error
+  }
+}
+
 async function verify(
   baseUrl: string,
   token: string,
@@ -121,13 +152,7 @@ async function verify(
     baseUrl,
     readOnly: true,
     auth: { type: 'token', token },
-    // The desktop scheduler owns identity retries, including short Retry-After waits.
-    onRetry({ wait }) {
-      if (!desktop) return
-      throw new RateLimitedError('Identity check rate limited', 429, '', {
-        resetAt: new Date(Date.now() + wait),
-      })
-    },
+    onRetry: desktop ? reportLimit : undefined,
   })
   const { data, headers } = await probe.request<unknown>('GET', '/user', {
     signal: desktop
@@ -276,6 +301,7 @@ function cliClient(
   // Pin the exact credential across transport retries, even when another read refreshes it.
   const active = new AsyncLocalStorage<Credential>()
   const forge = github({
+    ...(mode === 'desktop' ? recordsLimits : {}),
     baseUrl,
     readOnly: true,
     auth: {
@@ -351,7 +377,12 @@ export async function verifyTokenAccount(token: string) {
     throw new TypeError('Expected a personal token.')
   const { baseUrl } = connection('github.com')
   const identity = await verify(baseUrl, token)
-  const provider = github({ baseUrl, readOnly: true, auth: { type: 'token', token } })
+  const provider = github({
+    ...recordsLimits,
+    baseUrl,
+    readOnly: true,
+    auth: { type: 'token', token },
+  })
   let paused = false
   readers.set(provider, {
     instance: provider.instance,
