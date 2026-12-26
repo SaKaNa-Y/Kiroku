@@ -180,3 +180,4 @@ export async function destinationScope(root: string) {
 }
 
 export { inspectSnapshotBatch } from '#src/git-recovery'
+export { archiveVerified } from '#src/git-archive'

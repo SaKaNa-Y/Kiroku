@@ -34,7 +34,7 @@ function Access({
     ? [...new Set(sources.trim().split(/\s+/).filter(Boolean))]
     : []
   const parsed = syncGrants.safeParse({ ...grants, privateSources })
-  function toggle(name: 'managed' | 'read' | 'write' | 'commit', enabled: boolean) {
+  function toggle(name: 'managed' | 'read' | 'write' | 'commit' | 'archive', enabled: boolean) {
     const next = { ...grants, [name]: enabled }
     if (!next.managed) next.write = false
     if (!next.write) {
@@ -42,6 +42,7 @@ function Access({
       setSources('')
     }
     if (!next.read || !next.managed) next.frequency = 'off'
+    if (!next.commit || !next.read) next.archive = false
     setGrants(next)
   }
   return (
@@ -75,6 +76,15 @@ function Access({
             {t(`sync.grant.${name}`)}
           </label>
         ))}
+        <label>
+          <input
+            type="checkbox"
+            checked={!!grants.archive}
+            disabled={!grants.commit || !grants.read}
+            onChange={(event) => toggle('archive', event.target.checked)}
+          />
+          {t('sync.grant.archive')}
+        </label>
         <p>{t('sync.permissionsHint')}</p>
         {permitPrivate && (
           <label className="sync-sources">
@@ -133,6 +143,12 @@ function Summary({ title, summary }: { title: string; summary?: SyncSummary }) {
               changed: number.format(summary.changed),
             })}
           </div>
+          {summary.archiveCommit && (
+            <small>
+              {t('sync.archiveCommit')}{' '}
+              <code title={summary.archiveCommit}>{summary.archiveCommit.slice(0, 10)}</code>
+            </small>
+          )}
           {summary.commit && (
             <small>
               {t('sync.localCommit')}{' '}
@@ -161,6 +177,8 @@ function Problem({ reason }: { reason: string }) {
       return t('sync.problem.overview')
     case 'access-changed':
       return t('sync.problem.access')
+    case 'archive-blocked':
+      return t('sync.problem.archive')
     case 'interrupted':
       return t('sync.problem.interrupted')
     case 'queue':

@@ -29,7 +29,7 @@ interface SourceAccess {
     root: string,
     identity: string,
     name: string,
-    operation: 'publish',
+    operation: 'publish' | 'archive-edit' | 'archive-move',
     original: string,
     before: string | null,
     after: string | null,
@@ -232,6 +232,42 @@ export function publishSyncEntry(
     parent.identity,
     name,
     'publish',
+    original,
+    before,
+    after,
+  )
+}
+
+export function moveToArchive(
+  project: SourceRoot,
+  category: string,
+  name: string,
+  original: string,
+  destination: string,
+) {
+  return binding().accessEntry(
+    project.path,
+    project.identity,
+    name,
+    'archive-move',
+    original,
+    category,
+    destination,
+  )
+}
+
+export function editArchiveLink(
+  parent: SourceRoot,
+  name: string,
+  original: string,
+  before: string,
+  after: string,
+) {
+  return binding().accessEntry(
+    parent.path,
+    parent.identity,
+    name,
+    'archive-edit',
     original,
     before,
     after,

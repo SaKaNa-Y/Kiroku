@@ -18,6 +18,12 @@ export interface SavedSession {
     string,
     { entry: SnapshotEntry; visibility: 'private' | 'internal' | 'public' }
   >
+  archivePlan?: {
+    plan: import('@kiroku/records/archive').ArchivePlan
+    commit: string
+    branch: string
+  }
+  archiveDue?: { revision: string; targets: string[] }
   pending?: { head: string; branch: string; commit?: string; changes: readonly SnapshotChange[] }
   next?: number
   attempts: number

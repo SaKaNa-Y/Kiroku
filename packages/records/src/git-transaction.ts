@@ -15,9 +15,10 @@ import { join } from 'node:path'
 import { validProjectPath } from '#src/declaration'
 
 export type Change = { path: string; before: string | null; after: string | null }
+type BatchChange = { path: string; before: string | Buffer | null; after: string | Buffer | null }
 
 export function recordsGit(root: string, index?: string) {
-  return (args: string[], input?: string) =>
+  return (args: string[], input?: string | Buffer) =>
     new Promise<Buffer>((resolve, reject) => {
       const child = execFile(
         process.platform === 'darwin' ? '/usr/bin/git' : 'git',
@@ -108,8 +109,9 @@ export async function repository(root: string, mode: 'read' | 'write' = 'write')
 interface Batch {
   root: string
   base: { head: string; branch: string }
-  changes: readonly Change[]
+  changes: readonly BatchChange[]
   // The host owns working files, durable recovery and authorization checks.
+  archive?: boolean
   commit?: boolean
   prepare(commit?: string): Promise<void>
   verify(): Promise<void>
@@ -121,6 +123,7 @@ export async function commitSnapshots({
   changes,
   prepare,
   verify,
+  archive = false,
   commit: shouldCommit = true,
 }: Batch) {
   if (!changes.length) return
@@ -170,7 +173,7 @@ export async function commitSnapshots({
       occupied.add(path)
       if (
         !validProjectPath(path) ||
-        !/(?:^|\/)README\.md$|\/github-status\.json$/.test(path) ||
+        (!archive && !/(?:^|\/)README\.md$|\/github-status\.json$/.test(path)) ||
         seen.has(key) ||
         before === after
       )
@@ -212,7 +215,9 @@ export async function commitSnapshots({
         '-p',
         base.head,
         '-m',
-        'chore(records): refresh GitHub status and overviews',
+        archive
+          ? 'chore(records): archive verified records'
+          : 'chore(records): refresh GitHub status and overviews',
       ])
     )
       .toString()

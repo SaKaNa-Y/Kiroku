@@ -139,6 +139,7 @@ export function registerSync(fixture) {
         false,
         false,
         false,
+        false,
       ])
       await page.keyboard.press('Escape')
       await button('Sync').click()

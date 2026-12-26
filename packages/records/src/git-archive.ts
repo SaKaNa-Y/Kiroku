@@ -1,0 +1,152 @@
+import { createHash } from 'node:crypto'
+import { targetResolver } from '@kiroku/github-sync'
+import { readCollection } from '#src/collection'
+import { planArchive, type ArchiveInput, type ArchivePlan } from '#src/archive-plan'
+import { evaluateRecord } from '#src/eligibility'
+import { gitSource } from '#src/git-source'
+import { commitSnapshots, recordsGit, repository } from '#src/git-transaction'
+import { validProjectPath } from '#src/declaration'
+import { readSnapshot, targetUrl, type SnapshotEntry } from '#src/snapshot'
+
+export interface ArchiveHost {
+  root: string
+  sourceId: string
+  revision: string
+  observed: ReadonlyMap<string, SnapshotEntry>
+  on: string
+  authorize(): Promise<void>
+  check(files: ReadonlyMap<string, string>, plan: ArchivePlan, applied: boolean): Promise<void>
+  apply(plan: ArchivePlan, commit: string, branch: string): Promise<void>
+}
+
+function digest(bytes: Buffer | string) {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+// Only a single public fix with a check pinned to its exact integrated commit
+// has an unambiguous automatic target. Other records stay active for review.
+export async function archiveVerified(host: ArchiveHost) {
+  await host.authorize()
+  const base = await repository(host.root)
+  if (base.head !== host.revision) throw new Error('conflict')
+  const git = recordsGit(host.root)
+  const source = await gitSource(git, base.head, 'Records')
+  const collection = await readCollection(source, { expectedSourceId: host.sourceId })
+  const requests: ArchiveInput['requests'][number][] = []
+  const resolve = targetResolver()
+  for (const project of collection.inventory.projects) {
+    for (const record of project.records) {
+      const fixes = record.deliveries.filter((item) => item.role === 'fix')
+      if (
+        !record.uuid ||
+        record.directory === 'archive' ||
+        record.nextActions.length ||
+        fixes.length !== 1 ||
+        !fixes[0].target ||
+        record.decisionPending ||
+        record.reuses.length ||
+        record.checks.some((check) => check.results.some((result) => result.dispositions.length))
+      )
+        continue
+      const ref = resolve(fixes[0].target.url)
+      if (ref?.kind !== 'pull_request') continue
+      const url = targetUrl(ref)
+      const status = host.observed.get(url)
+      if (status?.state !== 'merged' || !status.mergeCommit) continue
+      const build =
+        'commit:' +
+        ref.repo.owner.toLowerCase() +
+        '/' +
+        ref.repo.name.toLowerCase() +
+        '@' +
+        status.mergeCommit
+      const evidence = { verified: host.observed, target: { build, phase: 'integrated' as const } }
+      if (!evaluateRecord(record, evidence).eligible) continue
+      const folder = collection.projects.find((p) => p.projectId === project.projectId)!.path
+      const snapshot = readSnapshot(
+        (await source.readSourceFile(folder + '/github-status.json', new AbortController().signal))
+          .text,
+      )
+      const entry = snapshot.kind === 'valid' ? snapshot.targets.get(url) : undefined
+      if (
+        entry?.state !== 'merged' ||
+        entry.mergeCommit !== status.mergeCommit ||
+        entry.mergedAt !== status.mergedAt
+      )
+        continue
+      requests.push({
+        uuid: record.uuid,
+        digest: collection.files.get(record.recordRef)!.digest,
+        evidence,
+        reason: 'All selected cases passed on the merged revision.',
+      })
+    }
+  }
+  if (!requests.length) return
+  const tree = await git(['ls-tree', '-rz', base.head])
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const files = new Map<string, string | null>()
+  const bytes = new Map<string, Buffer>()
+  const inputs = new Map<string, string>()
+  let size = 0
+  for (const line of decoder.decode(tree).split('\0').filter(Boolean)) {
+    const [info, path] = line.split('\t')
+    if (
+      !info.startsWith('100644 blob ') ||
+      !validProjectPath(path) ||
+      line.split('\t').length !== 2
+    )
+      throw new Error('conflict')
+    const data = await git(['cat-file', 'blob', info.split(' ')[2]])
+    size += data.length
+    if (size > 64 * 1024 * 1024) throw new Error('conflict')
+    bytes.set(path, data)
+    inputs.set(path, digest(data))
+    files.set(path, /\.(md|markdown|json)$/i.test(path) ? decoder.decode(data) : null)
+  }
+  const plan = await planArchive({
+    sourceId: host.sourceId,
+    revision: base.head,
+    files,
+    trigger: 'status-commit',
+    authorized: true,
+    on: host.on,
+    requests,
+  })
+  const changes: { path: string; before: string | Buffer | null; after: string | Buffer | null }[] =
+    []
+  const final = new Map(inputs)
+  const edits = new Map(plan.changes.map((c) => [c.path, c]))
+  for (const [path, data] of bytes) {
+    const move = plan.moves.find((m) => path.startsWith(m.from + '/'))
+    if (!move) continue
+    const output = move.to + path.slice(move.from.length)
+    const after = edits.get(output)?.after ?? data
+    edits.delete(output)
+    changes.push({ path, before: data, after: null }, { path: output, before: null, after })
+    final.delete(path)
+    final.set(output, digest(after))
+  }
+  for (const change of edits.values()) {
+    changes.push(change)
+    final.set(change.path, digest(change.after))
+  }
+  const commit = await commitSnapshots({
+    root: host.root,
+    base,
+    changes,
+    archive: true,
+    async prepare(commit) {
+      if (!commit) throw new Error('conflict')
+      await host.authorize()
+      await host.check(inputs, plan, false)
+      await host.authorize()
+      await host.apply(plan, commit, base.branch)
+    },
+    async verify() {
+      await host.check(final, plan, true)
+      await host.authorize()
+    },
+  })
+  return { commit, count: plan.moves.length }
+}

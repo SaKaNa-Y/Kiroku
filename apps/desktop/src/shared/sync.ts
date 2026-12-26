@@ -8,6 +8,7 @@ export const syncGrants = z
     read: z.boolean(),
     write: z.boolean(),
     commit: z.boolean(),
+    archive: z.optional(z.boolean()),
     frequency: z.enum(['off', 'auto', '5', '15', '30', '60']),
     privateSources: z
       .array(
@@ -24,6 +25,7 @@ export const syncGrants = z
     z.refine(
       (grants) =>
         (!grants.write || grants.managed) &&
+        (!grants.archive || (grants.commit && grants.read)) &&
         (!grants.commit || grants.write) &&
         (!grants.privateSources.length || grants.write) &&
         (grants.frequency === 'off' || (grants.managed && grants.read)),
@@ -45,6 +47,7 @@ export interface SyncSummary {
   checked: number
   changed: number
   commit?: string
+  archiveCommit?: string
 }
 
 export interface SyncState {

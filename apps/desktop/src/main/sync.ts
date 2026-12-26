@@ -8,6 +8,7 @@ import type { Connections } from './connections'
 import type { Accounts } from './accounts'
 import { verifyRoot } from './source'
 import { applySyncFiles, checkSyncFiles } from './sync-files'
+import { archiveAfterSave } from './archive'
 import { mergeReminders } from './merge-reminders'
 import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
@@ -63,6 +64,7 @@ export class RecordsSync {
           blocked(session.state, 'conflict')
         for (const [url, value] of Object.entries(session.observations))
           if (value.visibility !== 'public') delete session.observations[url]
+        if (session.archivePlan || session.archiveDue) blocked(session.state, 'archive-blocked')
         this.sessions.set(session.connection, session)
       }
     } catch {
@@ -132,7 +134,7 @@ export class RecordsSync {
       this.retiring.add(running)
       void running.finally(() => this.retiring.delete(running))
     }
-    if (session.pending) {
+    if (session.pending || session.archivePlan) {
       // Quarantine the original plan without carrying authority to a new account.
       blocked(session.state, 'conflict')
       this.save(session)
@@ -213,7 +215,12 @@ export class RecordsSync {
         this.recover(session, false)
         return structuredClone(session.state)
       }
-      if (input.action !== 'configure' || session.running || session.pending) {
+      if (
+        input.action !== 'configure' ||
+        session.running ||
+        session.pending ||
+        session.archivePlan
+      ) {
         const state = empty(root.path)
         state.problems = [
           { reason: session.pending ? 'conflict' : account ? 'access-changed' : 'sign-in' },
@@ -256,6 +263,8 @@ export class RecordsSync {
       state.pending = 0
       session.next = period(session)
       if (session.pending) blocked(state, 'conflict')
+      if (!state.grants.archive) session.archiveDue = undefined
+      if (session.archivePlan) blocked(state, 'archive-blocked')
       try {
         this.save(session)
       } catch {
@@ -353,7 +362,7 @@ export class RecordsSync {
       })
   }
   private start(session: Session, manual: boolean) {
-    if (this.closing) return
+    if (this.closing || session.archivePlan) return
     const { state, generation } = session
     session.manual = manual
     session.next = undefined
@@ -403,6 +412,27 @@ export class RecordsSync {
       if ((await destinationScope(session.path)).key !== destination.key)
         throw new Error('access-changed')
     }
+    const archive = async () => {
+      const due = session.archiveDue
+      if (!due || !state.grants.archive) return
+      state.stage = 'saving'
+      const result = await archiveAfterSave(
+        session,
+        due.revision,
+        due.targets,
+        checkDestination,
+        () => this.save(session),
+      )
+      session.archivePlan = undefined
+      session.archiveDue = undefined
+      this.save(session)
+      return result?.commit
+    }
+    if (session.archiveDue) {
+      const saved = await archive()
+      if (saved)
+        state.latestChange = { at: Date.now(), changed: 0, checked: 0, archiveCommit: saved }
+    }
     let commit: string | undefined
     let changed = 0
     const host: GitHost = {
@@ -441,6 +471,11 @@ export class RecordsSync {
           session.pending = undefined
           changed = changes.reduce((count, item) => count + item.targets.length, 0)
           commit = saved
+          if (saved && state.grants.archive && session.generation === generation)
+            session.archiveDue = {
+              revision: saved,
+              targets: changes.flatMap((c) => c.targets).filter((url) => verified.has(url)),
+            }
         }
         this.save(session)
       },
@@ -486,12 +521,26 @@ export class RecordsSync {
       },
     })
     if (session.generation !== generation) return
-    const summary = { at: Date.now(), checked: state.checked ?? 0, changed, commit }
+    const summary: import('../shared/sync').SyncSummary = {
+      at: Date.now(),
+      checked: state.checked ?? 0,
+      changed,
+      commit,
+    }
     if (session.manual && result.status !== 'cancelled') state.latestManual = summary
     if (changed) state.latestChange = summary
     state.pending = 0
     state.stage = 'idle'
     state.problems = [...result.problems]
+    if (session.archiveDue) {
+      try {
+        summary.archiveCommit = await archive()
+      } catch {
+        blocked(state, 'archive-blocked')
+        return
+      }
+      state.stage = 'idle'
+    }
     for (const problem of state.problems)
       if (problem.url && problem.reason !== 'local-only') delete session.observations[problem.url]
     session.next = period(session)
