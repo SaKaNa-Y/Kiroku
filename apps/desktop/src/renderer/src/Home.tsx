@@ -16,13 +16,13 @@ import {
 } from './homeItems'
 import './home.css'
 
-export interface BoardProps {
+interface BoardProps {
   view: CollectionView
   details: Map<string, string>
   open: (item: HomeItem, passage?: string) => void
 }
 
-export function useWork(viewId: string, projects: Project[]) {
+function useWork(viewId: string, projects: Project[]) {
   const [snapshot, setSnapshot] = useState<{
     viewId: string
     items: HomeItem[]
@@ -122,7 +122,7 @@ function ProjectFilter({
   )
 }
 
-export function WorkRow({
+function WorkRow({
   item,
   group,
   open,
