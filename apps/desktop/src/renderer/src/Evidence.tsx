@@ -91,7 +91,7 @@ function Original({
   )
 }
 
-function Preview({ preview }: { preview: EvidencePreview }) {
+export function Preview({ preview }: { preview: EvidencePreview }) {
   const { t, i18n } = useTranslation()
   const content = useRef<HTMLDivElement>(null)
   const positioned = useRef(false)

@@ -1,4 +1,4 @@
-.shell:has(.home-screen:not([hidden])) {
+.shell:has(.board-page:not([hidden])) {
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -222,4 +222,55 @@
     padding: 8px 0;
     max-height: 32vh;
   }
+}
+.board-page:not([hidden]) {
+  display: contents;
+}
+.board-page[hidden] {
+  display: none;
+}
+.overview-content {
+  overflow: auto;
+  padding-bottom: 20px;
+}
+.overview-content nav {
+  margin: 16px 0;
+}
+.overview-group {
+  margin: 20px 0;
+}
+.overview-group h2 {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.overview-intro {
+  margin: 12px 0;
+  max-width: 76ch;
+}
+.overview-intro [data-clamp='true'] {
+  max-height: 5em;
+  overflow: hidden;
+}
+.overview .project-info {
+  display: none;
+}
+.board-dialog {
+  margin: auto;
+  color: var(--fg);
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  width: min(920px, 92vw);
+  overflow-wrap: anywhere;
+}
+.board-dialog::backdrop {
+  background: #0005;
+}
+.board-dialog .home-bar h2 {
+  margin-right: auto;
+}
+.board-document {
+  max-height: 68vh;
+  overflow: auto;
 }

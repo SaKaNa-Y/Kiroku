@@ -1,3 +1,4 @@
+import { checkHome } from './home.mjs'
 import { registerGitHub } from './github.mjs'
 import { registerEvidenceCopy } from './clipboard.mjs'
 import assert from 'node:assert/strict'
@@ -273,6 +274,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   await rows.first().waitFor()
   assert.equal(await rows.count(), 6)
   assert.equal(await body.count(), 0)
+  await checkHome(page)
   for (const [name, count] of [
     ['Archived', 2],
     ['Explorations', 1],
@@ -1614,6 +1616,37 @@ test('opens each Home action at its own source line even with identical text', a
     })
     assert.equal(await page.getByRole('button', { name: 'Close project matches' }).count(), 0)
   }
+  const overview = page
+    .getByRole('navigation')
+    .getByRole('button', { name: 'Overview', exact: true })
+  await overview.click()
+  const group = page.locator('.overview-group')
+  await group
+    .filter({ hasText: 'Needs attention' })
+    .locator('.home-row')
+    .filter({ hasText: '002' })
+    .locator('.home-step')
+    .first()
+    .click()
+  const attempts = page.locator('.checks .attempt:visible')
+  await attempts.nth(1).waitFor()
+  assert.equal(await attempts.count(), 2)
+  assert.match(await attempts.first().innerText(), /intermittent-reset/)
+  await overview.click()
+  await group
+    .filter({ hasText: 'Next actions' })
+    .getByText(/Capture the order/)
+    .click()
+  await page.locator('article [data-passage]').filter({ hasText: 'Capture the order' }).waitFor()
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await attempts.nth(1).waitFor()
+  await page.getByRole('button', { name: 'Forward', exact: true }).click()
+  await page
+    .locator('[data-original] [data-line]')
+    .filter({ hasText: 'Capture the order' })
+    .first()
+    .waitFor()
+  assert.equal(await attempts.count(), 0)
 })
 
 test('opens each project excerpt and finds visible matches in the record', async (t) => {

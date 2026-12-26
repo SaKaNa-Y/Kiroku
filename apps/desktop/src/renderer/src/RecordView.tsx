@@ -206,14 +206,19 @@ export default function RecordView({
     jump(target ?? original.current)
   }
 
+  const workLine = initialPassage && !('query' in initialPassage) ? initialPassage.line : undefined
   useLayoutEffect(() => {
     if (!initialPassage || !article.current || fragment) return
     const { line, cellOffset } = initialPassage
-    const destination = original.current?.querySelector<HTMLElement>(
-      cellOffset === undefined
-        ? `[data-search-line="${line}"],[data-line="${line}"]`
-        : `[data-search-cell="${cellOffset}"]`,
-    )
+    const destination =
+      (workLine !== undefined
+        ? verification.current?.querySelector<HTMLElement>(`[data-case-line="${workLine}"]`)
+        : undefined) ??
+      original.current?.querySelector<HTMLElement>(
+        cellOffset === undefined
+          ? `[data-search-line="${line}"],[data-line="${line}"]`
+          : `[data-search-cell="${cellOffset}"]`,
+      )
     if (!destination) return
     for (
       let parent = destination.closest('details');
@@ -226,7 +231,7 @@ export default function RecordView({
     return () => {
       delete destination.dataset.passage
     }
-  }, [initialPassage, fragment, detail.recordRef])
+  }, [initialPassage, workLine, fragment, detail.recordRef])
 
   const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
@@ -398,6 +403,7 @@ export default function RecordView({
                 </summary>
                 <WarningSection section="verification" />
                 <Verification
+                  initialCaseLine={workLine}
                   revealId={pendingReveal?.citationId}
                   onHeading={headingTarget}
                   archived={archived}

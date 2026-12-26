@@ -171,7 +171,13 @@ export function Reader({
   const width = useWindowWidth()
   const [titles, setTitles] = useState(false)
   const historyKey = JSON.stringify([connection ?? viewId, projectId])
-  const [history, setHistory] = useState(() => histories.get(historyKey) ?? emptyPath())
+  const [history, setHistory] = useState(() => {
+    const previous = histories.get(historyKey) ?? emptyPath()
+    // A work link opens a new passage even when the previous visit was to the same record.
+    return initialLine !== undefined && initialDuplicate
+      ? startVisit(previous, initialDuplicate)
+      : previous
+  })
   const [browsing, browse] = useState(false)
   const [focus, setFocus] = useState(false)
   const rowsRef = useRef<HTMLDivElement>(null)

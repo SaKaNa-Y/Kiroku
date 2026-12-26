@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { HomeItem, HomeView, Sort } from './homeItems'
-import { homeRows, visibleSteps, defaults } from './homeItems'
+import { homeRows, visibleSteps, defaults, overviewRows } from './homeItems'
 const labels = {
   decisionPending: 'Decision pending',
   reviewHold: 'Review on hold',
@@ -81,5 +81,20 @@ it('keeps chosen custom priorities first for the same label in either direction'
         homeRows([suggested, chosen], view, { field: 'priority', reverse }, [], '', '', labels),
       ).toEqual([chosen, suggested])
     }
+  }
+})
+it('keeps Overview limits and order independent of Home choices', () => {
+  const items = Array.from({ length: 32 }, (_, i) =>
+    item(String(i), i ? 'P2' : 'P1', i ? '2025-02-01' : '2025-01-01'),
+  )
+  for (const group of ['actions', 'attention', 'waiting'] as const) {
+    const limit = group === 'actions' ? 10 : 5
+    const result = overviewRows(items, group, false)
+    expect(result.total).toBe(32)
+    expect(result.rows).toHaveLength(limit)
+    expect(result.remaining).toBe(32 - limit)
+    expect(result.rows[0]).toBe(items[group === 'actions' ? 0 : 1])
+    expect(overviewRows(items, group, true).rows).toHaveLength(32)
+    expect(overviewRows(items.slice(0, limit), group, false).remaining).toBe(0)
   }
 })

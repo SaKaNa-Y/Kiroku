@@ -519,7 +519,9 @@
     "suggested": "建议",
     "more": "展开其余 {{count}} 项",
     "less": "收起",
-    "none": "暂无匹配事项"
+    "none": "暂无匹配事项",
+    "read": "展开全文",
+    "resume": "继续阅读"
   },
   "progressTable": {
     "pin": "固定",

@@ -9,6 +9,7 @@ import { Tabs } from '@base-ui/react/tabs'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
+  initialCaseLine?: number
   revealId?: string
   archived?: boolean
   links: (ids?: string[]) => ReactNode
@@ -90,7 +91,10 @@ function CaseRow({
 }: Props & { row: VerificationCase; target?: string; generation: number }) {
   const { t } = useTranslation()
   const prefix = JSON.stringify([row.decisionId, row.id, target, generation])
-  const [expanded, setExpanded] = useVisitState(prefix + 'expanded', false)
+  const [expanded, setExpanded] = useVisitState(
+    prefix + 'expanded',
+    props.initialCaseLine === row.line,
+  )
   const [selected, setSelected] = useVisitState(prefix + 'selected', () =>
     Math.max(
       0,
@@ -173,7 +177,7 @@ function CaseRow({
     })
   }
   return (
-    <div className="verification-case">
+    <div className="verification-case" data-case-line={row.line}>
       <Button
         className="case-row"
         disabled={!attempts.length}

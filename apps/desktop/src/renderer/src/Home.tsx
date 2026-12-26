@@ -16,13 +16,13 @@ import {
 } from './homeItems'
 import './home.css'
 
-interface BoardProps {
+export interface BoardProps {
   view: CollectionView
   details: Map<string, string>
   open: (item: HomeItem, line?: number) => void
 }
 
-function useWork(viewId: string, projects: Project[]) {
+export function useWork(viewId: string, projects: Project[]) {
   const [snapshot, setSnapshot] = useState<{
     viewId: string
     items: HomeItem[]
@@ -122,7 +122,7 @@ function ProjectFilter({
   )
 }
 
-function WorkRow({
+export function WorkRow({
   item,
   group,
   open,
@@ -153,7 +153,7 @@ function WorkRow({
           .join(' · ')
       : ''
   return (
-    <article className="home-row">
+    <div className="home-row">
       <div className="home-meta">
         <span>
           {project.label} {detail} · {r.number}
@@ -180,7 +180,7 @@ function WorkRow({
           {expanded ? t('board.less') : t('board.more', { count: hidden })}
         </button>
       )}
-    </article>
+    </div>
   )
 }
 
