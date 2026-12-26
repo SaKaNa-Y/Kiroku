@@ -505,3 +505,22 @@ for (const restore of [false, true]) {
     },
   )
 }
+
+test('pauses after the replacement for a rejected CLI token cannot be verified', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  const client = await verifyCliAccount('alice')
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++
+    if (calls === 1) {
+      f.install('second')
+      return new Response(null, { status: 401 })
+    }
+    return new Response(null, { status: 503 })
+  })
+  await assert.rejects(client.recheck(), isCredentialRejected)
+  assert.equal(client.isPaused(), true)
+  await assert.rejects(client.recheck(), isCredentialRejected)
+  assert.equal(calls, 2)
+})

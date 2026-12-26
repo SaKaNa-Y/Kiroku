@@ -201,7 +201,12 @@ function cliClient(
       const replacement = await cliToken(host, login, env)
       if (token === replacement) throw error
       token = replacement
-      next = await verify(baseUrl, token, login)
+      try {
+        next = await verify(baseUrl, token, login)
+      } catch {
+        // The rejected binding cannot continue if its one recovery attempt fails.
+        throw unauthorized()
+      }
     }
     if (paused || rejected?.token === token) throw unauthorized()
     if (
