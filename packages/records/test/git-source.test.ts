@@ -1,3 +1,4 @@
+import { recordsGit } from '#src/git-transaction'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { cp, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
@@ -49,7 +50,7 @@ test('read the selected commit after a branch update, staged changes and local e
   await writeFile(join(cwd, 'records.json'), 'invalid')
   await git(['add', 'records.json'])
   await writeFile(file, 'local edit')
-  const source = await gitSource(git, revision, 'Calendar')
+  const source = await gitSource(recordsGit(cwd), revision, 'Calendar')
   const collection = await readCollection(source)
   assert.equal(collection.files.size, 8)
   assert.deepEqual(collection.report.diagnostics, [])
