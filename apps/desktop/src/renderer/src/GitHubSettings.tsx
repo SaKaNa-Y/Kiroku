@@ -7,32 +7,24 @@ import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 export function GitHubSettings() {
   const { t } = useTranslation()
-  const { account, setAccount, ready, checking, reload, failed, unsaved, unverified } = useGitHub()
+  const {
+    account,
+    setAccount,
+    ready,
+    verify,
+    offline,
+    checking,
+    reload,
+    failed,
+    unsaved,
+    unverified,
+  } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
-  async function retry(current: Account) {
-    setBusy(true)
-    const check = await requestAccount({ action: 'recheck', version: current.version })
-    const result = check.kind === 'accounts' ? check : await requestAccount({ action: 'list' })
-    if (result.kind === 'accounts')
-      setAccount(
-        result.accounts[0],
-        result.deactivationNotSaved,
-        check.kind === 'unavailable' || check.kind === 'save-failed',
-      )
-    setError(
-      check.kind === 'deactivation-not-saved'
-        ? t('gh.pauseFailed')
-        : check.kind === 'save-failed'
-          ? t('gh.failed')
-          : '',
-    )
-    setBusy(false)
-  }
   function reason(current: Account) {
     if (current.state !== 'connected') return
-    if (!navigator.onLine || current.status === 'offline') return t('gh.offline')
+    if (offline || current.status === 'offline') return t('gh.offline')
     switch (current.status) {
       case 'unreachable':
         return t('gh.unavailable')
@@ -120,8 +112,11 @@ export function GitHubSettings() {
                   {account.state !== 'paused' && (
                     <button
                       className="gh-recheck"
-                      disabled={busy || checking}
-                      onClick={() => retry(account)}
+                      disabled={busy || checking || offline}
+                      onClick={() => {
+                        setError('')
+                        verify()
+                      }}
                     >
                       {account.state === 'connected' ? t('gh.recheck') : t('gh.retry')}
                     </button>
@@ -197,7 +192,7 @@ export function GitHubSettings() {
 }
 
 export function GitHubShortcut() {
-  const { account, ready, unverified } = useGitHub()
+  const { account, ready, offline, exhausted } = useGitHub()
   const { t } = useTranslation()
   if (!ready) return null
   return (
@@ -213,12 +208,15 @@ export function GitHubShortcut() {
               {account.state === 'paused' && <small>{t('gh.reconnect')}</small>}
               {account.state === 'locked' && <small>{t('gh.locked')}</small>}
             </span>
-            {(account.state !== 'connected' || unverified) && (
+            {(account.state !== 'connected' ||
+              offline ||
+              exhausted ||
+              account.status === 'rate-limited') && (
               <span
                 className={
                   account.state === 'locked'
                     ? 'icon i-lucide-lock'
-                    : account.state === 'connected'
+                    : account.state === 'connected' && !exhausted
                       ? 'gh-dot'
                       : 'icon i-lucide-triangle-alert'
                 }

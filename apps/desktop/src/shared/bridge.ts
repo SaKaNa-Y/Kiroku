@@ -153,6 +153,7 @@ export const channels = {
   progress: 'kiroku:import-progress',
   changed: 'kiroku:collection-changed',
   cacheRebuilt: 'kiroku:cache-rebuilt',
+  githubPower: 'kiroku:github-power',
   watchStatus: 'kiroku:watch-status',
   listRecords: 'kiroku:list-records',
   getRecord: 'kiroku:get-record',
@@ -173,6 +174,7 @@ export interface ImportApi {
   cancelImport(input: ImportRequest): Promise<CancelResult>
   onCacheRebuilt(listener: () => void): () => void
   onCollectionChanged(listener: (notice: { viewId: string }) => void): () => void
+  onGitHubPower(listener: (sleeping: boolean) => void): () => void
   onWatchStatus(
     listener: (notice: { viewId: string; failed: boolean | 'revoked' }) => void,
   ): () => void

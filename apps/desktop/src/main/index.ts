@@ -164,10 +164,40 @@ function createWindow() {
     if (failed === undefined) frame.send(channels.changed, { viewId })
     else frame.send(channels.watchStatus, { viewId, failed })
   })
-  const resume = () => workspace.watch?.changed()
+  let locked = false
+  let suspended = false
+  function notifyPower() {
+    if (contents.isDestroyed()) return
+    const frame = contents.mainFrame
+    if (!frame.detached && frame.url === entry.href)
+      frame.send(channels.githubPower, locked || suspended)
+  }
+  const lock = () => {
+    locked = true
+    notifyPower()
+  }
+  const unlock = () => {
+    locked = false
+    notifyPower()
+  }
+  const suspend = () => {
+    suspended = true
+    notifyPower()
+  }
+  const resume = () => {
+    workspace.watch?.changed()
+    suspended = false
+    notifyPower()
+  }
+  powerMonitor.on('suspend', suspend)
+  powerMonitor.on('lock-screen', lock)
+  powerMonitor.on('unlock-screen', unlock)
   powerMonitor.on('resume', resume)
   contents.once('destroyed', () => {
     powerMonitor.off('resume', resume)
+    powerMonitor.off('suspend', suspend)
+    powerMonitor.off('lock-screen', lock)
+    powerMonitor.off('unlock-screen', unlock)
   })
   contents.once('destroyed', () => {
     void workspace.watch?.close().then(() => parser.close())
