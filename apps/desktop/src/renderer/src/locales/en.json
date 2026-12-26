@@ -499,5 +499,26 @@
     "back": "Back",
     "forward": "Forward",
     "evidence": "Evidence"
+  },
+  "board": {
+    "home": "Home",
+    "attention": "Needs attention",
+    "actions": "Next actions",
+    "waiting": "Waiting for",
+    "all": "All projects",
+    "selected": "{{count}} selected",
+    "clear": "Clear project filter",
+    "search": "Search this view",
+    "reasons": "All reasons",
+    "sort": "Sort by",
+    "date": "Last updated",
+    "title": "Title",
+    "project": "Project",
+    "priority": "Priority",
+    "reverse": "Reverse order",
+    "suggested": "Suggested",
+    "more": "Show {{count}} more",
+    "less": "Show less",
+    "none": "No matching items"
   }
 }

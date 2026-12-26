@@ -1,4 +1,10 @@
-export type WorkPage = { connection: string; project?: string; record?: string }
+type Dashboard = 'home' | 'overview' | 'progress' | 'all'
+export type WorkPage = {
+  dashboard?: Dashboard
+  connection: string
+  project?: string
+  record?: string
+}
 const key = 'kiroku.work-page'
 // A navigation hint only. Resume still validates the remembered directory and source.
 export function lastPage(): WorkPage | undefined {
@@ -7,6 +13,9 @@ export function lastPage(): WorkPage | undefined {
     if (typeof value?.connection !== 'string') return
     return {
       connection: value.connection,
+      dashboard: ['home', 'overview', 'progress', 'all'].includes(value.dashboard)
+        ? value.dashboard
+        : undefined,
       project: typeof value.project === 'string' ? value.project : undefined,
       record: typeof value.record === 'string' ? value.record : undefined,
     }
@@ -14,10 +23,17 @@ export function lastPage(): WorkPage | undefined {
     return
   }
 }
-export function rememberPage(connection?: string, project?: string, record?: string) {
+export function rememberPage(
+  connection?: string,
+  project?: string,
+  record?: string,
+  dashboard?: Dashboard,
+) {
   try {
-    if (connection) localStorage.setItem(key, JSON.stringify({ connection, project, record }))
-    else localStorage.removeItem(key)
+    if (connection) {
+      localStorage.setItem(key, JSON.stringify({ connection, project, record, dashboard }))
+      if (project && record) localStorage.setItem(lastRecordKey(connection, project), record)
+    } else localStorage.removeItem(key)
   } catch {
     // Reading offline must still work when browser storage is unavailable.
   }
@@ -39,4 +55,18 @@ export function markTutorial(status: string) {
     return false
   }
   return true
+}
+
+function lastRecordKey(connection: string, project: string) {
+  return 'kiroku.last-record.' + JSON.stringify([connection, project])
+}
+
+export function lastRecord(connection: string | undefined, project: string) {
+  try {
+    return connection
+      ? (localStorage.getItem(lastRecordKey(connection, project)) ?? undefined)
+      : undefined
+  } catch {
+    return undefined
+  }
 }

@@ -1,0 +1,225 @@
+.shell:has(.home-screen:not([hidden])) {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.home-screen {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 1280px);
+  margin: 0 auto;
+  padding: 20px clamp(18px, 3vw, 46px) 0;
+  overflow-wrap: anywhere;
+}
+.home-bar,
+.home-tabs,
+.home-tools,
+.home-meta,
+.home-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.home-bar {
+  margin-bottom: 20px;
+}
+.home-bar h1 {
+  font-size: 23px;
+  letter-spacing: -0.03em;
+  font-weight: 610;
+  margin-right: auto;
+}
+.home-screen h2 {
+  font-size: 16px;
+  letter-spacing: -0.015em;
+  font-weight: 570;
+}
+.home-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr);
+  gap: clamp(18px, 3vw, 40px);
+  min-height: 0;
+  flex: 1;
+}
+.home-main,
+.home-view:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.home-view:not([hidden]) {
+  flex: 1;
+}
+.home-directory {
+  overflow: auto;
+  border-left: 1px solid var(--line);
+  padding-left: 20px;
+}
+.home-directory .project-row {
+  padding-inline: 6px;
+  gap: 8px;
+}
+.home-directory .project-count {
+  font-size: 11px;
+}
+.home-directory .project-search {
+  margin: 14px 0 8px;
+}
+.home-directory h2 {
+  padding-block: 6px;
+}
+.home-tabs {
+  border-bottom: 1px solid var(--line);
+  gap: 20px;
+}
+.home-tabs button {
+  padding: 6px 0 10px;
+  color: var(--sub);
+  font-weight: 540;
+  border-bottom: 2px solid transparent;
+}
+.home-tabs button[aria-pressed='true'] {
+  color: var(--fg);
+  border-color: currentColor;
+}
+.home-tools {
+  gap: 6px;
+  margin: 12px 0;
+}
+.home-control,
+.home-tools select,
+.home-tools input,
+.home-picker input[type='search'] {
+  color: var(--fg);
+  background: var(--base);
+  border: 1px solid var(--line);
+  font: inherit;
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  min-height: 32px;
+}
+.home-control:hover,
+.home-link:hover,
+.home-picker label:hover {
+  background: var(--plate);
+}
+.home-control[data-filtered='true'] {
+  color: var(--base);
+  background: var(--fg);
+}
+.home-tools input {
+  flex: 1;
+  min-width: 125px;
+  max-width: 100%;
+}
+.home-picker input[type='search'] {
+  width: 100%;
+  margin-bottom: 8px;
+}
+.home-picker label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.home-picker small {
+  display: block;
+  color: var(--sub);
+}
+.home-results {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding-bottom: 16px;
+}
+.home-results p[role='status'],
+.home-total {
+  font-size: 13px;
+  color: var(--sub);
+}
+.home-row {
+  border-bottom: 1px solid var(--line);
+  padding: 16px 2px;
+  line-height: 1.45;
+}
+.home-meta {
+  font-size: 12px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.home-meta span:first-child {
+  margin-right: auto;
+}
+.home-title,
+.home-step {
+  display: block;
+  text-align: left;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.home-title:hover,
+.home-step:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.home-title {
+  font-size: 15px;
+  font-weight: 585;
+  margin-top: 5px;
+}
+.home-step {
+  margin-top: 5px;
+  color: var(--sub);
+  font-size: 14px;
+}
+.home-reason {
+  font-size: 12px;
+  color: light-dark(#924909, #f6be82);
+  margin-top: 6px;
+}
+.home-link {
+  color: var(--sub);
+  font-size: 13px;
+  border-radius: 5px;
+  padding: 4px 6px;
+}
+.home-row .home-link {
+  margin: 5px 0 0 -6px;
+}
+.home-navigation {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.reader nav .home-navigation {
+  flex-direction: column;
+  align-items: stretch;
+  margin-bottom: 10px;
+}
+.reader nav .home-navigation button {
+  justify-content: start;
+}
+@media (max-width: 680px) {
+  .home-columns {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .home-main {
+    flex: 1;
+  }
+  .home-directory {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 8px 0;
+    max-height: 32vh;
+  }
+}
