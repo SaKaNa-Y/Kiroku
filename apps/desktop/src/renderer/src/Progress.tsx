@@ -286,7 +286,14 @@ function ProjectTable({
               progress: [...indicators(record).map((key) => t(key)), work?.progress]
                 .filter(Boolean)
                 .join('\n'),
-              verification: work?.verification || t('progressTable.unknown'),
+              verification:
+                work && 'unknown' in work && work.unknown === 'target'
+                  ? [t('targetUnknown'), work.verification === '—' ? '' : work.verification]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : work && 'unknown' in work && work.unknown === 'cases'
+                    ? t('noCases')
+                    : work?.verification || t('progressTable.unknown'),
               next: work
                 ? [
                     ...work.now,
@@ -304,7 +311,7 @@ function ProjectTable({
             return [{ record, text, pin, active }]
           })
           .sort((a, b) => compareRows(a.record, b.record, state))
-        return { project, visible }
+        return { project, visible, count: records.filter((r) => r.lifecycle === 'active').length }
       }),
     [all, columns, groups, pins, query, state, t],
   )
@@ -413,14 +420,14 @@ function ProjectTable({
                   ))}
                 </tr>
               </thead>
-              {filtered.map(({ project, visible }) => (
+              {filtered.map(({ project, visible, count }) => (
                 <tbody key={project.projectId}>
                   {all && (
                     <tr>
                       <th scope="rowgroup" colSpan={columns.length}>
                         <span>
                           {project.label} · {project.path} ·{' '}
-                          {t('recordCount', { count: project.recordCount })}
+                          {count === 1 ? t('oneRecord') : t('recordCount', { count })}
                         </span>
                       </th>
                     </tr>

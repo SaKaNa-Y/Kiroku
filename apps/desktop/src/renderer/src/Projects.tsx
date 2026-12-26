@@ -368,7 +368,7 @@ export function Projects({
           initialDuplicate={
             duplicate?.projectId === selected.projectId
               ? duplicate.record
-              : folder
+              : folder || initial?.record
                 ? undefined
                 : view.initialRecord
           }
