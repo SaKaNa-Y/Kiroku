@@ -6,8 +6,8 @@ import type {
   ReadingText,
   VerificationCase,
 } from '../bridge'
-import type { Citation, Field, RecordFacts, Result } from './facts'
-import { commitIdentity } from './fields'
+import type { Citation, Field, RecordFacts, Result } from '@kiroku/records'
+import { commitIdentity } from '@kiroku/records'
 import { conflicts } from './progress'
 
 function prose(field: Field): ReadingText {

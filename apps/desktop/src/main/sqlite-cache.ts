@@ -1,10 +1,10 @@
-import type { RecordFacts, RecordInput } from '../shared/records/facts'
+import type { RecordFacts, RecordInput } from '@kiroku/records'
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { decodeFacts } from './cached-facts'
-import { parseRecord } from '../shared/records/parser'
+import { parseRecord } from '@kiroku/records'
 
 // Bump when a parser change affects the facts for an unchanged primary file.
 const parserVersion = 1

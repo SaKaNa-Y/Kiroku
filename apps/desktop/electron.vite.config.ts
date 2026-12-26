@@ -5,7 +5,7 @@ import { defineConfig } from 'electron-vite'
 import UnoCSS from 'unocss/vite'
 
 export default defineConfig({
-  main: { build: { externalizeDeps: { exclude: ['@kiroku/github-sync'] } } },
+  main: { build: { externalizeDeps: { exclude: ['@kiroku/github-sync', '@kiroku/records'] } } },
   preload: {
     build: {
       externalizeDeps: false,

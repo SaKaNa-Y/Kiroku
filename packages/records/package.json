@@ -1,0 +1,25 @@
+{
+  "name": "@kiroku/records",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#src/*": "./src/*.ts"
+  },
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "mdast-util-definitions": "catalog:records",
+    "mdast-util-to-string": "catalog:records",
+    "remark-parse": "catalog:records",
+    "unified": "catalog:records"
+  },
+  "devDependencies": {
+    "@types/mdast": "catalog:types",
+    "@types/node": "catalog:types",
+    "typescript": "catalog:types"
+  }
+}

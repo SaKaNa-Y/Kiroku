@@ -17,7 +17,7 @@ import type {
   RecordSummary,
 } from '../shared/bridge'
 import { webDirectory } from './web-links'
-import type { Citation, RecordFacts } from '../shared/records/facts'
+import type { Citation, RecordFacts } from '@kiroku/records'
 import { projectReading, hasReviewHold, hasConflict } from '../shared/records/reading'
 import type { ActiveCollection, ParseBatch } from './collection'
 import type { Locate } from './evidence'
@@ -85,7 +85,7 @@ export class Workspace {
     private readonly links: (text: string, preview: boolean) => Promise<Citation[] | null> = async (
       text,
       preview,
-    ) => (await import('../shared/records/markdown')).displayLinks(text, preview),
+    ) => (await import('@kiroku/records')).displayLinks(text, preview),
     private readonly external?: { reveal(path: string): void; open(url: string): Promise<void> },
   ) {}
 

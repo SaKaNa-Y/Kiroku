@@ -1,5 +1,5 @@
-import type { Decision, Diagnostic, Field, Group, Result, Reuse } from './facts'
-import type { Item } from './markdown'
+import type { Decision, Diagnostic, Field, Group, Result, Reuse } from '#src/facts'
+import type { Item } from '#src/markdown'
 
 const localId = /^[a-z][a-z0-9-]*$/
 const date = /^\d{4}-\d\d-\d\d$/
