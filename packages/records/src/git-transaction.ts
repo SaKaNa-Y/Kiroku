@@ -93,7 +93,7 @@ export async function repository(root: string) {
     if (await exists(join(directory, file)))
       throw new Error('Finish the current Git operation first.')
   }
-  const branch = new TextDecoder('utf-8', { fatal: true })
+  const branch = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
     .decode(await git(['symbolic-ref', 'HEAD']))
     .replace(/\n$/, '')
   const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).toString().trim()
@@ -138,9 +138,9 @@ export async function commitSnapshots({ root, base, changes, prepare, verify }: 
     if ((await next(['ls-files', '--unmerged', '-z'])).length)
       throw new Error('Resolve Git conflicts first.')
     await candidate(['read-tree', base.head])
-    const fold = (name: string) => name.normalize('NFD').toLowerCase()
+    const fold = (name: string) => name.normalize('NFD').toUpperCase().toLowerCase()
     const paths = async (run: typeof git) =>
-      new TextDecoder('utf-8', { fatal: true })
+      new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
         .decode(await run(['ls-files', '-z']))
         .split('\0')
         .filter(Boolean)
