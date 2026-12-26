@@ -1,3 +1,4 @@
+import type { PassageLocation } from './search'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -25,6 +26,7 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
+  initialPassage?: PassageLocation
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail
@@ -35,6 +37,7 @@ interface Props {
 }
 
 export default function RecordView({
+  initialPassage,
   viewId,
   detail,
   record,
@@ -196,6 +199,28 @@ export default function RecordView({
     jump(target ?? original.current)
   }
 
+  useLayoutEffect(() => {
+    if (!initialPassage || !article.current || fragment) return
+    const { line, cellOffset } = initialPassage
+    const destination = original.current?.querySelector<HTMLElement>(
+      cellOffset === undefined
+        ? `[data-search-line="${line}"],[data-line="${line}"]`
+        : `[data-search-cell="${cellOffset}"]`,
+    )
+    if (!destination) return
+    for (
+      let parent = destination.closest('details');
+      parent;
+      parent = parent.parentElement?.closest('details') ?? null
+    )
+      parent.open = true
+    destination.dataset.passage = 'true'
+    destination.scrollIntoView({ block: 'center' })
+    return () => {
+      delete destination.dataset.passage
+    }
+  }, [initialPassage, fragment, detail.recordRef])
+
   const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
     <header className="record-status">
@@ -294,6 +319,7 @@ export default function RecordView({
         </div>
       )}
       <article
+        data-find-record={record.recordRef}
         onClick={(event) => {
           if (
             focus &&

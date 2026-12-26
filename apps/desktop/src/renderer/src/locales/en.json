@@ -478,5 +478,20 @@
     "clear": "Clear additional filters",
     "outside": "This record is outside the current results.",
     "first": "First result"
+  },
+  "projectQuery": {
+    "matches": "Project search matches",
+    "close": "Close project matches",
+    "search": "Search records",
+    "relevance": "Relevance",
+    "more": "Show {{total}} more passages",
+    "less": "Show fewer passages",
+    "incomplete": "Some records could not be searched."
+  },
+  "recordFind": {
+    "label": "Find in record",
+    "previous": "Previous match",
+    "next": "Next match",
+    "close": "Close Find"
   }
 }

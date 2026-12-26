@@ -1557,3 +1557,91 @@ test(
 
 registerGitHub()
 registerEvidenceCopy(launchApp, false)
+
+test('opens each project excerpt and finds visible matches in the record', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'kiroku-search-'))
+  const sample = join(home, 'sample')
+  await cp(join(import.meta.dirname, '../../../examples/records/records'), sample, {
+    recursive: true,
+  })
+  const file = join(sample, 'calendar/findings/002-lost-scroll-position/record.md')
+  const table = '\n| A | B |\n| --- | --- |\n| eastbound | westbound |\n'
+  const code = '\n~~~\nfirststop\n' + 'line\n'.repeat(200) + 'laststop\n~~~\n'
+  await writeFile(file, table + code, { flag: 'a' })
+  const app = await launchApp({
+    env: { ...process.env, HOME: home, KIROKU_DATA_DIR: join(home, 'profile') },
+  })
+  t.after(async () => {
+    await app.close()
+    await rm(home, { recursive: true, force: true })
+  })
+  const page = await app.firstWindow()
+  page.setDefaultTimeout(5000)
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, sample)
+  await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+  await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
+  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  const sidebar = page.getByRole('navigation')
+  await sidebar.getByRole('button', { name: /Findings/ }).click()
+  await page.locator('.rows button').filter({ hasText: '003' }).click()
+  await sidebar.getByRole('button', { name: /Records/ }).click()
+  const query = page.getByLabel('Search records')
+  const excerpts = page.locator('.excerpts button')
+  await query.fill('resize')
+  const resize = excerpts.filter({ hasText: 'Next action' })
+  await resize.click()
+  const passage = page.locator('article [data-passage]')
+  await passage.filter({ hasText: 'resize' }).waitFor()
+  await page.getByRole('button', { name: 'Close project matches' }).click()
+  await page.locator('article').evaluate((el) => {
+    el.scrollTop = 0
+  })
+  await resize.click()
+  await page.getByRole('button', { name: 'Close project matches' }).waitFor()
+  await page.waitForFunction(() => document.querySelector('article').scrollTop > 0)
+  await sidebar.getByRole('button', { name: /Findings/ }).click()
+  await page.locator('article .prose h1').filter({ hasText: 'train booking' }).waitFor()
+  assert.equal(await passage.count(), 0)
+  await sidebar.getByRole('button', { name: /Records/ }).click()
+  await query.fill('eastbound westbound')
+  for (const term of ['eastbound', 'westbound']) {
+    await excerpts.filter({ hasText: term }).click()
+    await page.locator('td[data-passage]').filter({ hasText: term }).waitFor()
+    await page.waitForFunction(
+      (word) =>
+        CSS.highlights.get('kiroku-project-current')?.values().next().value?.toString() === word,
+      term,
+    )
+  }
+  await page.keyboard.press('Meta+f')
+  const find = page.getByRole('searchbox', { name: 'Find in record' })
+  await find.fill('returning')
+  await page.locator('.decisions[open]').waitFor()
+  await page.waitForFunction(() => {
+    const range = CSS.highlights.get('kiroku-current')?.values().next().value
+    return range?.toString() === 'returning' && range.getClientRects().length > 0
+  })
+  assert.equal(await query.inputValue(), 'eastbound westbound')
+  await query.fill('laststop firststop')
+  await excerpts.filter({ hasText: 'laststop' }).click()
+  assert.equal(await find.inputValue(), 'returning')
+  await page.waitForFunction(() => {
+    const range = CSS.highlights.get('kiroku-project-current')?.values().next().value
+    const article = document.querySelector('article')
+    const rect = range?.getBoundingClientRect()
+    return (
+      range?.toString() === 'laststop' &&
+      rect.top >= article.querySelector('header').getBoundingClientRect().bottom &&
+      rect.bottom <= article.getBoundingClientRect().bottom
+    )
+  })
+  await query.fill('train')
+  await excerpts.filter({ hasText: 'wide window' }).click()
+  const project = page.getByRole('search', { name: 'Project search matches' })
+  await project.getByText('2 / 3').waitFor()
+  await project.getByRole('button', { name: 'Next match' }).click()
+  await project.getByText('3 / 3').waitFor()
+  assert.equal(await find.inputValue(), 'returning')
+})
