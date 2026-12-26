@@ -24,7 +24,7 @@ function threadLink(value: string, condition = false) {
   const url = URL.parse(value)
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) return
   const match =
-    /^\/([a-z0-9_-]+)\/([a-z0-9_.-]+)\/(pull|issues)\/([1-9][0-9]*)(?:\/(files|checks|commits))?\/?$/i.exec(
+    /^\/([a-z0-9_-]+)\/([a-z0-9_.-]+)\/(pull|issues)\/([1-9][0-9]*)(?:\/(files|changes|checks|commits))?\/?$/i.exec(
       url.pathname,
     )
   if (!match) return

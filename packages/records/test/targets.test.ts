@@ -129,3 +129,42 @@ test('count fixes across hosts before narrowing to a connection', () => {
     assert.equal(unresolved[0].reason, 'ambiguous-fixes')
   }
 })
+
+test('select both Files changed routes for deliveries and required merges', () => {
+  for (const tab of ['files', 'changes']) {
+    const item = record(
+      'a',
+      delivery('fix', pr(101) + '/' + tab),
+      `${wait} Wait for [another fix](${pr(102)}/${tab}).`,
+    )
+    const { targets, unresolved } = selectGitHubTargets(inventory(item), resolve)
+    assert.deepEqual(unresolved, [])
+    assert.deepEqual(
+      targets.map((t) => [t.ref.number, t.deliveries.length, t.waits.length]),
+      [
+        ['101', 1, 1],
+        ['102', 0, 1],
+      ],
+    )
+  }
+})
+
+test('keep comment deliveries on their parent threads without adding waits', () => {
+  const item = record(
+    'a',
+    delivery('reference', pr(101) + '/changes#r123'),
+    delivery('alternative', pr(101)),
+    delivery('reference', 'https://github.com/example/calendar/issues/102#issuecomment-7'),
+    `${wait} See [steps](${pr(103)}/changes#r456). Wait for [fix](${pr(104)}).`,
+  )
+  const { targets, unresolved } = selectGitHubTargets(inventory(item), resolve)
+  assert.deepEqual(unresolved, [])
+  assert.deepEqual(
+    targets.map((t) => [t.ref.number, t.deliveries.map((d) => d.role), t.waits.length]),
+    [
+      ['101', ['reference', 'alternative'], 0],
+      ['102', ['reference'], 0],
+      ['104', [], 1],
+    ],
+  )
+})
