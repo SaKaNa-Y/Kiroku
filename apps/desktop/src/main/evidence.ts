@@ -6,7 +6,7 @@ import type {
   HeadingLocation,
   Result,
 } from '../shared/bridge'
-import type { Citation } from '../shared/records/facts'
+import type { Citation } from '@kiroku/records'
 import type { SourceRoot } from './source'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'

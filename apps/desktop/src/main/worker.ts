@@ -1,6 +1,6 @@
 import type { Request } from './parser-worker'
 import { parentPort } from 'node:worker_threads'
-import { displayLinks } from '../shared/records/markdown'
+import { displayLinks } from '@kiroku/records'
 import { findHeading } from '../shared/records/heading'
 import { parseBatch, removeCache, saveCache } from './sqlite-cache'
 

@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events'
 import { resolve } from 'node:path'
 import type { FSWatcher } from 'chokidar'
 import { afterEach, expect, it, vi } from 'vitest'
-import { parseRecord } from '../shared/records/parser'
+import { parseRecord } from '@kiroku/records'
 import { CollectionWatch } from './watch'
 import { Workspace } from './workspace'
 

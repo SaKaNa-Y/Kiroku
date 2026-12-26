@@ -20,7 +20,6 @@
     "chokidar": "catalog:desktop",
     "i18next": "catalog:frontend",
     "jsonc-parser": "catalog:records",
-    "mdast-util-definitions": "catalog:records",
     "mdast-util-to-string": "catalog:records",
     "react": "catalog:frontend",
     "react-dom": "catalog:frontend",
@@ -36,6 +35,7 @@
   "devDependencies": {
     "@iconify-json/lucide": "catalog:frontend",
     "@kiroku/github-sync": "workspace:*",
+    "@kiroku/records": "workspace:*",
     "@types/mdast": "catalog:types",
     "@types/node": "catalog:types",
     "@types/react": "catalog:types",

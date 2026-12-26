@@ -1,4 +1,4 @@
-import type { Citation, RecordFacts, RecordInput } from '../shared/records/facts'
+import type { Citation, RecordFacts, RecordInput } from '@kiroku/records'
 import type { HeadingLocation } from '../shared/bridge'
 import type { CacheLocation, CacheWrite, FileKey } from './sqlite-cache'
 import { Worker } from 'node:worker_threads'

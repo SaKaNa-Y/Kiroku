@@ -2,7 +2,7 @@ import { appendFile, cp, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
-import { parseRecord } from '../shared/records/parser'
+import { parseRecord } from '@kiroku/records'
 import { findHeading } from '../shared/records/heading'
 import { evidenceDirectory } from './evidence'
 import { Workspace } from './workspace'

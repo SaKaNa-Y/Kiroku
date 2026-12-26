@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Citation } from '../shared/records/facts'
+import type { Citation } from '@kiroku/records'
 import type { WebLink, WebRequest } from '../shared/bridge'
 
 export function webDestination(raw: string) {

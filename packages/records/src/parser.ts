@@ -1,4 +1,4 @@
-import type { Field, Group, RecordFacts, RecordInput } from './facts'
+import type { Field, Group, RecordFacts, RecordInput } from '#src/facts'
 import {
   isDay,
   problem,
@@ -10,8 +10,8 @@ import {
   readShared,
   readReuse,
   readSummary,
-} from './fields'
-import { readMarkdown } from './markdown'
+} from '#src/fields'
+import { readMarkdown } from '#src/markdown'
 
 const summaryFields = [
   'ID',
