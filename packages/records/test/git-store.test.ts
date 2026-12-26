@@ -11,7 +11,7 @@ import {
   gitSnapshotStore,
   type GitHost,
 } from '@kiroku/records/git'
-import { syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
+import { acquireSyncLock, runSync, syncSnapshots, type SnapshotPreview } from '@kiroku/records/sync'
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-round-')))
@@ -120,7 +120,7 @@ async function fixture(t: TestContext) {
   }
   const run = (confirm: (preview: SnapshotPreview) => Promise<boolean>) =>
     syncSnapshots({ client, store: gitSnapshotStore(host), confirm })
-  return { root, git, write, run, state, host }
+  return { root, git, write, run, state, host, client }
 }
 
 test('review one shared merge, commit both overviews and reopen offline', async (t) => {
@@ -353,3 +353,108 @@ test('report local snapshot and relationship paths separately from historical pa
   assert.ok(report.paths.includes('calendar/github-status.json'))
   assert.ok(!report.paths.includes('note'))
 })
+
+test('a blocked round reuses evidence only within the same account', async (t) => {
+  const { host, client, state } = await fixture(t)
+  host.beforeWrite = async () => {
+    throw new Error('blocked')
+  }
+  let saved: Parameters<NonNullable<Parameters<typeof runSync>[0]['cache']>['write']>[0]
+  const run = () =>
+    runSync({
+      host,
+      client,
+      confirm: async () => true,
+      cache: {
+        read: () => saved,
+        write: (value) => {
+          saved = value
+        },
+      },
+    })
+  await run()
+  await run()
+  assert.equal(state.calls, 1)
+  state.scope = 'second'
+  await run()
+  assert.equal(state.calls, 2)
+})
+
+test('revocation before lock acquisition leaves no unreachable Git objects', async (t) => {
+  const { host, client, state, git } = await fixture(t)
+  const before = git('count-objects', '-v')
+  host.beforeWrite = async () => {
+    state.scope = 'revoked'
+  }
+  const result = await runSync({ host, client, confirm: async () => true })
+  assert.equal(result.status, 'failed')
+  assert.equal(git('count-objects', '-v'), before)
+})
+
+test('replan an unrelated commit at lock acquisition without repeating confirmation', async (t) => {
+  const { host, client, git } = await fixture(t)
+  let previews = 0
+  let advanced = false
+  host.beforeWrite = async () => {
+    if (advanced) return
+    advanced = true
+    git('commit', '--allow-empty', '-qm', 'advance')
+  }
+  const result = await runSync({
+    host,
+    client,
+    confirm: async () => {
+      previews++
+      return true
+    },
+  })
+  assert.equal(result.status, 'saved')
+  assert.equal(previews, 1)
+})
+
+test('a manual preview never waits behind a writer and a busy save leaves HEAD intact', async (t) => {
+  const { host, client, git, root } = await fixture(t)
+  const release = await acquireSyncLock(root, 'write')
+  assert.ok(release)
+  const head = git('rev-parse', 'HEAD')
+  let previews = 0
+  const options = {
+    host: { ...host, waitMs: 0 },
+    client,
+    confirm: async () => {
+      previews++
+      return true
+    },
+  }
+  try {
+    const result = await runSync(options)
+    assert.equal(result.status, 'busy')
+    assert.equal(previews, 1)
+    assert.equal(git('rev-parse', 'HEAD'), head)
+  } finally {
+    await release()
+  }
+  assert.equal((await runSync(options)).status, 'saved')
+})
+
+for (const archive of [true, false])
+  test('finish a status write cancelled during apply, archive requested ' + archive, async (t) => {
+    const { host, client, git } = await fixture(t)
+    const controller = new AbortController()
+    const apply = host.apply
+    host.apply = async (...args) => {
+      await apply(...args)
+      controller.abort()
+    }
+    const result = await runSync({
+      host,
+      client,
+      signal: controller.signal,
+      confirm: async () => true,
+      archive: archive ? async () => assert.fail('do not start another write') : undefined,
+    })
+    assert.equal(result.status, archive ? 'cancelled' : 'saved')
+    if (result.status === 'cancelled') assert.equal(result.scope, 'sync')
+    assert.deepEqual(result.commits, [{ type: 'status', sha: git('rev-parse', 'HEAD') }])
+    assert.equal(git('rev-list', '--count', 'HEAD'), '2')
+  })

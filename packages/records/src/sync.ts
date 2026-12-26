@@ -1,3 +1,4 @@
+import { SyncBaseChanged } from '#src/git-transaction'
 import { targetResolver, type SyncResult } from '@kiroku/github-sync'
 import { validProjectPath } from '#src/declaration'
 import type { readCollection } from '#src/collection'
@@ -15,6 +16,9 @@ import {
 import { snapshotName } from '#src/snapshot-files'
 export { renderOverviews, canReplaceOverview } from '#src/overviews'
 export { readSnapshotFiles, stageSnapshots, type SnapshotTransaction } from '#src/snapshot-files'
+export { runSync, type SyncCommit, type RoundOptions, type RoundResult } from '#src/sync-round'
+export { acquireSyncLock } from '#src/sync-lock'
+export { SyncBusyError } from '#src/git-transaction'
 export { readSnapshot, type SnapshotEntry } from '#src/snapshot'
 
 type Collection = Pick<
@@ -74,7 +78,7 @@ export interface SnapshotPreview {
   problems: Problem[]
 }
 
-interface Options {
+export interface SnapshotOptions {
   background?: boolean
   /** Keep verified results of a blocked save within the same authorized baseline. */
   retry?: {
@@ -179,7 +183,11 @@ function mergeSources(state: SnapshotState, projects: Project[], url: string) {
   return sources
 }
 
-async function plan(state: SnapshotState, options: Options, results: Map<string, SyncResult>) {
+async function plan(
+  state: SnapshotState,
+  options: SnapshotOptions,
+  results: Map<string, SyncResult>,
+) {
   const problems: Problem[] = []
   const projects = projectsOf(state, problems, options.rebuild?.projectId, options.background)
   const active = new Set(projects.flatMap((p) => [...p.active]))
@@ -301,7 +309,7 @@ async function plan(state: SnapshotState, options: Options, results: Map<string,
 }
 
 /** Run once per authorized collection. The store owns filesystem access and serialization. */
-export async function syncSnapshots(options: Options) {
+export async function syncSnapshots(options: SnapshotOptions) {
   const { store, signal } = options
   const initial = await store.load()
   const baseline = new Map(initial.files)
@@ -371,8 +379,14 @@ export async function syncSnapshots(options: Options) {
       continue
     }
     if (!changes.length && !verified.size) return { status: 'unchanged', problems } as const
-    if (!(await store.save(current.revision, changes, verified)))
-      return { status: 'stale', problems } as const
+    try {
+      if (!(await store.save(current.revision, changes, verified)))
+        return { status: 'stale', problems } as const
+    } catch (error) {
+      if (!(error instanceof SyncBaseChanged)) throw error
+      state = await store.load()
+      continue
+    }
     return { status: changes.length ? 'saved' : 'unchanged', problems, changes } as const
   }
   return { status: 'stale', problems: [{ reason: 'concurrent-edits' }] } as const
