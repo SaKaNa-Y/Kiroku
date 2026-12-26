@@ -175,6 +175,8 @@ export function registerSync(fixture) {
         await app.evaluate(({ BrowserWindow }) => {
           BrowserWindow.getAllWindows()[0].webContents.isFocused = () => true
         })
+        // Mocking isFocused does not dispatch the focus event that restores the view.
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await grants.first().waitFor()
         assert.equal(await grants.first().isChecked(), false)
         for (const grant of await grants.all()) await grant.check()
@@ -183,9 +185,28 @@ export function registerSync(fixture) {
         assert.deepEqual(await lookups(), [])
         assert.equal(git('status', '--porcelain'), initial)
         await page.keyboard.press('Escape')
+        await page.evaluate(() => {
+          window.syncNotices = []
+          window.endSyncNotices = window.kiroku.onSyncChanged((notice) =>
+            window.syncNotices.push(notice),
+          )
+        })
         await button('Sync').click()
         await button('Save all changes').waitFor()
+        await page.locator('.sync-file').first().waitFor()
         assert.equal(await page.locator('.sync-file').count(), 3)
+        const notices = await page.evaluate(() => {
+          window.endSyncNotices()
+          return window.syncNotices
+        })
+        assert.ok(notices.length)
+        for (const notice of notices) assert.deepEqual(Object.keys(notice), ['viewId'])
+        const summary = await page.evaluate(
+          (viewId) => window.kiroku.sync({ action: 'status', viewId }),
+          notices.at(-1).viewId,
+        )
+        assert.equal(summary.status, 'ok')
+        assert.deepEqual(summary.data.preview.changes, [])
         assert.deepEqual(await lookups(), [{ owner0: 'example', name0: 'calendar', number0: 1 }])
         await sync.click()
         await button('Cancel').click()

@@ -35,7 +35,7 @@ export const syncGrants = z
   )
 export type SyncGrants = z.infer<typeof syncGrants>
 export const syncRequest = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('status'), viewId }),
+  z.strictObject({ action: z.literal('status'), viewId, previewId: z.optional(preview) }),
   z.strictObject({ action: z.literal('archive'), viewId }),
   z.strictObject({ action: z.literal('start'), viewId }),
   z.strictObject({ action: z.literal('retry'), viewId }),

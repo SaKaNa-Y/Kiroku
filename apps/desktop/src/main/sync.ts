@@ -381,6 +381,7 @@ export class RecordsSync {
     active: ActiveCollection,
     input: SyncRequest,
     current = () => true,
+    lightweight = false,
   ): Promise<SyncState> {
     const { view, root } = active
     const id = view.connectionId
@@ -455,7 +456,7 @@ export class RecordsSync {
     const { state } = session
     if (input.action === 'configure') {
       const result = await this.configure(session, input, current)
-      if (result) return result
+      if (result) return this.present(active, session, false, !lightweight)
       await this.schedule(session)
       if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
     } else if (input.action === 'archive') {
@@ -499,7 +500,19 @@ export class RecordsSync {
       session.decide = undefined
     }
     if (input.action !== 'status') this.changed(id)
-    return this.present(active, session, input.action === 'status')
+    const previewId = input.action === 'status' ? input.previewId : undefined
+    const preview = previewId ? await this.scheduler.getPreview(id, previewId) : undefined
+    if (
+      previewId &&
+      (!current() ||
+        !preview ||
+        this.sessions.get(id) !== session ||
+        state.preview?.id !== previewId)
+    )
+      throw new Error('access-changed')
+    const result = this.present(active, session, input.action === 'status', !lightweight)
+    if (preview) result.preview = preview
+    return result
   }
   private async configure(
     session: Session,
@@ -599,7 +612,7 @@ export class RecordsSync {
       blocked(state, 'queue')
     }
   }
-  private present(active: ActiveCollection, session: Session, status: boolean) {
+  private present(active: ActiveCollection, session: Session, status: boolean, details: boolean) {
     const { state } = session
     const { root } = active
     const dismissible =
@@ -618,7 +631,10 @@ export class RecordsSync {
     const retryAt = state.stage === 'waiting' && session.next ? this.due(session) : state.retryAt
     const retryScheduled = state.stage === 'waiting' && !!session.next
     const reminders = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
-    const result = structuredClone({ ...state, retryAt, retryScheduled, dismissible, reminders })
+    const snapshot = details
+      ? structuredClone(state)
+      : this.scheduler.getSnapshot(session.connection)!
+    const result = { ...snapshot, retryAt, retryScheduled, dismissible, reminders }
     result.canArchive = canArchive(session)
     // A stale toolbar action or pending recovery must not hide a background warning.
     if (state.exposure !== undefined && !result.problems?.some((p) => p.reason === 'exposure'))

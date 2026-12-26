@@ -5,6 +5,7 @@ import { Popover } from '@base-ui/react/popover'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SyncActivity } from './SyncActivity'
+import { observeSync } from './sync-status'
 import './sync.css'
 
 interface Props {
@@ -17,42 +18,32 @@ interface Props {
 export default function Sync({ view, disabled, refresh, navigate }: Props) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [state, setState] = useState<SyncState>()
+  const [snapshot, setSnapshot] = useState<{ viewId: string; data: SyncState }>()
+  const state = snapshot?.viewId === view.viewId ? snapshot.data : undefined
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [success, setSuccess] = useState(false)
-  const serial = useRef(0)
-  const mutation = useRef(false)
-  const polling = useRef(false)
+  const observer = useRef<ReturnType<typeof observeSync>>(undefined)
   const changed = useRef<number | null | undefined>(undefined)
   const manual = useRef<number | null | undefined>(undefined)
   const timer = useRef<number>(undefined)
   const { viewId } = view
   const running = state?.stage === 'checking' || state?.stage === 'saving'
 
-  async function request(input: SyncRequest) {
-    const status = input.action === 'status'
-    if (mutation.current || (status && polling.current)) return
-    const id = ++serial.current
-    if (status) polling.current = true
-    else {
-      mutation.current = true
-      setBusy(true)
-      setSuccess(false)
-    }
-    try {
-      const result = await window.kiroku.sync(input)
-      if (id !== serial.current) return
-      if (result.status === 'error') {
+  const publish = useEffectEvent(
+    (source: string, next: SyncState | undefined, action: SyncRequest['action']) => {
+      if (disabled || source !== viewId) return
+      setBusy(false)
+      if (!next) {
         setFailed(true)
-        setState(undefined)
+        setSnapshot(undefined)
+        setSuccess(false)
         return
       }
-      const next = result.data
       setFailed(false)
-      setState(next)
+      setSnapshot({ viewId, data: next })
       if (
-        input.action !== 'configure' &&
+        action !== 'configure' &&
         manual.current !== undefined &&
         next.latestManual &&
         next.latestManual.at !== manual.current &&
@@ -66,46 +57,49 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
       manual.current = next.latestManual?.at ?? null
       const updated = next.latestChange?.at
       const reload =
-        input.action !== 'configure' &&
+        action !== 'configure' &&
         changed.current !== undefined &&
         updated !== undefined &&
         updated !== changed.current
       changed.current = updated ?? null
       if (reload) refresh()
-    } catch {
-      if (id === serial.current) {
-        setFailed(true)
-        setState(undefined)
-      }
-    } finally {
-      if (status) polling.current = false
-      else {
-        mutation.current = false
-        if (id === serial.current) setBusy(false)
-      }
-    }
-  }
-
-  const poll = useEffectEvent(() => request({ action: 'status', viewId }))
-  const interval = running || open ? 1000 : state && state.grants.frequency !== 'off' ? 15000 : 0
-  useEffect(() => {
-    if (disabled) return
-    void Promise.resolve().then(() => poll())
-    if (!interval) return
-    const watch = window.setInterval(() => void poll(), interval)
-    return () => window.clearInterval(watch)
-  }, [viewId, disabled, interval])
-  useEffect(
-    () => () => {
-      serial.current++
-      polling.current = false
-      window.clearTimeout(timer.current)
     },
-    [],
   )
 
+  useEffect(() => {
+    if (disabled) return
+    const current = observeSync(window.kiroku, viewId, (next, action) =>
+      publish(viewId, next, action),
+    )
+    observer.current = current
+    return () => {
+      observer.current = undefined
+      current.close()
+    }
+  }, [viewId, disabled])
+  useEffect(() => {
+    if (!failed) return
+    const retry = () => void observer.current?.read()
+    window.addEventListener('focus', retry)
+    return () => window.removeEventListener('focus', retry)
+  }, [failed])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+  async function request(input: SyncRequest) {
+    const current = observer.current
+    if (!current || busy) return
+    setBusy(true)
+    setSuccess(false)
+    await current.request(input)
+  }
+
+  function show(value: boolean) {
+    setOpen(value)
+    if (value && failed) void observer.current?.read()
+  }
+
   function start() {
-    setOpen(true)
+    show(true)
     if (!busy && state?.stage === 'idle' && state.pending === 0 && state.grants.read)
       void request({ action: 'start', viewId })
   }
@@ -133,7 +127,7 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
           </span>
         )}
       </Button>
-      <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Root open={open} onOpenChange={show}>
         <Popover.Trigger
           className="sync-arrow"
           aria-label={t('sync.activity')}

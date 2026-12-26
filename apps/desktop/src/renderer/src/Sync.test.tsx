@@ -5,7 +5,7 @@ import { syncRequest, type SyncState } from '../../shared/sync'
 import type { CollectionView } from '../../shared/bridge'
 import { createTranslations } from './i18n'
 import Sync from './Sync'
-import { SyncActivity } from './SyncActivity'
+import { PreviewFiles, SyncActivity } from './SyncActivity'
 
 const view: CollectionView = {
   viewId: '66918b34-67d7-4e08-ae1e-be73e2f21e01',
@@ -64,13 +64,18 @@ it('switches languages for the toolbar, preview, warnings and separate sync summ
         <Sync view={view} disabled={false} navigate={noop} refresh={noop} />
         <SyncActivity
           view={view}
-          state={{ ...state, grants: { ...state.grants, verifyRemote: true } }}
+          state={{
+            ...state,
+            preview: { ...state.preview!, changes: [] },
+            grants: { ...state.grants, verifyRemote: true },
+          }}
           busy={false}
           save={noop}
           retry={noop}
           dismiss={noop}
           review={noop}
         />
+        <PreviewFiles view={view} changes={state.preview!.changes} />
       </I18nextProvider>,
     )
   const en = render()
