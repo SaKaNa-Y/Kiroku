@@ -117,7 +117,7 @@ it('moves verified evidence with its binary attachment in one separate commit', 
   expect(await readFile(join(dir, moved, 'proof.png'))).toEqual(Buffer.from([0, 255, 31]))
   expect(git('show', ':note')).toBe('staged')
   expect(git('status', '--porcelain')).toBe('AM note')
-  await expect(run()).rejects.toThrow()
+  expect(await run()).toBeUndefined()
 })
 it('keeps an untracked edit and the status commit when archive is unsafe', async () => {
   const { run, git, write, journal } = await setup()
@@ -141,4 +141,14 @@ it('rejects another branch at the same status commit', async () => {
   git('checkout', '-qb', 'other')
   await expect(run()).rejects.toThrow('archive-stale')
   expect(journal).not.toHaveBeenCalled()
+})
+
+it('reevaluates the original records after an unrelated commit on the same branch', async () => {
+  const { git, run, write } = await setup()
+  await write('another', 'text')
+  git('add', 'another')
+  git('commit', '-qm', 'More work', '--', 'another')
+  await write('another', 'editing')
+  expect(await run()).toMatchObject({ count: 1 })
+  expect(git('status', '--porcelain')).toContain('M another')
 })

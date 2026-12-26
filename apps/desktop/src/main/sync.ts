@@ -348,6 +348,7 @@ export class RecordsSync {
         saved = result?.commit
       }
       await authorize()
+      session.rebound = undefined
       session.archiveDue = undefined
       session.archivePlan = undefined
       if (saved)
@@ -357,9 +358,7 @@ export class RecordsSync {
       state.problems = []
       session.next = period(session)
     })()
-      .catch((error) => {
-        if (error instanceof Error && error.message === 'archive-stale')
-          session.archiveDue = undefined
+      .catch(() => {
         blocked(state, 'archive-blocked')
       })
       .finally(() => {
@@ -412,6 +411,7 @@ export class RecordsSync {
           if (session.manual) state.latestManual = state.latestChange
         }
         session.pending = undefined
+        session.rebound = undefined
         state.stage = 'idle'
         state.problems = []
         state.pending = 0
@@ -505,13 +505,12 @@ export class RecordsSync {
       this.save(session)
       return result?.commit
     }
+    let archiveWaiting = false
     if (session.archiveDue) {
       const saved = await archive().catch((error) => {
-        if (error instanceof Error && error.message === 'archive-stale') {
-          session.archiveDue = undefined
-          return
-        }
-        throw error
+        if (session.archivePlan) throw error
+        archiveWaiting = true
+        return undefined
       })
       if (saved)
         state.latestChange = { at: Date.now(), changed: 0, checked: 0, archiveCommit: saved }
@@ -528,7 +527,7 @@ export class RecordsSync {
         return {
           scope: generation,
           read: grants.read,
-          write: grants.managed && grants.write,
+          write: grants.managed && grants.write && !archiveWaiting,
           commit: grants.commit,
           destination: destination.destination,
           privateSources: new Set(grants.privateSources.map((item) => item.toLowerCase())),
@@ -628,6 +627,10 @@ export class RecordsSync {
     state.pending = 0
     state.stage = 'idle'
     state.problems = [...result.problems]
+    if (archiveWaiting) {
+      blocked(state, 'archive-blocked')
+      return
+    }
     if (session.archiveDue) {
       try {
         summary.archiveCommit = await archive()

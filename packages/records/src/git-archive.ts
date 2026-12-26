@@ -29,14 +29,25 @@ function digest(bytes: Buffer | string) {
 export async function archiveVerified(host: ArchiveHost) {
   await host.authorize()
   const base = await repository(host.root)
-  if (base.head !== host.revision || base.branch !== host.branch) throw new Error('archive-stale')
+  if (base.branch !== host.branch || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(host.revision))
+    throw new Error('archive-stale')
   const git = recordsGit(host.root)
+  let original: Set<string> | undefined
+  if (base.head !== host.revision) {
+    await git(['merge-base', '--is-ancestor', host.revision, base.head])
+    const prior = await readCollection(await gitSource(git, host.revision, 'Records'), {
+      expectedSourceId: host.sourceId,
+    })
+    original = new Set([...prior.files.values()].map((file) => file.path + '\0' + file.digest))
+  }
   const source = await gitSource(git, base.head, 'Records')
   const collection = await readCollection(source, { expectedSourceId: host.sourceId })
   const requests: ArchiveInput['requests'][number][] = []
   const resolve = targetResolver()
   for (const project of collection.inventory.projects) {
     for (const record of project.records) {
+      const input = collection.files.get(record.recordRef)!
+      if (original && !original.has(input.path + '\0' + input.digest)) continue
       const fixes = record.deliveries.filter((item) => item.role === 'fix')
       if (
         !record.uuid ||
