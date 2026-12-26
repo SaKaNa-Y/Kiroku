@@ -79,7 +79,11 @@ export function renderOverviews(
   introductions: ReadonlySet<string>,
 ): Map<string, string> {
   const { projects, inventory, report } = collection
-  if (report.diagnostics.length || inventory.projects.length !== projects.length) {
+  // Sync keeps records.json unchanged. Existing optional details use the reader's fallback.
+  const blocking = report.diagnostics.some(
+    ({ code }) => code !== 'INVALID_NAME' && code !== 'INVALID_REPOSITORY',
+  )
+  if (blocking || inventory.projects.length !== projects.length) {
     throw new Error('Resolve collection diagnostics before rebuilding overviews.')
   }
   const views = new Map<string, string>()

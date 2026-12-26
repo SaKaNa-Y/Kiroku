@@ -163,3 +163,18 @@ test('do not publish incomplete views for inaccessible, damaged or newer data', 
   collection.files.clear()
   assert.throws(render, /inventory/)
 })
+
+test('keep existing project detail warnings and use the declared path as the label', async () => {
+  const { reader, paths } = source()
+  const declaration = JSON.parse(paths.get('records.json')!)
+  Object.assign(declaration.projects[1], { name: '   ', repositoryUrl: 'invalid' })
+  paths.set('records.json', JSON.stringify(declaration))
+  const collection = await readCollection(reader)
+  assert.deepEqual(collection.report.diagnostics.map((d) => d.code).sort(), [
+    'INVALID_NAME',
+    'INVALID_REPOSITORY',
+  ])
+  const views = renderOverviews(collection, snapshots(true), new Set())
+  assert.match(views.get('README.md')!, /\[empty\]\(empty\/README.md\)/)
+  assert.match(views.get(page)!, /merged/)
+})
