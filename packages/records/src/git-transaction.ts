@@ -16,9 +16,10 @@ import { decodeGitBlob } from '#src/git-source'
 import { validProjectPath } from '#src/declaration'
 
 export type Change = { path: string; before: string | null; after: string | null }
+type BatchChange = { path: string; before: string | Buffer | null; after: string | Buffer | null }
 
 export function recordsGit(root: string, index?: string) {
-  return (args: string[], input?: string) =>
+  return (args: string[], input?: string | Buffer) =>
     new Promise<Buffer>((resolve, reject) => {
       const child = execFile(
         process.platform === 'darwin' ? '/usr/bin/git' : 'git',
@@ -109,8 +110,9 @@ export async function repository(root: string, mode: 'read' | 'write' = 'write')
 interface Batch {
   root: string
   base: { head: string; branch: string }
-  changes: readonly Change[]
+  changes: readonly BatchChange[]
   // The host owns working files, durable recovery and authorization checks.
+  archive?: readonly { from: string; to: string }[]
   commit?: boolean
   prepare(commit: string | undefined, originals: ReadonlyMap<string, string>): Promise<void>
   verify(): Promise<void>
@@ -122,6 +124,7 @@ export async function commitSnapshots({
   changes,
   prepare,
   verify,
+  archive,
   commit: shouldCommit = true,
 }: Batch) {
   if (!changes.length) return
@@ -157,6 +160,24 @@ export async function commitSnapshots({
         .split('\0')
         .filter(Boolean)
     const occupied = new Set([...(await paths(next)), ...(await paths(candidate))])
+    if (archive) {
+      const roots = archive.flatMap(({ from, to }) => [fold(from), fold(to)])
+      const staged = await next([
+        'diff-index',
+        '--cached',
+        '--name-only',
+        '--no-renames',
+        '-z',
+        base.head,
+      ])
+      for (const path of new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+        .decode(staged)
+        .split('\0')) {
+        const key = fold(path)
+        if (roots.some((root) => key === root || key.startsWith(root + '/')))
+          throw new Error('An archive directory has pending Git edits.')
+      }
+    }
     const seen = new Set<string>()
     const originals = new Map<string, string>()
     let entries = ''
@@ -172,7 +193,7 @@ export async function commitSnapshots({
       occupied.add(path)
       if (
         !validProjectPath(path) ||
-        !/(?:^|\/)README\.md$|\/github-status\.json$/.test(path) ||
+        (!archive && !/(?:^|\/)README\.md$|\/github-status\.json$/.test(path)) ||
         seen.has(key) ||
         before === after
       )
@@ -189,9 +210,10 @@ export async function commitSnapshots({
         if (!committed.equals(Buffer.from('100644 ' + blob + ' 0\t' + path + '\0')))
           throw new Error('A sync output changed in Git.')
         const bytes = await git(['cat-file', 'blob', blob])
-        if (decodeGitBlob(bytes) !== before) throw new Error('A sync output changed in Git.')
+        if (archive ? !bytes.equals(Buffer.from(before)) : decodeGitBlob(bytes) !== before)
+          throw new Error('A sync output changed in Git.')
         // Parsing consumes a leading BOM. The host needs every validated UTF-8 byte.
-        originals.set(path, bytes.toString('utf8'))
+        if (!archive) originals.set(path, bytes.toString('utf8'))
       }
       if (!shouldCommit) continue
       const oid =
@@ -217,7 +239,9 @@ export async function commitSnapshots({
         '-p',
         base.head,
         '-m',
-        'chore(records): refresh GitHub status and overviews',
+        archive
+          ? 'chore(records): archive verified records'
+          : 'chore(records): refresh GitHub status and overviews',
       ])
     )
       .toString()
