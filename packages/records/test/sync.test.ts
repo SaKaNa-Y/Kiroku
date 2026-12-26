@@ -455,7 +455,7 @@ test('correct disputed merge dates without discarding an undisputed commit', asy
   assert.equal(f.entry()?.mergedAt, date)
   assert.equal(f.entry()?.mergeCommit, sha)
   assert.deepEqual(f.entry('1'), merged)
-  assert.equal(f.entry('2')?.mergeCommit, sha)
+  assert.deepEqual(f.entry('2'), merged)
   await f.run()
   assert.equal(f.saves.length, 1)
   assert.deepEqual(f.requests, [pr])
@@ -527,4 +527,61 @@ test('empty repair needs a backup and explicit approval, and never deletes on a 
   assert.equal(f.files.get('0'), '{')
   await syncSnapshots({ ...f, rebuild, confirm })
   assert.equal(f.files.get('0'), null)
+})
+
+test('move the last reference and reuse its verified merge before cleanup', async () => {
+  const f = fixture([], [record()])
+  f.files.set('0', serializeSnapshot(new Map([[pr, merged]])))
+  f.state.verified = (id) => (id === '0' ? 'public' : undefined)
+  assert.equal((await f.run()).status, 'saved')
+  assert.deepEqual(f.requests, [])
+  assert.equal(f.files.get('0'), null)
+  assert.deepEqual(f.entry('1'), merged)
+  assert.deepEqual(f.saves, [['projects/0/github-status.json', 'projects/1/github-status.json']])
+})
+
+test('a date-only recheck preserves a correct archive and verifies no historical SHA', async () => {
+  const f = fixture([record()], [record(pr, true)], [record()])
+  f.state.verified = () => 'public'
+  const wrong = { ...merged, mergedAt: '2025-12-30T12:00:00Z' }
+  const archive = serializeSnapshot(
+    new Map([[pr, { state: 'merged', mergedAt: date, observedAt: date } as const]]),
+  )
+  f.files.set('0', serializeSnapshot(new Map([[pr, wrong]])))
+  f.files.set('1', archive)
+  f.respond(pr, 'MERGED', 'PUBLIC', null)
+  const save = f.store.save
+  let checked: SnapshotEntry | undefined
+  f.store.save = async (revision, changes, verified) => {
+    checked = verified.get(pr)?.entry
+    return save(revision, changes, verified)
+  }
+  await f.run()
+  assert.deepEqual(f.requests, [pr])
+  assert.equal(f.files.get('1'), archive)
+  assert.equal(f.entry()?.mergedAt, date)
+  assert.equal(f.entry()?.mergeCommit, sha)
+  assert.equal(checked?.mergedAt, date)
+  assert.equal(checked?.mergeCommit, undefined)
+  assert.deepEqual(f.entry('2'), checked)
+})
+
+test('keep conflicting evidence across retries when the last reference moves', async () => {
+  const f = fixture([], [record(pr, true)], [record()])
+  f.state.verified = () => 'public'
+  f.files.set('0', serializeSnapshot(new Map([[pr, merged]])))
+  const other = { ...merged, mergeCommit: 'b'.repeat(40) }
+  f.files.set('1', serializeSnapshot(new Map([[pr, other]])))
+  const before = new Map(f.files)
+  for (const attempt of [1, 2]) {
+    if (attempt === 2) f.respond(pr, 'MERGED', 'PUBLIC', null)
+    assert.equal((await f.run()).problems[0].reason, 'merge-conflict')
+    assert.deepEqual(f.files, before)
+  }
+  f.respond(pr, 'MERGED')
+  assert.equal((await f.run()).status, 'saved')
+  assert.deepEqual(f.requests, [pr, pr, pr])
+  assert.equal(f.files.get('0'), null)
+  assert.equal(f.entry('1')?.mergeCommit, sha)
+  assert.equal(f.entry('2')?.mergeCommit, sha)
 })

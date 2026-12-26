@@ -40,10 +40,13 @@ export function mergeConflict(sources: Observation[]) {
   return {
     disputed: times.size > 1 || commits.size > 1,
     needsCommit: commits.size > 1,
-    knownCommit:
-      commits.size === 1 && sources.every((s) => s.visibility === sources[0].visibility)
-        ? sources.find((s) => s.entry.mergeCommit)
-        : undefined,
+    reusableSource(current: Observation) {
+      if (current.entry.mergeCommit || commits.size !== 1) return
+      if (!sources.every((s) => s.visibility === current.visibility)) return
+      return sources.find(
+        ({ entry }) => entry.mergeCommit && time(entry.mergedAt) === time(current.entry.mergedAt),
+      )
+    },
   }
 }
 
