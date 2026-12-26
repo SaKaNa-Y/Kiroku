@@ -26,6 +26,10 @@ export function enter(history: HistoryPath, record: RecordSummary) {
     (record.uuid ? record.uuid === current.uuid : record.recordRef === current.recordRef)
   )
     return history
+  return startVisit(history, record)
+}
+
+export function startVisit(history: HistoryPath, record: RecordSummary) {
   const visit: Visit = { record, slots: new Map(), evidence: false, location: '' }
   return revisit({ ...history, visits: [...history.visits, visit] }, visit)
 }

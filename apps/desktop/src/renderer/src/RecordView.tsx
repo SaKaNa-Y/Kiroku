@@ -1,4 +1,5 @@
 import { useVisitState, useVisitPosition } from './VisitState'
+import type { BlockLocation } from './search'
 import { usePassage } from './usePassage'
 import { useContext } from 'react'
 import { ReadingContext } from './ReaderLayout'
@@ -26,7 +27,8 @@ import Verification from './Verification'
 import './verification.css'
 
 interface Props {
-  initialPassage?: string
+  initialCitation?: number
+  initialPassage?: BlockLocation
   onDuplicate: (item: DuplicateRecord) => void
   viewId: string
   detail: RecordDetail
@@ -37,6 +39,7 @@ interface Props {
 }
 
 export default function RecordView({
+  initialCitation,
   initialPassage,
   viewId,
   detail,
@@ -57,17 +60,20 @@ export default function RecordView({
   const [pendingReveal, setPendingReveal] = useState<EvidenceCitation>()
   const article = useRef<HTMLElement>(null)
   const [selected, setSelected] = useVisitState<EvidenceCitation | undefined>('citation', undefined)
+  const [navigation, setNavigation] = useVisitState('navigation', 0)
   const { focus, toggleFocus, showEvidence, setShowEvidence, sidebarOpen } =
     useContext(ReadingContext)!
   useVisitPosition(article, 'article', !showEvidence)
-  useFocusChapters(article, focus, detail.recordRef)
+  useFocusChapters(article, focus && !showEvidence, detail.recordRef)
   usePassage(article)
   const [previous, setPrevious] = useVisitState('citations', detail.citations)
   const [lost, setLost] = useState(false)
   if (previous !== detail.citations) {
     setPrevious(detail.citations)
     if (selected) {
-      const match = restoreItem(previous, detail.citations, selected, sameCitation)
+      const match =
+        detail.citations.find((item) => item.citationId === selected.citationId) ??
+        restoreItem(previous, detail.citations, selected, sameCitation)
       setSelected(match)
       setLost(!match)
     }
@@ -84,33 +90,33 @@ export default function RecordView({
         return
       }
       setPendingReveal(undefined)
+      // A new click targets the cited passage even when the same file is already open.
+      setNavigation((n) => n + 1)
       setWhole(file)
       setLost(false)
       setSelected(item)
       setShowEvidence(true)
     },
-    [follow, detail, setShowEvidence, setSelected, setWhole],
+    [follow, detail, setShowEvidence, setSelected, setWhole, setNavigation],
   )
-  const openedLink = useRef<string | undefined>(undefined)
+  const opened = useRef(false)
   useLayoutEffect(() => {
-    if (!initialPassage?.startsWith('citation:') || openedLink.current === initialPassage) return
-    openedLink.current = initialPassage
-    const offset = Number(initialPassage.slice(9))
-    const citation = detail.citations.find((item) => item.start === offset)
-    if (citation) {
-      const button = original.current?.querySelector<HTMLButtonElement>(
-        `[data-citation="${CSS.escape(citation.citationId)}"]`,
+    if (initialCitation === undefined || opened.current) return
+    opened.current = true
+    const item = detail.citations.find((c) => c.start === initialCitation)
+    const button =
+      item &&
+      original.current?.querySelector<HTMLButtonElement>(
+        `[data-citation="${CSS.escape(item.citationId)}"]`,
       )
-      if (button) {
-        button.click()
-        return
-      }
+    if (button) button.click()
+    else {
+      const line = detail.text.slice(0, initialCitation).split('\n').length
+      original.current
+        ?.querySelector<HTMLElement>(`[data-line="${line}"]`)
+        ?.scrollIntoView({ block: 'center' })
     }
-    const line = detail.text.slice(0, offset).split('\n').length
-    original.current
-      ?.querySelector<HTMLElement>(`[data-search-line="${line}"], [data-line="${line}"]`)
-      ?.scrollIntoView({ block: 'center' })
-  }, [initialPassage, detail])
+  }, [initialCitation, detail])
   function links(ids?: string[]) {
     return ids?.map((id) => {
       const item = detail.citations.find((c) => c.citationId === id)
@@ -198,8 +204,6 @@ export default function RecordView({
     [detail.text],
   )
   const visited = useRef<string | undefined>(undefined)
-  // The original Markdown can remount when verified citations arrive.
-  // Reapply the marker without moving the reader a second time.
   useLayoutEffect(() => {
     if (fragment && fragment !== visited.current) headingTarget(fragment)
     else if (activeHeading.current) headingTarget(activeHeading.current, false)
@@ -222,20 +226,19 @@ export default function RecordView({
     jump(target ?? original.current)
   }
 
+  const workLine = initialPassage && !('query' in initialPassage) ? initialPassage.line : undefined
   useLayoutEffect(() => {
     if (!initialPassage || !article.current || fragment) return
-    const [, line, column] = /^line:(\d+)(?::(\d+))?$/.exec(initialPassage) ?? []
-    const destination = line
-      ? original.current?.querySelector<HTMLElement>(
-          column
-            ? `[data-search-line="${line}"][data-search-column="${column}"]`
-            : `[data-search-line="${line}"],[data-line="${line}"]`,
-        )
-      : Array.from(
-          article.current.querySelectorAll<HTMLElement>(
-            '.record-sections p, .record-sections summary, .prose li, .prose p, .record-status span',
-          ),
-        ).find((el) => el.textContent.includes(initialPassage))
+    const { line, cellOffset } = initialPassage
+    const destination =
+      (workLine !== undefined
+        ? verification.current?.querySelector<HTMLElement>(`[data-case-line="${workLine}"]`)
+        : undefined) ??
+      original.current?.querySelector<HTMLElement>(
+        cellOffset === undefined
+          ? `[data-search-line="${line}"],[data-line="${line}"]`
+          : `[data-search-cell="${cellOffset}"]`,
+      )
     if (!destination) return
     for (
       let parent = destination.closest('details');
@@ -248,7 +251,7 @@ export default function RecordView({
     return () => {
       delete destination.dataset.passage
     }
-  }, [initialPassage, fragment, detail.recordRef])
+  }, [initialPassage, workLine, fragment, detail.recordRef])
 
   const current = reading.builds.find((build) => build.id === reading.currentBuild)
   const header = (
@@ -342,6 +345,7 @@ export default function RecordView({
               selected={selected}
               choose={choose}
               whole={whole}
+              navigation={navigation}
               reveal={reveal}
             />
           </ComparisonRead.Provider>
@@ -392,7 +396,7 @@ export default function RecordView({
               target={
                 target && detail.citations.includes(target)
                   ? detail.outline.owners[target.start]
-                  : undefined
+                  : workLine
               }
             >
               <details className="record-chapter checks" ref={verification} tabIndex={-1}>
@@ -419,6 +423,7 @@ export default function RecordView({
                 </summary>
                 <WarningSection section="verification" />
                 <Verification
+                  initialCaseLine={workLine}
                   revealId={pendingReveal?.citationId}
                   onHeading={headingTarget}
                   archived={archived}
@@ -431,7 +436,7 @@ export default function RecordView({
             </RecordSections>
           </div>
         </FieldWarnings>
-        <div ref={original} tabIndex={-1}>
+        <div data-original="" ref={original} tabIndex={-1}>
           <Body
             webLinks={detail.webLinks}
             text={detail.text}

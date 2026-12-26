@@ -6,6 +6,8 @@ import {
   baseLayoutKey,
   changeColumn,
   defaults,
+  effectiveColumns,
+  resizeFrom,
   fits,
   freeze,
   initialColumns,
@@ -37,11 +39,12 @@ export function useColumns(
     : 'kiroku.layout.v1.' + JSON.stringify([source, projectId])
   const [saved, update] = useState(() => load(key, all))
   const columns = saved.columns
+  const options = effectiveColumns(columns, width, true)
   const [menu, setMenu] = useState(false)
   const [edit, setEdit] = useState<Field>()
   const [drag, begin] = useState<Field>()
   const [marker, mark] = useState<{ field: Field; after: boolean; side: Side }>()
-  const resize = useRef<{ field: Field; start: number; width: number } | undefined>(undefined)
+  const resize = useRef<{ field: Field; widthAt: (x: number) => number } | undefined>(undefined)
   const [preview, setPreview] = useState<Column[]>()
   const active = columns.find((c) => c.field === edit)
   function save(next: Column[], target = key) {
@@ -115,7 +118,7 @@ export function useColumns(
       const after = event.currentTarget.matches('.progress-option')
         ? event.clientY > box.top + box.height / 2
         : event.clientX > box.left + box.width / 2
-      const next = reposition(columns, drag, column.field, after)
+      const next = reposition(columns, drag, column, after)
       if (!canMove(next, drag)) return
       event.preventDefault()
       return { next, after }
@@ -156,15 +159,14 @@ export function useColumns(
           if (event.button !== 0) return
           event.preventDefault()
           event.currentTarget.setPointerCapture(event.pointerId)
-          resize.current = { field: column.field, start: event.clientX, width: column.width }
+          resize.current = { field: column.field, widthAt: resizeFrom(column, event.clientX) }
         }}
         onPointerMove={(event) => {
           const origin = resize.current
           if (!origin || origin.field !== column.field) return
-          const delta = (event.clientX - origin.start) * (column.side === 'right' ? -1 : 1)
           setPreview(
             changeColumn(columns, column.field, {
-              width: Math.max(96, Math.min(900, Math.round(origin.width + delta))),
+              width: origin.widthAt(event.clientX),
             }),
           )
         }}
@@ -204,7 +206,7 @@ export function useColumns(
       <Popover.Portal>
         <Popover.Positioner align="end" sideOffset={5}>
           <Popover.Popup className="progress-menu progress-columns" aria-label={label}>
-            {columns.map((col, i) => (
+            {options.map((col, i) => (
               <div key={col.field} className="progress-option" {...dragging(col)}>
                 <span className="icon i-lucide-grip-vertical" aria-hidden />
                 <label>
@@ -218,8 +220,8 @@ export function useColumns(
                   {col.field === 'record' && ' · ' + t('progressTable.required')}
                 </label>
                 {[-1, 1].map((offset) => {
-                  const target = columns[i + offset]
-                  const next = target && reposition(columns, col.field, target.field, offset > 0)
+                  const target = options[i + offset]
+                  const next = target && reposition(columns, col.field, target, offset > 0)
                   return (
                     <button
                       key={offset}

@@ -1,3 +1,4 @@
+import type { DeliveryLink } from './Progress'
 import { rememberPage, type WorkPage } from './workPage'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { CollectionView, DuplicateRecord } from '../../shared/bridge'
@@ -75,7 +76,7 @@ export function Projects({
 }: {
   allProjects?: ReactNode
   progress?: (projectId: string) => ReactNode
-  externalRecord?: { projectId: string; record: RecordSummary; passage?: string }
+  externalRecord?: { projectId: string; record: RecordSummary; link?: DeliveryLink }
   extraBack?: ReactNode
   refresh: () => void
   view: CollectionView
@@ -104,9 +105,11 @@ export function Projects({
   const [visitedHome, visitHome] = useState(page === 'home')
   const [visitedOverview, visitOverview] = useState(page === 'overview')
   const [folder, setFolder] = useState<Folder | undefined>(destination?.folder)
+  const [origin, setOrigin] = useState<'home' | 'overview' | 'table' | undefined>(
+    externalRecord ? 'table' : undefined,
+  )
   const directorySearch = useRef<HTMLInputElement>(null)
-  const [origin, setOrigin] = useState<'home' | 'overview'>()
-  const [passage, setPassage] = useState<string | undefined>(externalRecord?.passage)
+  const [passage, setPassage] = useState<number>()
   function setSelected(project: Project | undefined) {
     setOrigin(undefined)
     setPassage(undefined)
@@ -227,10 +230,10 @@ export function Projects({
     showPage('home')
     rememberPage(view.connectionId, undefined, undefined, 'home')
   }
-  function open(item: HomeItem, text?: string) {
+  function open(item: HomeItem, line?: number) {
     setSelected(item.project)
     setOrigin(page === 'overview' ? 'overview' : 'home')
-    setPassage(text)
+    setPassage(line)
     setDuplicate({
       projectId: item.project.projectId,
       path: item.project.path,
@@ -359,15 +362,17 @@ export function Projects({
         <Reader
           view={view}
           returnTo={
-            origin === 'home' ? (
+            origin === 'table' ? (
+              extraBack
+            ) : origin === 'home' ? (
               homeButton
             ) : origin === 'overview' ? (
               <Button onClick={() => overview(selected)}>{t('overview')}</Button>
-            ) : (
-              extraBack
-            )
+            ) : undefined
           }
-          {...{ initialPassage: passage, initialFolder: folder }}
+          delivery={origin === 'table' ? externalRecord?.link : undefined}
+          initialLine={passage}
+          initialFolder={folder}
           refresh={refresh}
           key={selected.projectId}
           connection={view.connectionId}
@@ -376,7 +381,11 @@ export function Projects({
           projectId={selected.projectId}
           projectPath={selected.path}
           initialDuplicate={
-            duplicate?.projectId === selected.projectId ? duplicate.record : view.initialRecord
+            duplicate?.projectId === selected.projectId
+              ? duplicate.record
+              : folder || initial?.record
+                ? undefined
+                : view.initialRecord
           }
           switchProject={(item) => {
             setDuplicate(item)

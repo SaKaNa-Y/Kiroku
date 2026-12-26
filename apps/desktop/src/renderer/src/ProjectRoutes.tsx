@@ -1,7 +1,7 @@
 import { useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Projects } from './Projects'
-import { Progress } from './Progress'
+import { Progress, type DeliveryLink } from './Progress'
 import { lastPage, rememberPage, type WorkPage } from './workPage'
 import type { RecordSummary } from '../../shared/bridge'
 
@@ -22,7 +22,7 @@ export function ProjectRoutes(props: ComponentProps<typeof Projects>) {
   const [external, setExternal] = useState<{
     projectId: string
     record: RecordSummary
-    passage?: string
+    link?: DeliveryLink
   }>()
   function show(next: Table) {
     rememberPage(view.connectionId, next.project, undefined, next.project ? 'progress' : 'all')
@@ -70,9 +70,9 @@ export function ProjectRoutes(props: ComponentProps<typeof Projects>) {
             )
             setTable(undefined)
           }}
-          onOpen={(projectId, record, passage) => {
+          onOpen={(projectId, record, link) => {
             setFrom(table)
-            setExternal({ projectId, record, passage })
+            setExternal({ projectId, record, link })
             setPage(undefined)
             setTable(undefined)
           }}

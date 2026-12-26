@@ -3,31 +3,31 @@ import type { EvidenceCitation, RecordDetail } from '../../shared/bridge'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BoardProps } from './Home'
-import { steps, visibleSteps, type HomeItem, type Group } from './homeItems'
+import { workSteps, visibleSteps, type HomeItem, type Group } from './homeItems'
 const Body = lazy(() => import('./Body'))
 
 function Content({ viewId, recordRef }: { viewId: string; recordRef: string }) {
   const { t } = useTranslation()
-  const [text, setText] = useState<RecordDetail | null>()
+  const [detail, setDetail] = useState<RecordDetail | null>()
   const [link, setLink] = useState<EvidenceCitation>()
   useEffect(() => {
     let current = true
     void window.kiroku.getRecord({ viewId, recordRef }).then((result) => {
-      if (current) setText(result.status === 'ok' ? result.data : null)
+      if (current) setDetail(result.status === 'ok' ? result.data : null)
     })
     return () => {
       current = false
     }
   }, [viewId, recordRef])
-  return text === null ? (
+  return detail === null ? (
     <p role="alert">{t('previewUnavailable')}</p>
-  ) : text === undefined ? (
+  ) : detail === undefined ? (
     <p role="status">{t('loadingRecords')}</p>
   ) : (
     <Suspense fallback={t('loadingRecords')}>
       <Body
-        text={text.text}
-        citations={text.citations}
+        text={detail.text}
+        citations={detail.citations}
         choose={(item) => setLink({ ...item, recordRef })}
       />
       {link && <PreviewLink viewId={viewId} citation={link} close={() => setLink(undefined)} />}
@@ -41,6 +41,7 @@ export function WorkPreview({
   viewId,
   query,
   initial,
+  details,
   open,
   close,
 }: {
@@ -49,6 +50,7 @@ export function WorkPreview({
   viewId: string
   query: string
   initial: number
+  details?: BoardProps['details']
   open: BoardProps['open']
   close: () => void
 }) {
@@ -56,10 +58,10 @@ export function WorkPreview({
   const node = useRef<HTMLDialogElement>(null)
   const [index, select] = useState(initial)
   const item = items[index] ?? items[initial]
-  const step = visibleSteps(steps(item.record, group), query, false)[0]
+  const step = visibleSteps(workSteps(item.record, group), query, false)[0]
   function enter() {
     close()
-    open(item, step)
+    open(item, step?.line)
   }
   useLayoutEffect(() => {
     const dialog = node.current!
@@ -118,13 +120,13 @@ export function WorkPreview({
                 }
               }}
             >
-              {project.label} · {record.number} {record.title}
+              {project.label} {details?.get(project.projectId)} · {record.number} {record.title}
             </button>
           ))}
         </div>
         <div className="board-document" key={item.record.recordRef}>
-          {step && <p className="preview-passage">{step}</p>}
-          <Content key={item.record.recordRef} viewId={viewId} recordRef={item.record.recordRef} />
+          {step && <p className="preview-passage">{step.text}</p>}
+          <Content viewId={viewId} recordRef={item.record.recordRef} />
         </div>
       </div>
     </dialog>

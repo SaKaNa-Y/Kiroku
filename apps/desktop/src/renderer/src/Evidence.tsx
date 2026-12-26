@@ -23,6 +23,7 @@ interface Props {
   selected?: EvidenceCitation
   choose: (citation: EvidenceCitation, whole?: boolean) => void
   whole: boolean
+  navigation: number
   reveal: (citation: EvidenceCitation) => void
 }
 
@@ -154,9 +155,11 @@ function Document({
   recordRef,
   citation,
   whole,
+  navigation,
   warn,
   onHeading,
 }: {
+  navigation: number
   onHeading: (heading: string) => void
   warn: (id: string) => void
   viewId: string
@@ -227,11 +230,7 @@ function Document({
     }
   }, [viewId, recordRef, citation, whole, retry, warn, onHeading, observe, visit])
   const documentRoot = useRef<HTMLDivElement>(null)
-  useVisitPosition(
-    documentRoot,
-    'document' + citation.path + citation.fragment,
-    reply?.status === 'ok',
-  )
+  useVisitPosition(documentRoot, 'document', reply?.status === 'ok', navigation)
   usePassage(documentRoot, reply?.status === 'ok' ? reply.data.kind : undefined)
   if (!reply) return <p role="status">{t('loadingRecords')}</p>
   if (reply.status === 'error') {
@@ -295,13 +294,19 @@ function Document({
   )
 }
 
-export default function Evidence({ detail, viewId, selected, choose, whole, reveal }: Props) {
+export default function Evidence({
+  detail,
+  viewId,
+  selected,
+  choose,
+  whole,
+  navigation,
+  reveal,
+}: Props) {
   const { t } = useTranslation()
   const [heading, onHeading] = useState('')
   const [warning, warn] = useState('')
   const [byPurpose, setByPurpose] = useState(false)
-  // A refresh replaces IPC IDs. Only a new navigation should reset the document.
-  const [navigation, setNavigation] = useState(0)
   const [drawer, setDrawer] = useState(false)
   const { hidden, setHidden, files: fileWidth } = useLayout()
   const pane = useRef<HTMLDivElement>(null)
@@ -347,10 +352,7 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
     toggle.current?.focus()
   }
   function open(item: EvidenceCitation, file = false) {
-    if (item !== selected || file !== whole) {
-      setNavigation((value) => value + 1)
-      onHeading('')
-    }
+    onHeading('')
     choose(item, file)
     if (drawer) close()
   }
@@ -463,6 +465,7 @@ export default function Evidence({ detail, viewId, selected, choose, whole, reve
               warn={warn}
               whole={whole}
               key={navigation}
+              navigation={navigation}
               viewId={viewId}
               recordRef={detail.recordRef}
               citation={selected}

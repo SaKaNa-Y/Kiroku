@@ -1,7 +1,9 @@
+import type { DeliveryLink } from './Progress'
 import { PinButton } from './Progress'
 import { HistoryMenu } from './HistoryMenu'
 import { VisitContext } from './VisitState'
-import { emptyPath, enter, revisit, type Visit, type HistoryPath } from './visits'
+import { emptyPath, enter, startVisit, revisit, type Visit, type HistoryPath } from './visits'
+import type { BlockLocation, PassageLocation } from './search'
 import { Find } from './Find'
 import { rememberPage } from './workPage'
 import { createPortal } from 'react-dom'
@@ -21,10 +23,13 @@ import { Excerpts, useProjectSearch } from './ProjectSearch'
 import './reader.css'
 
 const histories = new Map<string, HistoryPath>()
-const sessions = new Map<
-  string,
-  { state: ListState; choice?: RecordSummary; visit?: Visit; top: number }
->()
+interface FolderSession {
+  state: ListState
+  choice?: RecordSummary
+  visit?: Visit
+  positions: Map<boolean, { id?: string; top: number }>
+}
+const sessions = new Map<string, FolderSession>()
 
 const RecordView = lazy(() => import('./RecordView'))
 const assessments = {
@@ -68,6 +73,7 @@ function Detail({
   viewId,
   record,
   fragment,
+  citation,
   initialPassage,
   follow,
   onDuplicate,
@@ -75,7 +81,8 @@ function Detail({
   viewId: string
   record: RecordSummary
   fragment?: string
-  initialPassage?: string
+  citation?: number
+  initialPassage?: BlockLocation
   follow: (id: string, fragment?: string) => void
   onDuplicate: (item: DuplicateRecord) => void
 }) {
@@ -113,6 +120,7 @@ function Detail({
           <RecordView
             viewId={snapshot.viewId}
             detail={snapshot.reply.data}
+            initialCitation={citation}
             initialPassage={initialPassage}
             record={snapshot.record}
             onDuplicate={onDuplicate}
@@ -128,10 +136,11 @@ function Detail({
 
 interface ReaderProps {
   returnTo?: ReactNode
+  delivery?: DeliveryLink
   view?: CollectionView
+  initialLine?: number
   connection: string | undefined
   restoreRecord: string | undefined
-  initialPassage?: string
   initialFolder?: Folder
   initialDuplicate?: RecordSummary
   switchProject: (item: DuplicateRecord) => void
@@ -147,10 +156,11 @@ interface ReaderProps {
 
 export function Reader({
   returnTo,
+  delivery,
   view,
+  initialLine,
   connection,
   restoreRecord,
-  initialPassage,
   initialFolder,
   initialDuplicate,
   switchProject,
@@ -169,7 +179,6 @@ export function Reader({
   const width = useWindowWidth()
   const [titles, setTitles] = useState(false)
   const historyKey = JSON.stringify([connection ?? viewId, projectId])
-
   const [browsing, browse] = useState(false)
   const [focus, setFocus] = useState(false)
   const rowsRef = useRef<HTMLDivElement>(null)
@@ -177,10 +186,11 @@ export function Reader({
     initialFolder ?? (initialDuplicate?.lifecycle === 'archived' ? 'archive' : 'records'),
   )
   const scope = (key: Folder) => JSON.stringify([connection ?? viewId, projectId, key])
-  const [direct, setDirect] = useState(!!returnTo)
+  const [direct, setDirect] = useState(!!returnTo && !!initialDuplicate)
   const sessionKey = scope(folder)
   const [history, setHistory] = useState(() => {
     const stored = histories.get(historyKey) ?? emptyPath()
+    if (direct && initialDuplicate) return startVisit(stored, initialDuplicate)
     const previous = sessions.get(sessionKey)?.visit
     return previous &&
       !initialDuplicate &&
@@ -188,24 +198,28 @@ export function Reader({
       ? revisit(stored, previous)
       : stored
   })
-  const [state, setState] = useState(() => sessions.get(sessionKey)?.state ?? defaults(folder))
+  const [state, setState] = useState(() =>
+    direct ? defaults(folder) : (sessions.get(sessionKey)?.state ?? defaults(folder)),
+  )
   function changeFolder(key: Folder) {
     setDirect(false)
     setFolder(key)
+    setPassage(undefined)
+    setCitation(undefined)
+    setFragment(undefined)
     const previous = sessions.get(scope(key))
     setState(previous?.state ?? defaults(key))
-    setPassage(undefined)
-    setFragment(undefined)
     if (previous?.visit) {
       setHistory(revisit(history, previous.visit))
       setSource(previous.visit.evidence)
     }
     return previous?.choice
   }
-  const [passage, setPassage] = useState(initialPassage)
-  const [fragment, setFragment] = useState(
-    initialPassage?.startsWith('heading:') ? initialPassage.slice(8) : undefined,
-  )
+  const [passage, setPassage] = useState<
+    undefined | BlockLocation | (PassageLocation & { query: string })
+  >(initialLine === undefined ? undefined : { line: initialLine })
+  const [fragment, setFragment] = useState(delivery?.fragment)
+  const [citation, setCitation] = useState(delivery?.fragment ? undefined : delivery?.start)
   const [choice, setSelected] = useState<RecordSummary | undefined>(
     initialDuplicate ?? sessions.get(sessionKey)?.choice,
   )
@@ -223,6 +237,7 @@ export function Reader({
     setHistory(revisit(history, destination))
     setSource(destination.evidence)
     setPassage(undefined)
+    setCitation(undefined)
     setFragment(undefined)
     setSelected(destination.record)
     browse(false)
@@ -231,7 +246,6 @@ export function Reader({
     if (initialDuplicate && result?.status === 'ok')
       document.querySelector('.rows [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
   }, [initialDuplicate, result])
-  const initialView = useRef(viewId)
   const [listedView, setListedView] = useState(viewId)
   const restore = useRef(initialDuplicate ? undefined : restoreRecord)
   const focusOnOpen = useRef(false)
@@ -259,10 +273,6 @@ export function Reader({
           }
         }
         setResult(reply)
-        if (viewId !== initialView.current) {
-          setPassage(undefined)
-          initialView.current = viewId
-        }
         setListedView(viewId)
       }
     })
@@ -317,6 +327,7 @@ export function Reader({
       if (!target) return
       setSource(false)
       setPassage(undefined)
+      setCitation(undefined)
       setFragment(heading)
       setSelected(target)
     },
@@ -345,25 +356,10 @@ export function Reader({
   }
   const { rows, excerpts, loading, incomplete } = useProjectSearch(items, listedView, state)
   useLayoutEffect(() => {
+    if (direct) return
     const current = sessions.get(sessionKey)
-    sessions.set(sessionKey, {
-      state,
-      choice: direct ? current?.choice : choice,
-      visit: direct ? current?.visit : visit,
-      top: current?.top ?? 0,
-    })
+    sessions.set(sessionKey, { state, choice, visit, positions: current?.positions ?? new Map() })
   }, [sessionKey, state, choice, visit, direct])
-  useLayoutEffect(() => {
-    const list = rowsRef.current
-    if (!list) return
-    list.scrollTop = sessions.get(sessionKey)?.top ?? 0
-    function save() {
-      const entry = sessions.get(sessionKey)
-      if (entry && list?.clientHeight) entry.top = list.scrollTop
-    }
-    list.addEventListener('scroll', save)
-    return () => list.removeEventListener('scroll', save)
-  }, [sessionKey, result, rows.length])
   const labels = {
     records: t('records'),
     findings: t('findings'),
@@ -394,32 +390,39 @@ export function Reader({
   }, [collapsed])
   // The index and the title list have different row heights. Keep each position
   // until the reader selects another record, even when its row is off screen.
-  const positions = useRef(new Map<boolean, { id: string; top: number }>())
   const selectedId = selected?.uuid ?? selected?.recordRef
-  const listVisible = !focusing && !(narrow && reading)
+  const listVisible = !direct && !focusing && !(narrow && reading)
   useLayoutEffect(() => {
     const list = rowsRef.current
-    if (!listVisible || !list || !selectedId) return
-    const saved = positions.current.get(compact)
-    if (saved?.id === selectedId) list.scrollTop = saved.top
+    const positions = sessions.get(sessionKey)?.positions
+    if (!listVisible || !list || !positions) return
+    const saved = positions.get(compact)
+    if (saved && saved.id === selectedId) list.scrollTop = saved.top
     else list.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' })
-    function remember() {
-      if (list?.clientHeight && selectedId)
-        positions.current.set(compact, { id: selectedId, top: list.scrollTop })
+    const remember = () => {
+      if (list?.clientHeight) positions.set(compact, { id: selectedId, top: list.scrollTop })
     }
     remember()
     list.addEventListener('scroll', remember)
     return () => list.removeEventListener('scroll', remember)
-  }, [compact, selectedId, listVisible, folder])
-  function selectRow(record: RecordSummary, fromList = true, line?: string) {
-    setDirect(false)
-    setPassage(line ? 'line:' + line : undefined)
-    if (line) setSource(false)
+  }, [compact, selectedId, listVisible, sessionKey, result, rows.length])
+  function selectRow(record: RecordSummary, fromList = true, location?: PassageLocation) {
+    setPassage(
+      location && {
+        line: location.line,
+        cellOffset: location.cellOffset,
+        term: location.term,
+        query: state.query,
+      },
+    )
+    if (location) setSource(false)
+    setCitation(undefined)
     setFragment(undefined)
     if (record !== selected) {
       setSource(false)
       setTitles(false)
     }
+    if (!choice) setHistory(startVisit(history, record))
     setSelected(record)
     browse(false)
     reveal(false)
@@ -443,6 +446,9 @@ export function Reader({
       target?.focus({ preventScroll: true })
     })
   }
+  const firstResult = selected && position < 0 && rows.length > 0 && (
+    <Button onClick={() => selectRow(rows[0], false)}>{t('listUI.first')}</Button>
+  )
   const listHeader = (
     <>
       <h2>{labels[folder]}</h2>
@@ -524,8 +530,12 @@ export function Reader({
                 {t('resultsNav')}
               </Button>
             )}
-            {history.visits.length > 0 && <HistoryMenu history={history} go={go} />}
-            {view && selected && <PinButton view={view} record={selected} projectId={projectId} />}
+            {history.visits.length > 0 && (
+              <HistoryMenu current={visit} records={items} history={history} go={go} />
+            )}
+            {view && reading && selected && (
+              <PinButton view={view} record={selected} projectId={projectId} />
+            )}
             <span className="toolbar-path" title={projectPath}>
               {projectPath}
             </span>
@@ -533,9 +543,9 @@ export function Reader({
           beforeMenu,
         )}
       {beforeRefresh &&
+        !direct &&
         narrow &&
         reading &&
-        !direct &&
         position >= 0 &&
         !focusing &&
         createPortal(
@@ -616,107 +626,109 @@ export function Reader({
           limit={maxSidebar}
         />
       )}
-      <div className="results" data-index={compact}>
-        {result?.status === 'ok' && !compact ? (
-          <ListControls
-            header={listHeader}
-            key={folder}
-            state={state}
-            update={(patch) => setState({ ...state, ...patch })}
-          />
-        ) : (
-          <header>{listHeader}</header>
-        )}
-        {incomplete && <p role="status">{t('projectQuery.incomplete')}</p>}
-        {!result || loading ? (
-          <p role="status">{t('loadingRecords')}</p>
-        ) : result.status === 'error' ? (
-          <p role="alert">{t('cannotRead')}</p>
-        ) : !rows.length ? (
-          <p role="status">{t('noRecords')}</p>
-        ) : (
-          <div
-            className="rows"
-            ref={rowsRef}
-            key={folder}
-            onKeyDown={(event) => {
-              if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-              const buttons = Array.from(
-                event.currentTarget.querySelectorAll<HTMLButtonElement>('button[aria-current]'),
-              )
-              const i = buttons.findIndex((b) => b === event.target)
-              if (i < 0) return
-              event.preventDefault()
-              buttons[
-                event.key === 'Home'
-                  ? 0
-                  : event.key === 'End'
-                    ? buttons.length - 1
-                    : i + (event.key === 'ArrowDown' ? 1 : -1)
-              ]?.focus()
-            }}
-          >
-            {compact ? (
-              <PreviewCard.Root<RecordSummary>>
-                {({ payload }) => (
-                  <>
-                    {rows.map((record) => (
-                      <PreviewCard.Trigger
-                        key={record.recordRef}
-                        payload={record}
-                        render={<button type="button" />}
-                        delay={260}
-                        closeDelay={100}
-                        aria-current={selected === record}
-                        aria-label={[
-                          record.number,
-                          t(`kind.${record.type}`),
-                          record.title || t('untitled'),
-                          t(`assessment.${record.assessment}`),
-                          record.reviewHold && t('reviewHold'),
-                          record.decisionPending && t('decisionPending'),
-                        ]
-                          .filter(Boolean)
-                          .join(', ')}
-                        onClick={() => selectRow(record)}
-                      >
-                        {record.number}
-                      </PreviewCard.Trigger>
-                    ))}
-                    <PreviewCard.Portal>
-                      <PreviewCard.Positioner side="right" sideOffset={12} className="peek-pos">
-                        <PreviewCard.Popup className="record-peek">
-                          {payload && <Row record={payload} />}
-                        </PreviewCard.Popup>
-                      </PreviewCard.Positioner>
-                    </PreviewCard.Portal>
-                  </>
-                )}
-              </PreviewCard.Root>
-            ) : (
-              rows.map((record) => (
-                <Fragment key={record.recordRef}>
-                  <Button
-                    key={record.recordRef}
-                    aria-current={selected === record}
-                    onClick={() => selectRow(record)}
-                  >
-                    <Row record={record} />
-                  </Button>
-                  {excerpts.get(record.recordRef)?.length ? (
-                    <Excerpts
-                      key={state.query}
-                      blocks={excerpts.get(record.recordRef)!}
-                      open={(line) => selectRow(record, true, line)}
-                    />
-                  ) : null}
-                </Fragment>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-      {!focusing && !narrow && !compact && (
+      {!direct && (
+        <div className="results" data-index={compact}>
+          {result?.status === 'ok' && !compact ? (
+            <ListControls
+              header={listHeader}
+              key={`controls-${folder}`}
+              state={state}
+              update={(patch) => setState({ ...state, ...patch })}
+            />
+          ) : (
+            <header>{listHeader}</header>
+          )}
+          {incomplete && <p role="status">{t('projectQuery.incomplete')}</p>}
+          {!result || loading ? (
+            <p role="status">{t('loadingRecords')}</p>
+          ) : result.status === 'error' ? (
+            <p role="alert">{t('cannotRead')}</p>
+          ) : !rows.length ? (
+            <p role="status">{t('noRecords')}</p>
+          ) : (
+            <div
+              className="rows"
+              ref={rowsRef}
+              key={folder}
+              onKeyDown={(event) => {
+                if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+                const buttons = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>('button[aria-current]'),
+                )
+                const i = buttons.findIndex((b) => b === event.target)
+                if (i < 0) return
+                event.preventDefault()
+                buttons[
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? buttons.length - 1
+                      : i + (event.key === 'ArrowDown' ? 1 : -1)
+                ]?.focus()
+              }}
+            >
+              {compact ? (
+                <PreviewCard.Root<RecordSummary>>
+                  {({ payload }) => (
+                    <>
+                      {rows.map((record) => (
+                        <PreviewCard.Trigger
+                          key={record.recordRef}
+                          payload={record}
+                          render={<button type="button" />}
+                          delay={260}
+                          closeDelay={100}
+                          aria-current={selected === record}
+                          aria-label={[
+                            record.number,
+                            t(`kind.${record.type}`),
+                            record.title || t('untitled'),
+                            t(`assessment.${record.assessment}`),
+                            record.reviewHold && t('reviewHold'),
+                            record.decisionPending && t('decisionPending'),
+                          ]
+                            .filter(Boolean)
+                            .join(', ')}
+                          onClick={() => selectRow(record)}
+                        >
+                          {record.number}
+                        </PreviewCard.Trigger>
+                      ))}
+                      <PreviewCard.Portal>
+                        <PreviewCard.Positioner side="right" sideOffset={12} className="peek-pos">
+                          <PreviewCard.Popup className="record-peek">
+                            {payload && <Row record={payload} />}
+                          </PreviewCard.Popup>
+                        </PreviewCard.Positioner>
+                      </PreviewCard.Portal>
+                    </>
+                  )}
+                </PreviewCard.Root>
+              ) : (
+                rows.map((record) => (
+                  <Fragment key={record.recordRef}>
+                    <Button
+                      key={record.recordRef}
+                      aria-current={selected === record}
+                      onClick={() => selectRow(record)}
+                    >
+                      <Row record={record} />
+                    </Button>
+                    {excerpts.get(record.recordRef)?.length ? (
+                      <Excerpts
+                        key={state.query}
+                        blocks={excerpts.get(record.recordRef)!}
+                        open={(location) => selectRow(record, true, location)}
+                      />
+                    ) : null}
+                  </Fragment>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {!direct && !focusing && !narrow && !compact && (
         <Divider
           pane="results"
           onAdjust={() => {
@@ -728,22 +740,30 @@ export function Reader({
       )}
       <ReadingContext.Provider value={mode}>
         <div className="reading">
-          <Find record={selected} initialPassage={passage} query={state.query} />
-          {(!direct || !narrow) && selected && position < 0 && (
+          {direct && result?.status === 'error' && <p role="alert">{t('cannotRead')}</p>}
+          <Find
+            record={selected}
+            initialPassage={passage && 'query' in passage ? passage : undefined}
+          />
+          {!direct && selected && position < 0 && (
             <div className="list-mismatch" role="status">
               {t('listUI.outside')}{' '}
-              {rows.length > 0 && (
-                <Button onClick={() => selectRow(rows[0], false)}>{t('listUI.first')}</Button>
-              )}
+              {narrow && browsing
+                ? null
+                : narrow && !focusing && beforeRefresh
+                  ? createPortal(firstResult, beforeRefresh)
+                  : firstResult}
             </div>
           )}
           {selected ? (
             <VisitContext.Provider value={visit} key={history.visits.indexOf(visit!)}>
               <Detail
+                citation={citation}
                 initialPassage={passage}
                 fragment={fragment}
                 follow={follow}
                 onDuplicate={(item) => {
+                  setCitation(undefined)
                   setFragment(undefined)
                   if (item.projectId !== projectId) switchProject(item)
                   else {
@@ -768,9 +788,17 @@ export function Reader({
               <Button
                 className="return-list"
                 onClick={() => {
-                  setSelected(undefined)
                   setSource(false)
                   setFocus(false)
+                  const previous = direct ? changeFolder(folder) : undefined
+                  setSelected(
+                    previous &&
+                      items.find(
+                        (item) =>
+                          item.recordRef === previous.recordRef ||
+                          (previous.uuid && previous.uuid === item.uuid),
+                      ),
+                  )
                 }}
               >
                 {t('backRecords')}
