@@ -18,6 +18,8 @@ export function GitHubSettings() {
     failed,
     unsaved,
     unverified,
+    interactive,
+    exhausted,
   } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -95,7 +97,9 @@ export function GitHubSettings() {
                 {t('gh.verified', { time: new Date(account.verifiedAt).toLocaleString() })}
               </small>
             )}
-            {message && !error && <p role="alert">{message}</p>}
+            {message && !error && (
+              <p role={interactive || exhausted ? 'alert' : 'status'}>{message}</p>
+            )}
             {account.state === 'paused' && (
               <p>{account.method === 'cli' ? t('gh.cliPaused') : t('gh.tokenPaused')}</p>
             )}

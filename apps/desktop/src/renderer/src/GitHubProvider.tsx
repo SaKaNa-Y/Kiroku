@@ -5,6 +5,7 @@ import { requestAccount } from './GitHubSignIn'
 
 type Status = {
   account?: Account
+  interactive?: boolean
   checking?: boolean
   ready: boolean
   failed?: boolean
@@ -32,7 +33,7 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true
     let asleep = false
-    async function verify(account: Account) {
+    async function verify(account: Account, manual: boolean) {
       const serial = revision.current
       setStatus((previous) => ({ ...previous, checking: true }))
       try {
@@ -44,6 +45,7 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
           const next = latest.accounts[0]
           setStatus({
             account: next,
+            interactive: manual,
             ready: true,
             unsaved: latest.deactivationNotSaved === true,
             unverified: checked.kind === 'unavailable' || checked.kind === 'save-failed',

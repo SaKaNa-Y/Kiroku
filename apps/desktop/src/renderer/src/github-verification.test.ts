@@ -148,3 +148,17 @@ it('ignores late results and cancels pending retries on replacement or sign-out'
   await schedule.manual()
   expect(verify).toHaveBeenCalledTimes(2)
 })
+
+it('preserves the automatic retry deadline when a manual check also fails', async () => {
+  const { schedule, verify } = setup()
+  verify.mockResolvedValue(account({ status: 'unavailable' }))
+  schedule.set(account(), true)
+  await tick(10000)
+  await schedule.manual()
+  await tick(19999)
+  expect(verify).toHaveBeenCalledTimes(2)
+  await tick(1)
+  expect(verify).toHaveBeenCalledTimes(3)
+  await tick(120000)
+  expect(verify).toHaveBeenCalledTimes(4)
+})

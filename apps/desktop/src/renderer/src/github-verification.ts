@@ -94,6 +94,7 @@ export class VerificationSchedule {
       (account.retryAt ?? 0) > Date.now()
     )
       return
+    const scheduled = this.due
     clearTimeout(this.timer)
     this.due = undefined
     const pending = this.options.verify(account, manual).then((latest) => {
@@ -109,6 +110,11 @@ export class VerificationSchedule {
       }
       const now = Date.now()
       const temporary = latest.status === 'unreachable' || latest.status === 'unavailable'
+      if (temporary && manual && this.retry > 0 && scheduled !== undefined) {
+        this.due = scheduled
+        this.plan()
+        return
+      }
       if (!temporary) {
         this.retry = 0
         this.options.exhausted(false)
