@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { ForgeApiError, TokenRevokedError } from 'forges'
+import { ForgeApiError, RateLimitedError, TokenRevokedError } from 'forges'
 import { github, type GitHubProvider } from 'forges/github'
 import type { RequestProvider } from '#src/index'
 import { connection } from '#src/targets'
@@ -32,6 +32,25 @@ export function isCredentialRejected(error: unknown) {
   )
 }
 
+class MissingCliLogin extends ForgeApiError {}
+
+// Expose only the recovery action and deadline. Never return response bodies or CLI output.
+export function verificationFailure(error: unknown) {
+  if (error instanceof MissingCliLogin) return { status: 'cli-missing' } as const
+  if (isCredentialRejected(error)) return { status: 'rejected' } as const
+  if (error instanceof RateLimitedError) {
+    const now = Date.now()
+    const reset = error.resetAt?.getTime()
+    return { status: 'rate-limited', retryAt: reset && reset > now ? reset : now + 60_000 } as const
+  }
+  if (error instanceof ForgeApiError) {
+    if (error.status === 403) return { status: 'permission' } as const
+    if ([500, 502, 503, 504].includes(error.status)) return { status: 'unavailable' } as const
+    return { status: 'failed' } as const
+  }
+  return { status: 'unreachable' } as const
+}
+
 // Keep the CLI's config location, but never let a shell token override a desktop selection.
 export function githubCliEnvironment(): NodeJS.ProcessEnv {
   const { HOME, PATH, GH_CONFIG_DIR, XDG_CONFIG_HOME } = process.env
@@ -51,18 +70,20 @@ async function cliToken(host: string, user: string | undefined, env: NodeJS.Proc
   const args = ['auth', 'token', '--hostname', host]
   if (user) args.push('--user', user)
   try {
-    const { stdout } = await run('gh', args, { env })
+    const { stdout } = await run('gh', args, { env, timeout: 15_000 })
     const token = stdout.trim()
     if (token && !/\s/.test(token)) return token
   } catch {
     // The exception may contain the token or CLI diagnostics.
   }
-  throw unauthorized()
+  throw new MissingCliLogin('The selected GitHub CLI login is unavailable.', 401, '')
 }
 
 interface Account {
   id: number
   login: string
+  name?: string
+  avatarUrl?: string
   scopes: string | undefined
 }
 
@@ -71,9 +92,27 @@ interface Credential {
   expires: number
 }
 
-async function verify(baseUrl: string, token: string, user?: string): Promise<Account> {
-  const probe = github({ baseUrl, readOnly: true, auth: { type: 'token', token } })
-  const { data, headers } = await probe.request<unknown>('GET', '/user')
+async function verify(
+  baseUrl: string,
+  token: string,
+  user?: string,
+  desktop = true,
+): Promise<Account> {
+  const probe = github({
+    baseUrl,
+    readOnly: true,
+    auth: { type: 'token', token },
+    // The desktop scheduler owns identity retries, including short Retry-After waits.
+    onRetry({ wait }) {
+      if (!desktop) return
+      throw new RateLimitedError('Identity check rate limited', 429, '', {
+        resetAt: new Date(Date.now() + wait),
+      })
+    },
+  })
+  const { data, headers } = await probe.request<unknown>('GET', '/user', {
+    signal: desktop ? AbortSignal.timeout(15_000) : undefined,
+  })
   if (!data || typeof data !== 'object' || !('id' in data) || !('login' in data))
     throw unauthorized()
   const { id, login } = data
@@ -93,7 +132,15 @@ async function verify(baseUrl: string, token: string, user?: string): Promise<Ac
     .filter(Boolean)
     .sort()
     .join(',')
-  return { id, login, scopes }
+  const name =
+    'name' in data && typeof data.name === 'string'
+      ? data.name.trim().slice(0, 128) || undefined
+      : undefined
+  const avatarUrl =
+    'avatar_url' in data && typeof data.avatar_url === 'string' && data.avatar_url.length <= 2048
+      ? data.avatar_url
+      : undefined
+  return { id, login, scopes, name, avatarUrl }
 }
 
 function validLogin(user: string) {
@@ -133,7 +180,7 @@ function cliClient(instance: string, user: string | undefined, mode: 'desktop' |
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
     const token = await cliToken(host, login, env)
     if (rejected?.token === token) throw unauthorized()
-    const next = await verify(baseUrl, token, login)
+    const next = await verify(baseUrl, token, login, mode === 'desktop')
     if (paused || rejected?.token === token) throw unauthorized()
     if (
       account &&
@@ -226,15 +273,17 @@ function cliClient(instance: string, user: string | undefined, mode: 'desktop' |
     async verifyAccount() {
       await acquire()
       if (!account) throw unauthorized()
-      return {
+      const result = {
         ...account,
         provider: forge,
         isPaused: () => paused,
         async recheck() {
           if (cached) cached.expires = 0
           await acquire()
+          Object.assign(result, account)
         },
       }
+      return result
     },
   }
 }
@@ -266,7 +315,7 @@ export async function verifyTokenAccount(token: string) {
       }
     },
   })
-  return {
+  const result = {
     ...identity,
     provider,
     isPaused: () => paused,
@@ -274,6 +323,8 @@ export async function verifyTokenAccount(token: string) {
       if (paused) throw unauthorized()
       const next = await verify(baseUrl, token)
       if (next.id !== identity.id || next.scopes !== identity.scopes) throw unauthorized()
+      Object.assign(result, next)
     },
   }
+  return result
 }

@@ -28,6 +28,22 @@ export const account = z.strictObject({
   method: z.enum(['cli', 'classic', 'fine-grained']),
   sessionOnly: z.optional(z.literal(true)),
   state: z.enum(['connected', 'paused', 'locked', 'removing']),
+  status: z.optional(
+    z.enum([
+      'connected',
+      'offline',
+      'unreachable',
+      'unavailable',
+      'rate-limited',
+      'permission',
+      'failed',
+      'rejected',
+      'cli-missing',
+      'locked',
+    ]),
+  ),
+  verifiedAt: z.optional(z.int().check(z.nonnegative())),
+  retryAt: z.optional(z.int().check(z.nonnegative())),
   notifications: z.enum(['eligible', 'unavailable', 'unknown']),
 })
 export type Account = z.infer<typeof account>

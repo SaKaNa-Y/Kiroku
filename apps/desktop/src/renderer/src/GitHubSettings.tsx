@@ -7,7 +7,7 @@ import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 export function GitHubSettings() {
   const { t } = useTranslation()
-  const { account, setAccount, ready, reload, failed, unsaved, unverified } = useGitHub()
+  const { account, setAccount, ready, checking, reload, failed, unsaved, unverified } = useGitHub()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
@@ -24,14 +24,31 @@ export function GitHubSettings() {
     setError(
       check.kind === 'deactivation-not-saved'
         ? t('gh.pauseFailed')
-        : check.kind === 'unavailable'
-          ? t('gh.unavailable')
-          : check.kind === 'save-failed'
-            ? t('gh.failed')
-            : '',
+        : check.kind === 'save-failed'
+          ? t('gh.failed')
+          : '',
     )
     setBusy(false)
   }
+  function reason(current: Account) {
+    if (current.state !== 'connected') return
+    if (!navigator.onLine || current.status === 'offline') return t('gh.offline')
+    switch (current.status) {
+      case 'unreachable':
+        return t('gh.unavailable')
+      case 'unavailable':
+        return t('gh.service')
+      case 'permission':
+        return t('gh.denied')
+      case 'rate-limited':
+        return current.retryAt
+          ? t('gh.limit', { time: new Date(current.retryAt).toLocaleString() })
+          : t('gh.unavailable')
+      default:
+        return unverified ? t('gh.unavailable') : undefined
+    }
+  }
+  const message = account && reason(account)
   function close() {
     setFlow(undefined)
   }
@@ -69,9 +86,11 @@ export function GitHubSettings() {
               </div>
               <small>
                 {account.state === 'connected'
-                  ? unverified
-                    ? t('gh.attention')
-                    : t('gh.connected')
+                  ? checking || busy
+                    ? t('gh.working')
+                    : message
+                      ? t('gh.attention')
+                      : t('gh.connected')
                   : account.state === 'removing'
                     ? t('gh.removing')
                     : account.state === 'locked'
@@ -79,6 +98,12 @@ export function GitHubSettings() {
                       : t('gh.paused')}
               </small>
             </div>
+            {account.verifiedAt && (
+              <small className="gh-verified">
+                {t('gh.verified', { time: new Date(account.verifiedAt).toLocaleString() })}
+              </small>
+            )}
+            {message && !error && <p role="alert">{message}</p>}
             {account.state === 'paused' && (
               <p>{account.method === 'cli' ? t('gh.cliPaused') : t('gh.tokenPaused')}</p>
             )}
@@ -93,7 +118,11 @@ export function GitHubSettings() {
                     {account.state === 'connected' ? t('gh.change') : t('gh.reconnect')}
                   </button>
                   {account.state !== 'paused' && (
-                    <button className="gh-recheck" disabled={busy} onClick={() => retry(account)}>
+                    <button
+                      className="gh-recheck"
+                      disabled={busy || checking}
+                      onClick={() => retry(account)}
+                    >
                       {account.state === 'connected' ? t('gh.recheck') : t('gh.retry')}
                     </button>
                   )}
@@ -114,7 +143,6 @@ export function GitHubSettings() {
           {t('gh.failed')} <button onClick={reload}>{t('gh.retry')}</button>
         </p>
       )}
-      {unverified && !error && <p role="alert">{t('gh.unavailable')}</p>}
       {unsaved ? (
         <p role="alert">{account?.state === 'paused' ? t('gh.pauseFailed') : t('gh.unsaved')}</p>
       ) : (
@@ -180,9 +208,22 @@ export function GitHubShortcut() {
             <span className="gh-avatar" aria-hidden>
               {account.login[0]?.toUpperCase()}
             </span>
-            <span>@{account.login}</span>
+            <span title={'@' + account.login}>
+              @{account.login}
+              {account.state === 'paused' && <small>{t('gh.reconnect')}</small>}
+              {account.state === 'locked' && <small>{t('gh.locked')}</small>}
+            </span>
             {(account.state !== 'connected' || unverified) && (
-              <span className="icon i-lucide-triangle-alert" aria-label={t('gh.attention')} />
+              <span
+                className={
+                  account.state === 'locked'
+                    ? 'icon i-lucide-lock'
+                    : account.state === 'connected'
+                      ? 'gh-dot'
+                      : 'icon i-lucide-triangle-alert'
+                }
+                aria-label={t('gh.attention')}
+              />
             )}
           </>
         ) : (

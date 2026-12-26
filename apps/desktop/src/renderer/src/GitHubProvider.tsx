@@ -4,6 +4,7 @@ import { requestAccount } from './GitHubSignIn'
 
 type Status = {
   account?: Account
+  checking?: boolean
   ready: boolean
   failed?: boolean
   unverified?: boolean
@@ -32,7 +33,12 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
         return
       }
       const account = result.accounts[0]
-      setStatus({ account, ready: true, unsaved: result.deactivationNotSaved === true })
+      setStatus({
+        account,
+        checking: account?.state === 'connected' && !account.sessionOnly,
+        ready: true,
+        unsaved: result.deactivationNotSaved === true,
+      })
       if (!account || account.state !== 'connected' || account.sessionOnly) return
       const checked = await requestAccount({ action: 'recheck', version: account.version })
       const latest =

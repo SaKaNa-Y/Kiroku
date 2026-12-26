@@ -104,6 +104,11 @@ esac
       })
       await click('.gh-recheck')
       await page.locator('.gh-settings [role=alert]').waitFor()
+      const result = await page.evaluate(() => window.kiroku.githubAccounts({ action: 'list' }))
+      const saved = result.data.accounts[0]
+      assert.equal(saved.status, 'unreachable')
+      assert.equal(saved.state, 'connected')
+      assert.ok(saved.verifiedAt > 0)
       await page.keyboard.press('Escape')
       await click('.gear')
       await page.locator('.gh-settings [role=alert]').waitFor()

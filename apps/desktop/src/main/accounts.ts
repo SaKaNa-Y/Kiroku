@@ -7,6 +7,7 @@ import {
   verifyCliAccount,
   verifyTokenAccount,
   isCredentialRejected,
+  verificationFailure,
 } from '@kiroku/github-sync'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
@@ -40,6 +41,8 @@ function describe(identity: Verified, method: Account['method']): Binding {
       version: randomUUID(),
       method,
       state: 'connected',
+      status: 'connected',
+      verifiedAt: Date.now(),
       notifications,
     },
     scopes,
@@ -314,11 +317,20 @@ export class Accounts {
     })
   }
 
-  private async pause(row: Binding): Promise<AccountResult> {
+  private async pause(
+    row: Binding,
+    status: 'rejected' | 'cli-missing' = 'rejected',
+  ): Promise<AccountResult> {
     this.retire(row.info.id)
     const paused = {
       ...row,
-      info: { ...row.info, state: 'paused' as const, version: randomUUID() },
+      info: {
+        ...row.info,
+        state: 'paused' as const,
+        status,
+        retryAt: undefined,
+        version: randomUUID(),
+      },
     }
     // Fail closed in this session even when the disk cannot persist the pause.
     this.rows = this.rows.map((r) => (r === row ? paused : r))
@@ -334,6 +346,7 @@ export class Accounts {
     const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     if (!row || (row.info.state !== 'connected' && row.info.state !== 'locked'))
       return { kind: 'stale' }
+    if (row.info.retryAt && row.info.retryAt > Date.now()) return { kind: 'unavailable' }
     const current = this.clients.get(row.info.id)
     let verified: Verified | undefined
     let ciphertext = row.ciphertext
@@ -351,7 +364,13 @@ export class Accounts {
             if (row.info.state !== 'locked')
               await this.save({
                 ...row,
-                info: { ...row.info, state: 'locked', version: randomUUID() },
+                info: {
+                  ...row.info,
+                  state: 'locked',
+                  status: 'locked',
+                  retryAt: undefined,
+                  version: randomUUID(),
+                },
               })
             return { kind: 'storage-unavailable' }
           })
@@ -363,19 +382,31 @@ export class Accounts {
         verified = await this.verify(row.info.login)
       }
     } catch (error) {
-      if (!isCredentialRejected(error))
-        return this.exclusive(async () =>
-          this.rows.includes(row) ? { kind: 'unavailable' } : { kind: 'stale' },
-        )
+      const failure = verificationFailure(error)
+      return this.exclusive(async () => {
+        if (!this.rows.includes(row)) return { kind: 'stale' }
+        if (failure.status === 'rejected' || failure.status === 'cli-missing')
+          return this.pause(row, failure.status)
+        // No change of credential. Keep any authorized reads and the last verified identity.
+        row.info = { ...row.info, state: 'connected', retryAt: undefined, ...failure }
+        if (failure.status === 'rate-limited' && !row.info.sessionOnly)
+          await this.persist(this.rows)
+        return { kind: 'unavailable' }
+      })
     }
     return this.exclusive(async () => {
       if (!this.rows.includes(row)) return { kind: 'stale' }
       if (verified && verified.id === row.info.id && verified.scopes === row.scopes) {
-        if (ciphertext !== row.ciphertext || row.info.state === 'locked')
-          return this.save(
-            { ...row, ciphertext, info: { ...row.info, state: 'connected' } },
-            verified,
-          )
+        const info: Account = {
+          ...row.info,
+          state: 'connected',
+          status: 'connected',
+          verifiedAt: Date.now(),
+          retryAt: undefined,
+        }
+        if (!info.sessionOnly) await this.persist([{ ...row, ciphertext, info }])
+        row.ciphertext = ciphertext
+        row.info = info
         this.clients.set(row.info.id, verified)
         return this.list()
       }

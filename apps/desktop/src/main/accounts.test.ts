@@ -53,6 +53,9 @@ it('pins the confirmed identity across restart and pauses a reassigned login', a
   expect(await restart.run({ action: 'recheck', version: work.version })).toEqual({
     kind: 'unavailable',
   })
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ ...work, status: 'unreachable' }],
+  })
   const original = verify.getMockImplementation()!
   const preview = await restart.run({ action: 'verify-cli', login: 'work' })
   if (preview.kind !== 'preview') throw new Error(preview.kind)
@@ -227,7 +230,13 @@ esac
   const check = { action: 'recheck', version: work.version } as const
   expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
   denyProbe = false
-  expect(await accounts.run(check)).toEqual({ kind: 'accounts', accounts: [work] })
+  expect(await accounts.run({ action: 'list' })).toMatchObject({
+    accounts: [{ ...work, status: 'permission' }],
+  })
+  expect(await accounts.run(check)).toEqual({
+    kind: 'accounts',
+    accounts: [{ ...work, verifiedAt: expect.any(Number) }],
+  })
   await install('second')
   denyProbe = true
   const target = 'https://github.com/example/project/issues/1'
@@ -243,4 +252,61 @@ esac
   fetch.mockClear()
   expect(await restart.readStatus(work.version, target)).toBeUndefined()
   expect(fetch).not.toHaveBeenCalled()
+})
+
+it('stops checking a missing named login until reconnection', async () => {
+  const { accounts, dir } = await setup()
+  const work = await connect(accounts, 'work')
+  vi.stubEnv('PATH', dir)
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+  })
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'recheck', version: work.version })).toMatchObject({
+    accounts: [
+      { id: 1, login: 'work', state: 'paused', status: 'cli-missing', verifiedAt: work.verifiedAt },
+    ],
+  })
+  expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+    accounts: [{ state: 'paused', status: 'cli-missing' }],
+  })
+})
+
+it('respects short rate limits even after restart and clears the deadline on recovery', async () => {
+  const { dir } = await setup()
+  await writeFile(join(dir, 'gh'), '#!/bin/sh\necho fictional', { mode: 0o700 })
+  vi.stubEnv('PATH', dir)
+  const api = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () =>
+      Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } }),
+    )
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2000000000000)
+  onTestFinished(() => {
+    clock.mockRestore()
+    api.mockRestore()
+    vi.unstubAllEnvs()
+  })
+  const accounts = new Accounts(dir)
+  const work = await connect(accounts, 'work')
+  const check = { action: 'recheck', version: work.version } as const
+  api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '2' } }))
+  expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ ...work, status: 'rate-limited', retryAt: Date.now() + 2000 }],
+  })
+  expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
+  expect(api).toHaveBeenCalledTimes(2)
+  clock.mockReturnValue(Date.now() + 2000)
+  api.mockResolvedValueOnce(new Response(null, { status: 503 }))
+  expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
+  expect(await restart.run({ action: 'list' })).toEqual({
+    kind: 'accounts',
+    accounts: [{ ...work, status: 'unavailable' }],
+  })
+  expect(await restart.run(check)).toEqual({
+    kind: 'accounts',
+    accounts: [{ ...work, verifiedAt: Date.now() }],
+  })
 })

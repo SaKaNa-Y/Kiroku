@@ -16,6 +16,7 @@ export {
   gh,
   githubCliEnvironment,
   isCredentialRejected,
+  verificationFailure,
   verifyCliAccount,
   verifyTokenAccount,
 } from '#src/gh'
