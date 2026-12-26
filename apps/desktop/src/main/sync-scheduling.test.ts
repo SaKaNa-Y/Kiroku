@@ -176,6 +176,7 @@ async function setup(reference = false) {
     },
     id,
     root,
+    inventory,
     files,
     preflight,
     retry: () => sync.request(active, { viewId, action: 'retry' }),
@@ -681,7 +682,7 @@ it('bounds repeated provider deadlines and keeps the final deadline on explicit 
 })
 
 it('keeps a private merge reminder local without permission to save its status', async () => {
-  const { start, status, readBatch, merged } = await setup()
+  const { start, status, readBatch, merged, restart } = await setup()
   readBatch.mockResolvedValueOnce([{ ...merged, data: { ...merged.data, visibility: 'private' } }])
   await start()
   await vi.advanceTimersByTimeAsync(0)
@@ -689,4 +690,57 @@ it('keeps a private merge reminder local without permission to save its status',
   expect(response.problems).toContainEqual(expect.objectContaining({ reason: 'local-only' }))
   expect(response.reminders).toMatchObject([{ title: 'Date label', closed: false }])
   expect(response.latestChange).toBeUndefined()
+  await restart()
+  expect((await status()).reminders).toEqual([])
 })
+
+it.each(['cancel', 'configure'])(
+  'retires a stale private reminder before preview %s',
+  async (action) => {
+    const { start, status, readBatch, merged, inventory, decide, configure, save } = await setup()
+    const data = { ...merged.data, visibility: 'private' as const, mergedAt: undefined }
+    readBatch.mockResolvedValueOnce([
+      { ...merged, data: { ...data, state: 'closed', closedAt: new Date() } },
+    ])
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await status()).reminders).toMatchObject([{ closed: true }])
+
+    const other = 'https://github.com/example/public/pull/43'
+    const ref = targetResolver()(other)
+    if (ref?.kind !== 'pull_request') throw new Error('Invalid fixture')
+    inventory.projects[0].records.push(
+      parseRecord({
+        recordRef: crypto.randomUUID(),
+        number: '002',
+        directory: 'findings',
+        text: [
+          '# Public change',
+          '## Current summary',
+          '- **ID** `' + crypto.randomUUID() + '`',
+          '- **Assessment** `confirmed` Label.',
+          '- **Delivery** `fix` `ours` [Other](' + other + ').',
+        ].join('\n'),
+      }),
+    )
+    readBatch.mockResolvedValueOnce([
+      action === 'cancel'
+        ? { ...merged, data: { ...data, state: 'open' } }
+        : { ok: false, ref: null, input: url, error: { code: 'forbidden', message: 'Denied' } },
+      {
+        ...merged,
+        input: other,
+        ref: { ...ref, kind: ref.kind },
+        data: { ...merged.data, url: other },
+      },
+    ])
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await status()).stage).toBe('preview')
+    if (action === 'cancel') await decide('cancel')
+    else await configure('5')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await status()).toMatchObject({ stage: 'idle', reminders: [] })
+    expect(save.mock.calls).toEqual([[[]]])
+  },
+)
