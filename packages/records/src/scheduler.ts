@@ -153,7 +153,8 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
       if (!active.consumers.size) active.controller.abort()
     }
     this.arm()
-    const release = await ownership
+    // start() reports acquisition errors. Only a successfully acquired lock needs releasing.
+    const release = await ownership?.catch(() => undefined)
     await release?.()
   }
 
