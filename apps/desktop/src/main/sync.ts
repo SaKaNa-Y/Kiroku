@@ -116,9 +116,17 @@ export class RecordsSync {
   constructor(
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
-    private readonly accounts: Pick<Accounts, 'run' | 'readBatch' | 'backgroundAt' | 'destination'>,
+    private readonly accounts: Pick<
+      Accounts,
+      'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused'
+    >,
   ) {
     this.queue = new SyncQueue(profile)
+    // Background checks can reject a credential without an account IPC request.
+    accounts.onPaused = (version) => {
+      for (const session of this.sessions.values())
+        if (session.account === version) this.revoke(session.connection)
+    }
     this.scheduler = new SyncScheduler({
       acquire: (id) => acquireSyncLock(this.sessions.get(id)!.path, 'schedule'),
       authorization: (id) => this.sessions.get(id)?.generation,
@@ -334,12 +342,16 @@ export class RecordsSync {
   accountChanged(version?: string) {
     for (const session of this.sessions.values()) {
       if (!session.account || session.account === version) continue
-      try {
-        this.disconnect(session.connection)
-      } catch {
-        // Account removal already succeeded. The old binding cannot authorize a new round.
-        console.warn('Could not clear the previous sync queue.')
-      }
+      this.revoke(session.connection)
+    }
+  }
+  private revoke(id: string) {
+    try {
+      this.disconnect(id)
+    } catch {
+      // The binding is already invalid even if the old queue cannot be cleared.
+      this.changed(id)
+      console.warn('Could not clear the previous sync queue.')
     }
   }
   suspend(id: string) {

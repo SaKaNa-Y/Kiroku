@@ -57,6 +57,7 @@ function describe(identity: Verified, method: Account['method']): Binding {
 const manualReserve = 10
 
 export class Accounts {
+  onPaused?: (version: string) => void
   private readonly avatars: AvatarCache
   private readonly path: string
   private rows: Binding[] = []
@@ -472,6 +473,7 @@ export class Accounts {
     }
     // Fail closed in this session even when the disk cannot persist the pause.
     this.rows = this.rows.map((r) => (r === row ? paused : r))
+    this.onPaused?.(row.info.version)
     try {
       return await this.save(paused)
     } catch {

@@ -138,6 +138,7 @@ async function setup(reference = false, waits = [url]) {
     visibility: 'private' as const,
   }))
   const backgroundAt = vi.fn(() => 0)
+  let onPaused: ((version: string) => void) | undefined
   const create = () =>
     new RecordsSync(
       profile,
@@ -148,6 +149,9 @@ async function setup(reference = false, waits = [url]) {
         },
       },
       {
+        set onPaused(handler: typeof onPaused) {
+          onPaused = handler
+        },
         run: async () => ({
           kind: 'accounts',
           accounts: [
@@ -263,6 +267,11 @@ async function setup(reference = false, waits = [url]) {
     readBatch,
     save,
     merged,
+    pause: () => {
+      const rejected = version
+      version = crypto.randomUUID()
+      onPaused?.(rejected)
+    },
     rotate: () => {
       version = crypto.randomUUID()
     },
@@ -1558,4 +1567,16 @@ it('rejects an unknown preview without stopping the first scheduled round', asyn
   expect((await status()).stage).toBe('idle')
   await vi.advanceTimersByTimeAsync(2 * minute)
   expect(readBatch).toHaveBeenCalledOnce()
+})
+
+it('withdraws an open private preview when a background check pauses its account', async () => {
+  const test = await privatePreview()
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  test.pause()
+  expect(listener).toHaveBeenCalledWith(test.id)
+  expect((await test.status()).preview).toBeUndefined()
+  expect((await test.status()).grants.read).toBe(false)
+  expect(test.save).not.toHaveBeenCalled()
+  unsubscribe()
 })
