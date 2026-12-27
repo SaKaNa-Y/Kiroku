@@ -68,6 +68,8 @@ async function setup(reference = false) {
   }
   const files = new Map<string, string | null>([['app', null]])
   const preflight = vi.fn()
+  const acquired = vi.fn()
+  const released = vi.fn()
   const save = vi.fn()
   vi.mocked(gitSnapshotStore).mockImplementation((host) => ({
     load: async () => ({
@@ -82,7 +84,14 @@ async function setup(reference = false) {
       preflight()
       const commit = (await host.access()).commit && changes.length ? 'status' : undefined
       if (changes.length) await host.beforeWrite?.()
-      if (changes.length) await host.apply('base', commit, changes, 'refs/heads/main', verified)
+      if (changes.length) {
+        acquired()
+        try {
+          await host.apply('base', commit, changes, 'refs/heads/main', verified)
+        } finally {
+          released()
+        }
+      }
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
       await host.complete(changes, verified, commit)
@@ -215,6 +224,8 @@ async function setup(reference = false) {
     inventory,
     files,
     preflight,
+    acquired,
+    released,
     retry: () => sync.request(active, { viewId, action: 'retry' }),
     configure,
     status,
@@ -338,23 +349,27 @@ it('suspends in-flight and scheduled reads even if the binding remains after dis
   expect(save).not.toHaveBeenCalled()
 })
 
-it('retries a scheduled save offline without adding manual references', async () => {
-  const { readBatch, preflight, decide, retry, status, files } = await setup(true)
-  preflight.mockImplementationOnce(() => {
-    throw new Error('conflict')
-  })
-  await vi.advanceTimersByTimeAsync(15 * minute)
-  await decide('confirm')
-  expect((await status()).stage).toBe('blocked')
-  expect(files.get('app')).toBeNull()
-  readBatch.mockRejectedValue(new Error('offline'))
-  await retry()
-  await vi.advanceTimersByTimeAsync(0)
-  await decide('confirm')
-  expect(readBatch).toHaveBeenCalledOnce()
-  expect(files.get('app')).toContain(url)
-  expect((await status()).latestManual).toBeUndefined()
-})
+it.each([false, true])(
+  'retries a scheduled save offline (change interval: %s)',
+  async (changeInterval) => {
+    const { configure, readBatch, preflight, decide, retry, status, files } = await setup(true)
+    preflight.mockImplementationOnce(() => {
+      throw new Error('conflict')
+    })
+    await vi.advanceTimersByTimeAsync(15 * minute)
+    await decide('confirm')
+    expect((await status()).stage).toBe('blocked')
+    expect(files.get('app')).toBeNull()
+    if (changeInterval) await configure('5')
+    readBatch.mockRejectedValue(new Error('offline'))
+    await retry()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('confirm')
+    expect(readBatch).toHaveBeenCalledOnce()
+    expect(files.get('app')).toContain(url)
+    expect((await status()).latestManual).toBeUndefined()
+  },
+)
 
 it('keeps manual issue lookups on retry after a provider deadline', async () => {
   const { start, readBatch } = await setup(true)
@@ -944,6 +959,25 @@ async function privatePreview() {
   test.save.mockClear()
   return { ...test, scope, original, grants }
 }
+
+it('checks a changed push URL remotely only after releasing the writer', async () => {
+  const { scope, acquired, released, decide, status, save } = await privatePreview()
+  const lookupMirror = vi.fn()
+  acquired.mockImplementationOnce(() => {
+    scope.mockImplementation(async (_, lookup) => {
+      if (lookup) lookupMirror()
+      return { key: 'mirror', destination: lookup ? 'public' : 'unknown', proof: undefined }
+    })
+  })
+  await decide('confirm')
+  expect(released).toHaveBeenCalledBefore(lookupMirror)
+  expect(lookupMirror).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+  expect(await status()).toMatchObject({
+    problems: [{ reason: 'exposure' }],
+    grants: { privateSources: [], write: false },
+  })
+})
 
 it('retires private grants even if a public mirror disappears before retry', async () => {
   const { scope, original, decide, retry, status, files } = await privatePreview()

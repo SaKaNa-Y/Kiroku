@@ -16,6 +16,9 @@ type Access = Pick<
 }
 
 export interface GitHost {
+  /** The caller can stop waiting before mutation. Authorization remains mandatory throughout. */
+  caller?: AbortSignal
+  waitMs?: number
   root: string
   sourceId: string
   // Change the scope when a grant, account, working copy or destination changes.
@@ -160,10 +163,16 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
           before: originals.get(change.path) ?? null,
         }))
         await verify(false)
+        host.caller?.throwIfAborted()
         await host.apply(base.head, commit, outputs, base.branch, verified)
       }
       await host.beforeWrite?.()
       const commit = await commitSnapshots({
+        authorize: async () => {
+          await check(revision)
+        },
+        waitMs: host.waitMs,
+        caller: host.caller,
         root: host.root,
         base,
         changes: planned,

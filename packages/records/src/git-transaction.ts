@@ -1,3 +1,4 @@
+import { acquireSyncLock } from '#src/sync-lock'
 import { execFile } from 'node:child_process'
 import {
   copyFile,
@@ -107,7 +108,17 @@ export async function repository(root: string, mode: 'read' | 'write' = 'write')
   return { head, branch }
 }
 
+export class SyncBusyError extends Error {
+  constructor() {
+    super('sync-busy')
+  }
+}
+
+export class SyncBaseChanged extends Error {}
 interface Batch {
+  authorize?(): Promise<void>
+  waitMs?: number
+  caller?: AbortSignal
   root: string
   base: { head: string; branch: string }
   changes: readonly BatchChange[]
@@ -119,7 +130,28 @@ interface Batch {
   verify(): Promise<void>
 }
 
-export async function commitSnapshots({
+export async function commitSnapshots(batch: Batch) {
+  if (!batch.changes.length) return
+  const { root, signal, caller, waitMs } = batch
+  const release = await acquireSyncLock(root, 'write', {
+    waitMs,
+    signal: caller && signal ? AbortSignal.any([caller, signal]) : (caller ?? signal),
+  })
+  if (!release) throw new SyncBusyError()
+  try {
+    caller?.throwIfAborted()
+    signal?.throwIfAborted()
+    await batch.authorize?.()
+    caller?.throwIfAborted()
+    signal?.throwIfAborted()
+    return await writeSnapshots(batch)
+  } finally {
+    await release()
+  }
+}
+
+async function writeSnapshots({
+  caller,
   root,
   base,
   changes,
@@ -129,14 +161,15 @@ export async function commitSnapshots({
   signal,
   commit: shouldCommit = true,
 }: Batch) {
-  if (!changes.length) return
   const git = recordsGit(root)
   async function checkBase() {
     const current = await repository(root)
     if (base.head !== current.head || base.branch !== current.branch)
       throw new Error('The Records branch changed.')
   }
-  await checkBase()
+  const live = await repository(root)
+  if (base.head !== live.head || base.branch !== live.branch)
+    throw new SyncBaseChanged('The Records branch changed.')
   const directory = join(root, '.git')
   const index = join(directory, 'index')
   if (!(await lstat(index)).isFile()) throw new Error('Check the Git index.')
@@ -227,6 +260,7 @@ export async function commitSnapshots({
     }
     if (!shouldCommit) {
       await checkBase()
+      caller?.throwIfAborted()
       await prepare(undefined, originals)
       await verify()
       await checkBase()
@@ -253,6 +287,7 @@ export async function commitSnapshots({
       .trim()
     await writeFile(lock, await readFile(nextIndex))
     await checkBase()
+    caller?.throwIfAborted()
     await prepare(commit, originals)
     await checkBase()
     if (!(await readFile(index)).equals(original)) throw new Error('The Git index changed.')
