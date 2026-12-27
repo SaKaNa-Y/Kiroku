@@ -14,6 +14,7 @@ export function observeSync(
   let reading = false
   let dirty = false
   let mutating = false
+  let commandVersion = 0
 
   async function read() {
     if (closed) return
@@ -24,6 +25,7 @@ export function observeSync(
     reading = true
     do {
       dirty = false
+      const version = commandVersion
       void client.invalidateQueries({ queryKey, exact: true })
       const state = await client
         .fetchQuery({
@@ -38,8 +40,8 @@ export function observeSync(
           },
         })
         .catch(() => undefined)
-      // A notification during the read can supersede even the first reply.
-      if (!closed && !mutating && (!dirty || !state)) publish(state, 'status')
+      // Hide a denied read immediately unless a newer command superseded it.
+      if (!closed && version === commandVersion && (!dirty || !state)) publish(state, 'status')
     } while (!closed && !mutating && dirty)
     reading = false
   }
@@ -54,6 +56,7 @@ export function observeSync(
     async request(input: SyncRequest) {
       if (closed || mutating || input.viewId !== viewId) return
       mutating = true
+      commandVersion++
       if (reading) dirty = true
       try {
         const result = await api.sync(input).catch(() => undefined)

@@ -20,8 +20,9 @@ const success = { status: 'ok', data: state } as const
 const denied = { status: 'error', error: { code: 'ACCESS_DENIED' } } as const
 
 function heldRead() {
-  let resolve!: (result: typeof success) => void
-  const promise = new Promise<typeof success>((done) => {
+  type Result = Awaited<ReturnType<DesktopBridge['sync']>>
+  let resolve!: (result: Result) => void
+  const promise = new Promise<Result>((done) => {
     resolve = done
   })
   return { promise, resolve }
@@ -67,12 +68,11 @@ it('hides a cached preview on denial and reads again for a new account', async (
   })
   const old = observeSync(api, 'one', publish)
   await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce())
-  api.sync.mockResolvedValueOnce(denied)
+  const held = heldRead()
+  api.sync.mockResolvedValueOnce(denied).mockReturnValueOnce(held.promise)
+  notify()
   notify()
   await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith(undefined, 'status'))
-  const held = heldRead()
-  api.sync.mockReturnValueOnce(held.promise)
-  notify()
   notify()
   old.close()
   const current = observeSync(api, 'one', publish)
@@ -80,6 +80,25 @@ it('hides a cached preview on denial and reads again for a new account', async (
   await vi.waitFor(() => expect(publish).toHaveBeenLastCalledWith(state, 'status'))
   expect(api.sync).toHaveBeenCalledTimes(4)
   expect(publish).toHaveBeenCalledTimes(3)
+  current.close()
+})
+
+it('ignores an earlier status failure after a successful command and reads again', async () => {
+  const { api } = fixture()
+  const publish = vi.fn()
+  const current = observeSync(api, 'one', publish)
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce())
+  const held = heldRead()
+  api.sync.mockReturnValueOnce(held.promise)
+  const reading = current.read()
+  await current.request({ action: 'start', viewId: 'one' })
+  held.resolve(denied)
+  await reading
+  expect(publish.mock.calls).toEqual([
+    [state, 'status'],
+    [state, 'start'],
+    [state, 'status'],
+  ])
   current.close()
 })
 
