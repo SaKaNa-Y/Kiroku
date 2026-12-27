@@ -1,4 +1,4 @@
-import { targetResolver } from '@kiroku/github-sync'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import { collectTargets } from '@kiroku/records/targets'
 import { readSnapshot } from '@kiroku/records/sync'
 import type { ActiveCollection } from './collection'
@@ -22,17 +22,7 @@ export async function savedStatus(active: ActiveCollection, projectId: string, r
     )
       return []
     const repo = ref.repo.owner + '/' + ref.repo.name
-    const url = (
-      'https://' +
-      ref.instance +
-      '/' +
-      repo +
-      '/' +
-      (ref.kind === 'issue' ? 'issues' : 'pull') +
-      '/' +
-      ref.number
-    ).toLowerCase()
-    const entry = snapshot.targets.get(url)
+    const entry = snapshot.targets.get(targetUrl(ref))
     return entry
       ? [
           {

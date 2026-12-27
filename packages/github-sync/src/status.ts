@@ -1,12 +1,9 @@
 import { statusProvider } from '#src/gh'
+import { targetUrl } from '#src/targets'
 import type { BaseOptions, ForgeResponse } from 'forges'
 import type { RequestProvider, SyncData, SyncError, TargetRef, TargetResult } from '#src/index'
 
 type Outcome = TargetResult & { ref: TargetRef }
-
-function targetUrl({ instance, repo, kind, number }: TargetRef) {
-  return `https://${instance}/${repo.owner}/${repo.name}/${kind === 'issue' ? 'issues' : 'pull'}/${number}`
-}
 
 function statusQuery(targets: readonly TargetRef[]) {
   // resource(url:) can miss a mixed-case repository after target normalization.

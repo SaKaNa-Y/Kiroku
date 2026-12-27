@@ -1,5 +1,5 @@
-import type { SyncData, SyncResult } from '@kiroku/github-sync'
-import { targetUrl, validEntry, type SnapshotEntry } from '#src/snapshot'
+import { targetUrl, type SyncData, type SyncResult } from '@kiroku/github-sync'
+import { validEntry, type SnapshotEntry } from '#src/snapshot'
 
 export type Visibility = NonNullable<SyncData['visibility']>
 export interface Observation {

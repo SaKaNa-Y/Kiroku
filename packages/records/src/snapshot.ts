@@ -1,4 +1,4 @@
-import { targetResolver, type TargetRef } from '@kiroku/github-sync'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import { visit } from 'jsonc-parser'
 
 export type SnapshotEntry = {
@@ -15,11 +15,6 @@ type Snapshot =
   | { kind: 'damaged' | 'unsupported' }
 
 const resolve = targetResolver()
-
-export function targetUrl({ instance, repo, kind, number }: TargetRef): string {
-  const path = kind === 'issue' ? 'issues' : 'pull'
-  return `https://${instance}/${repo.owner}/${repo.name}/${path}/${number}`.toLowerCase()
-}
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
