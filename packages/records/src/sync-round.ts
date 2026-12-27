@@ -31,7 +31,11 @@ export type RoundResult = Awaited<ReturnType<typeof runSync>>
 
 /** Run one authorized round without a timer. The host owns grants and journals each write. */
 export async function runSync(options: RoundOptions) {
-  const { host, cache, signal, archive, store = gitSnapshotStore } = options
+  const { host, cache, archive, store = gitSnapshotStore } = options
+  const signal =
+    host.caller && options.signal
+      ? AbortSignal.any([host.caller, options.signal])
+      : (host.caller ?? options.signal)
   const commits: SyncCommit[] = []
   const record = (type: SyncCommit['type'], sha: string) => {
     const commit = { type, sha }
@@ -43,9 +47,17 @@ export async function runSync(options: RoundOptions) {
     signal?.throwIfAborted()
     const result = await syncSnapshots({
       ...options,
+      signal,
       store: store({
-        ...host,
+        root: host.root,
+        sourceId: host.sourceId,
+        waitMs: host.waitMs,
         caller: signal,
+        signal: host.signal,
+        access: () => host.access(),
+        check: (...args) => host.check(...args),
+        beforeWrite: host.beforeWrite?.bind(host),
+        apply: (...args) => host.apply(...args),
         async complete(changes, verified, sha) {
           if (sha) record('status', sha)
           await host.complete(changes, verified, sha)
