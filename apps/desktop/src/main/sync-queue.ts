@@ -1,79 +1,152 @@
-import { DatabaseSync } from 'node:sqlite'
+import { validProjectPath } from '@kiroku/records'
+import { validEntry, type SnapshotEntry } from '@kiroku/records/sync'
+import { SQLiteSyncStorage } from '@kiroku/records/sync/sqlite'
+import * as z from 'zod/mini'
 import { join } from 'node:path'
 import { syncGrants, type SyncState } from '../shared/sync'
-import type { SnapshotChange, SnapshotEntry } from '@kiroku/records/sync'
 
-export interface SavedSession {
-  connection: string
-  identity: string
-  account: string
-  path: string
-  sourceId: string
-  destinationKey?: string
-  proof?: string
-  wasPrivate?: boolean
-  state: SyncState
-  confirmed: boolean
-  generation: string
-  observations: Record<
-    string,
-    {
-      entry: SnapshotEntry
-      visibility: 'private' | 'internal' | 'public'
-      retained?: [string, SnapshotEntry][]
-    }
-  >
-  unsaved?: { baseline: string; results: SavedSession['observations'] }
-  archivePlan?: {
-    id: string
-    plan: import('@kiroku/records/archive').ArchivePlan
-    commit: string
-    branch: string
-  }
-  archiveDue?: { branch: string; revision: string; targets: string[] }
-  pending?: {
-    id?: string
-    publicResults?: SavedSession['observations']
-    head: string
-    branch: string
-    commit?: string
-    changes: readonly SnapshotChange[]
-  }
-  next?: number
-  attempts: number
-  manual: boolean
-}
+const count = z.int().check(z.minimum(0))
+const path = z.string().check(z.refine(validProjectPath))
+const summary = z.object({
+  at: count,
+  checked: count,
+  changed: count,
+  commit: z.optional(z.string()),
+  archiveCommit: z.optional(z.string()),
+})
+// Previews and display-only fields are rebuilt by the active session.
+const state: z.ZodMiniType<SyncState> = z.object({
+  folder: z.string(),
+  stage: z.enum(['idle', 'checking', 'saving', 'preview', 'blocked', 'failed', 'waiting']),
+  grants: syncGrants,
+  pending: count,
+  checked: z.optional(count),
+  retryAt: z.optional(count),
+  latestManual: z.optional(summary),
+  latestChange: z.optional(summary),
+  destination: z.optional(z.enum(['public', 'private', 'no-remote', 'unknown'])),
+  problems: z.optional(
+    z.array(
+      z.object({
+        reason: z.string(),
+        url: z.optional(z.string()),
+        projectId: z.optional(z.string()),
+      }),
+    ),
+  ),
+  exposure: z.optional(
+    z.nullable(z.object({ files: count, history: count, paths: z.array(z.string()) })),
+  ),
+  archiveResult: z.optional(z.enum(['noArchive', 'needMerge'])),
+  archiveNotes: z.optional(
+    z.array(
+      z.object({
+        path: z.string(),
+        reason: z.enum(['revision', 'cases', 'snapshot']),
+        cases: z.optional(z.array(z.string())),
+      }),
+    ),
+  ),
+})
 
-// Keep the queue out of the disposable reader cache and out of Records.
-export class SyncQueue {
-  private db?: DatabaseSync
-  constructor(private readonly profile: string) {}
-  private open() {
-    if (this.db) return this.db
-    const db = new DatabaseSync(join(this.profile, 'sync.sqlite'), { allowExtension: false })
-    db.exec(
-      'CREATE TABLE IF NOT EXISTS sessions (connection TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT',
-    )
-    this.db = db
-    return db
+// Snapshot validation needs the URL key, including for each project's retained entry.
+const entry = z.custom<SnapshotEntry>()
+const observations = z
+  .record(
+    z.string(),
+    z.object({
+      entry,
+      visibility: z.enum(['public', 'private', 'internal']),
+      retained: z.optional(z.array(z.tuple([z.string(), entry]))),
+    }),
+  )
+  .check(
+    z.refine((values) =>
+      Object.entries(values).every(
+        ([url, value]) =>
+          validEntry(url, value.entry) &&
+          (!value.retained || value.retained.every(([, item]) => validEntry(url, item))),
+      ),
+    ),
+  )
+const archivePlan = z.object({
+  id: z.string(),
+  commit: z.string(),
+  branch: z.string(),
+  plan: z.object({
+    sourceId: z.string(),
+    revision: z.string(),
+    moves: z.array(
+      z.object({
+        from: path,
+        to: path,
+        uuid: z.string(),
+        kind: z.enum(['finding', 'improvement', 'exploration']),
+        outcome: z.literal('resolved'),
+        reason: z.string(),
+        on: z.string(),
+      }),
+    ),
+    changes: z.array(z.object({ path, before: z.nullable(z.string()), after: z.string() })),
+  }),
+})
+const session = z.object({
+  connection: z.string(),
+  path: z.string(),
+  identity: z.string(),
+  account: z.string(),
+  sourceId: z.string(),
+  generation: z.string(),
+  destinationKey: z.optional(z.string()),
+  proof: z.optional(z.string()),
+  wasPrivate: z.optional(z.boolean()),
+  attempts: count,
+  manual: z.boolean(),
+  confirmed: z.boolean(),
+  next: z.optional(count),
+  state,
+  observations,
+  unsaved: z.optional(z.object({ baseline: z.string(), results: observations })),
+  archiveDue: z.optional(
+    z.object({ branch: z.string(), revision: z.string(), targets: z.array(z.string()) }),
+  ),
+  archivePlan: z.optional(archivePlan),
+  pending: z.optional(
+    z.object({
+      id: z.optional(z.string()),
+      publicResults: z.optional(
+        observations.check(
+          z.refine((values) =>
+            Object.values(values).every(
+              (value) => value.visibility === 'public' && value.entry.state === 'merged',
+            ),
+          ),
+        ),
+      ),
+      head: z.string(),
+      branch: z.string(),
+      commit: z.optional(z.string()),
+      changes: z.readonly(
+        z.array(
+          z.object({
+            path,
+            projectId: z.string(),
+            before: z.nullable(z.string()),
+            after: z.nullable(z.string()),
+            targets: z.array(z.string()),
+          }),
+        ),
+      ),
+    }),
+  ),
+})
+export type SavedSession = z.infer<typeof session>
+
+export class SyncQueue extends SQLiteSyncStorage<SavedSession> {
+  constructor(profile: string) {
+    super(join(profile, 'sync.sqlite'), (data) => session.parse(data))
   }
-  all() {
-    return this.open()
-      .prepare('SELECT data FROM sessions')
-      .all()
-      .map((row) => {
-        const saved: SavedSession = JSON.parse(String(row.data))
-        saved.state.grants = syncGrants.parse(saved.state.grants)
-        return saved
-      })
-  }
-  put(saved: SavedSession) {
-    const data = JSON.stringify({ ...saved, state: { ...saved.state, preview: undefined } })
-    this.open()
-      .prepare('INSERT OR REPLACE INTO sessions(connection,data) VALUES (?,?)')
-      .run(saved.connection, data)
-  }
-  remove(connection: string) {
-    this.open().prepare('DELETE FROM sessions WHERE connection=?').run(connection)
+  override put(saved: SavedSession) {
+    super.put({ ...saved, state: { ...saved.state, preview: undefined } })
   }
 }
