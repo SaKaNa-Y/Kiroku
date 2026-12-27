@@ -1,5 +1,5 @@
 import type { ImportDiagnostic, ImportReport, ProjectDeclaration } from '#src/report'
-import { visit } from 'jsonc-parser'
+import { parseVersionedJson } from '#src/versioned-json'
 const excluded = new Set(['', '.', '..', '.git', '.venv', '__pycache__'])
 
 export function validProjectPath(path: string) {
@@ -53,41 +53,16 @@ function repository(value: unknown): value is string {
 function parseJson(text: string, report: ImportReport): unknown {
   const file = 'records.json'
   try {
-    // JSON.parse enforces strict syntax. Its result alone loses repeated keys.
-    const data: unknown = JSON.parse(text)
-    const objects: Set<string>[] = []
-    visit(text, {
-      onObjectBegin() {
-        objects.push(new Set())
-      },
-      onObjectProperty(name, _offset, _length, line) {
-        const keys = objects.at(-1)!
-        if (keys.has(name))
-          throw new ImportFailure(report, { code: 'DUPLICATE_KEY', file, line: line + 1 })
-        keys.add(name)
-      },
-      onLiteralValue(value, offset, length, line, _column, location) {
-        // JSON.parse rounds some fractional values to the integer 1.
-        if (typeof value !== 'number') return
-        const path = location()
-        if (
-          path.length === 1 &&
-          path[0] === 'schemaVersion' &&
-          !/^-?\d+$/.test(text.slice(offset, offset + length))
-        ) {
-          throw new ImportFailure(report, {
+    return parseVersionedJson(text, (reason, line) =>
+      reason === 'duplicate-key'
+        ? new ImportFailure(report, { code: 'DUPLICATE_KEY', file, line })
+        : new ImportFailure(report, {
             code: 'INVALID_DECLARATION',
             file,
             field: 'schemaVersion',
-            line: line + 1,
-          })
-        }
-      },
-      onObjectEnd() {
-        objects.pop()
-      },
-    })
-    return data
+            line,
+          }),
+    )
   } catch (error) {
     if (error instanceof ImportFailure) throw error
     throw new ImportFailure(report, { code: 'INVALID_DECLARATION', file })

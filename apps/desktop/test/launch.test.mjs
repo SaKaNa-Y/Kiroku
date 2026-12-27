@@ -19,7 +19,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { headed, launch as launchApp } from './launch.mjs'
+import { headed, launch as launchApp, openAndRecheck } from './launch.mjs'
 
 test('the built window runs offline in its own profile', { timeout: 90000 }, async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'kiroku-test-'))
@@ -1306,28 +1306,6 @@ async function checkPrintEvidence(page, resize, rows, examples) {
   await resize(920)
 }
 
-// The initial recheck can replace rows and disable the next menu action mid-click.
-async function openAndRecheck(open) {
-  const recheck = await open.evaluateHandle(() => {
-    const state = { done: false }
-    let first
-    const unsubscribe = window.kiroku.onWatchStatus(({ viewId, failed }) => {
-      if (failed) return
-      first ??= viewId
-      if (viewId === first) return
-      unsubscribe()
-      state.done = true
-    })
-    return state
-  })
-  try {
-    await open.click()
-    await open.page().waitForFunction((state) => state.done, recheck)
-  } finally {
-    await recheck.dispose()
-  }
-}
-
 async function checkDuplicateWarnings(page, examples) {
   const rows = page.locator('.rows button').filter({ hasText: 'Duplicate ID' })
   await rows.last().waitFor()
@@ -1817,7 +1795,7 @@ test('restores a visit but follows an explicit citation again from its heading',
   const button = (name) => page.getByRole('button', { name, exact: true })
   await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
   await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
-  await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+  await openAndRecheck(button('Open Existing Collection'))
   const row = (number) => page.locator('.rows button[aria-current]').filter({ hasText: number })
   const article = page.locator('article[data-find-record]')
   const replay = article.locator('.prose button').filter({ hasText: 'booking replay' }).last()

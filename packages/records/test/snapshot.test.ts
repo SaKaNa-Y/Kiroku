@@ -68,6 +68,8 @@ test('reject malformed snapshots without returning partial results', () => {
     '{"schemaVersion":1,"targets":[]}',
     '{"schemaVersion":1,"targets":{},}',
     '{"schemaVersion":1,"targets":{},"other":0}',
+    '{"schemaVersion":-1,"targets":{}}',
+    '{"schemaVersion":1e0,"targets":{}}',
     '{"schemaVersion":1.00000000000000001,"targets":{}}',
     '{"schemaVersion":2,"schemaVersion":1,"targets":{}}',
     `{"schemaVersion":1,"targets":{"${issue}":${entry},"${issue}":${entry}}}`,

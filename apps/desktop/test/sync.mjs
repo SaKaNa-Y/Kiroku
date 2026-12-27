@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
+import { openAndRecheck } from './launch.mjs'
 
 const target = 'https://github.com/example/calendar/pull/1'
 
@@ -142,7 +143,7 @@ export function registerSync(fixture) {
         await page.locator('.gh-confirm').click()
         await page.locator('.gh-signout').waitFor()
         await page.keyboard.press('Escape')
-        await button('Open Existing Collection').click()
+        await openAndRecheck(button('Open Existing Collection'))
         await button('Sync activity').click()
         assert.deepEqual(
           await page.evaluate(() =>
