@@ -121,7 +121,10 @@ function reportLimit({ wait }: { wait: number }): never {
 // Keep the budget scoped to this request, including concurrent client calls.
 const budget = new AsyncLocalStorage<{ resetAt?: Date }>()
 export const recordsLimits = {
-  onRetry: reportLimit,
+  onRetry(event: { wait: number }) {
+    // The same provider also serves standalone calls, which retain forges' retry.
+    if (budget.getStore()) reportLimit(event)
+  },
   onRateLimit({ rateLimit }: { rateLimit: { remaining?: number; resetAt?: Date } }) {
     const current = budget.getStore()
     if (current) current.resetAt = rateLimit.remaining === 0 ? rateLimit.resetAt : undefined
@@ -149,16 +152,20 @@ async function verify(
 ): Promise<Account> {
   signal?.throwIfAborted()
   const probe = github({
+    ...recordsLimits,
     baseUrl,
     readOnly: true,
     auth: { type: 'token', token },
-    onRetry: desktop ? reportLimit : undefined,
   })
-  const { data, headers } = await probe.request<unknown>('GET', '/user', {
-    signal: desktop
-      ? AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])])
-      : undefined,
-  })
+  const request = () =>
+    probe.request<unknown>('GET', '/user', {
+      signal: desktop
+        ? AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])])
+        : undefined,
+    })
+  // Keep the REST budget of a lazy identity check separate from the status query.
+  const { data, headers } =
+    desktop || budget.getStore() ? await withRecordsLimits(request) : await request()
   if (!data || typeof data !== 'object' || !('id' in data) || !('login' in data))
     throw unauthorized()
   const { id, login } = data
@@ -301,7 +308,7 @@ function cliClient(
   // Pin the exact credential across transport retries, even when another read refreshes it.
   const active = new AsyncLocalStorage<Credential>()
   const forge = github({
-    ...(mode === 'desktop' ? recordsLimits : {}),
+    ...recordsLimits,
     baseUrl,
     readOnly: true,
     auth: {

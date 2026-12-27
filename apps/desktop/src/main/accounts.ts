@@ -69,6 +69,7 @@ export class Accounts {
     { remaining: number; cost: number; resetAt: number; observedAt: number }
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
+  private readonly destinationLimits = new WeakMap<Verified, number>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -365,7 +366,12 @@ export class Accounts {
     const client = this.clients.get(row.info.id)
     if (!client || client.isPaused() || !this.rows.includes(row)) return
     signal?.throwIfAborted()
-    const result = await repositoryVisibility(client.provider, repo, signal).catch(() => undefined)
+    // All push destinations share the account's REST budget, separate from GraphQL.
+    const deadline = () => Math.max(row.info.retryAt ?? 0, this.destinationLimits.get(client) ?? 0)
+    if (deadline() > Date.now()) return
+    const result = await repositoryVisibility(client.provider, repo, signal, (retryAt) => {
+      this.destinationLimits.set(client, Math.max(deadline(), retryAt))
+    }).catch(() => undefined)
     return this.exclusive(async () => {
       if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
       if (!client.isPaused()) return result
