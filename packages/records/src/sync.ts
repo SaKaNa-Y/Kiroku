@@ -142,21 +142,19 @@ function projectsOf(
         includeArchives,
       )
     const all = select(true)
-    const active = select(false)
+    const active = records.some((r) => r.directory === 'archive') ? select(false) : all
+    const selected = new Set(
+      active.targets.filter((t) => !background || t.waits.length > 0).map((t) => targetUrl(t.ref)),
+    )
+    const retained = new Set(all.targets.map((t) => targetUrl(t.ref)))
     const uncertain =
       all.unresolved.length > 0 ||
       records.some((r) => r.diagnostics.length) ||
       state.report.diagnostics.some((d) => !d.projectId || d.projectId === projectId)
     if (rebuild !== undefined) {
       problems.push({ projectId, reason: 'history-may-be-lost' })
-      const selected = new Set(
-        active.targets
-          .filter((t) => !background || t.waits.length > 0)
-          .map((t) => targetUrl(t.ref)),
-      )
-      for (const { ref } of all.targets)
-        if (!selected.has(targetUrl(ref)))
-          problems.push({ projectId, url: targetUrl(ref), reason: 'archive-only' })
+      for (const url of retained)
+        if (!selected.has(url)) problems.push({ projectId, url, reason: 'archive-only' })
     }
     if (uncertain) problems.push({ projectId, reason: 'cleanup-paused' })
     return [
@@ -166,12 +164,8 @@ function projectsOf(
         path: path + '/' + snapshotName,
         uncertain,
         entries: file.targets,
-        active: new Set(
-          active.targets
-            .filter((t) => !background || t.waits.length > 0)
-            .map((t) => targetUrl(t.ref)),
-        ),
-        retained: new Set(all.targets.map((t) => targetUrl(t.ref))),
+        active: selected,
+        retained,
       },
     ]
   })
