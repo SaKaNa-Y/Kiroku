@@ -40,6 +40,12 @@ export async function runSync(options: RoundOptions) {
       ? AbortSignal.any([host.caller, options.signal])
       : (host.caller ?? options.signal)
   let retryAt: number | undefined
+  // A busy writer or a changed snapshot can hide errors from the preceding reads.
+  const readFailures = new Set<string>()
+  const withReadFailures = (problems: readonly { reason: string }[]) => [
+    ...problems,
+    ...Array.from(readFailures, (reason) => ({ reason })),
+  ]
   const guidance = (problems: readonly { reason: string }[]) =>
     planNextSync(problems, {
       attempts: options.attempts ?? 0,
@@ -62,9 +68,11 @@ export async function runSync(options: RoundOptions) {
       client: {
         async fetch(targets, request) {
           const results = await options.client.fetch(targets, request)
-          for (const item of results)
-            if (!item.ok && item.error.retryAt)
-              retryAt = Math.max(retryAt ?? 0, item.error.retryAt.getTime())
+          for (const item of results) {
+            if (item.ok) continue
+            readFailures.add(item.error.code)
+            if (item.error.retryAt) retryAt = Math.max(retryAt ?? 0, item.error.retryAt.getTime())
+          }
           return results
         },
       },
@@ -100,7 +108,9 @@ export async function runSync(options: RoundOptions) {
         },
       },
     })
-    if (result.status === 'blocked' || result.status === 'stale')
+    if (result.status === 'stale')
+      return { ...result, commits, retry: guidance(withReadFailures(result.problems)), retryAt }
+    if (result.status === 'blocked')
       return { ...result, commits, retry: guidance(result.problems), retryAt }
     cache?.write(undefined)
     if (result.status === 'cancelled') return { ...cancelled(), problems: result.problems }
@@ -111,14 +121,17 @@ export async function runSync(options: RoundOptions) {
     }
     return { ...result, commits, retry: guidance(result.problems), retryAt }
   } catch (error) {
-    if (error instanceof SyncBusyError)
+    if (error instanceof SyncBusyError) {
+      const problems = withReadFailures([{ reason: 'sync-busy' }])
       return {
         status: 'busy',
         retryable: true,
-        retry: guidance([{ reason: 'sync-busy' }]),
+        retry: guidance(problems),
+        retryAt,
         commits,
-        problems: [{ reason: 'sync-busy' }],
+        problems,
       } as const
+    }
     if (
       signal?.aborted &&
       (error === signal.reason ||

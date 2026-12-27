@@ -16,13 +16,14 @@ import {
   journalWrites,
   reconcileWrite,
   acquireSyncLock,
+  planNextSync,
   runSync,
   syncSnapshots,
   type JournalEntry,
   type SnapshotPreview,
 } from '@kiroku/records/sync'
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, distinctTargets = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-round-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args: string[]) =>
@@ -35,7 +36,7 @@ async function fixture(t: TestContext) {
   git('config', 'user.name', 'Calendar')
   git('config', 'user.email', 'calendar@example.test')
   const write = (path: string, text: string) => writeFile(join(root, path), text)
-  const url = 'https://github.com/example/calendar/pull/1'
+  const pull = 'https://github.com/example/calendar/pull/'
   await write(
     'records.json',
     JSON.stringify({
@@ -46,6 +47,7 @@ async function fixture(t: TestContext) {
     }),
   )
   for (const [index, role] of ['fix', 'reference', 'reproduction'].entries()) {
+    const url = pull + (distinctTargets ? index + 1 : 1)
     const dir = 'calendar/findings/00' + (index + 1) + '-cost'
     await mkdir(join(root, dir), { recursive: true })
     await write(
@@ -79,7 +81,7 @@ async function fixture(t: TestContext) {
                 visibility: 'PUBLIC',
                 target: {
                   __typename: 'PullRequest',
-                  url,
+                  url: pull + 1,
                   number: 1,
                   state: 'MERGED',
                   title: 'Cost',
@@ -438,12 +440,86 @@ test('a manual preview never waits behind a writer and a busy save leaves HEAD i
   try {
     const result = await runSync(options)
     assert.equal(result.status, 'busy')
+    assert.deepEqual(result.problems, [{ reason: 'sync-busy' }])
+    assert.equal(result.retry?.retryAt, undefined)
     assert.equal(previews, 1)
     assert.equal(git('rev-parse', 'HEAD'), head)
   } finally {
     await release()
   }
   assert.equal((await runSync(options)).status, 'saved')
+})
+
+test('a concurrent snapshot change stops the write but keeps timeout guidance', async (t) => {
+  const { host, git, write } = await fixture(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const result = await runSync({
+    host,
+    client: {
+      async fetch([input]) {
+        const file = 'calendar/github-status.json'
+        await write(file, JSON.stringify({ schemaVersion: 1, targets: {} }))
+        git('add', file)
+        git('commit', '-qm', 'advance snapshot', '--', file)
+        return [{ input, ref: null, ok: false, error: { code: 'timeout', message: 'Timeout' } }]
+      },
+    },
+    confirm: async () => assert.fail('Do not save a stale snapshot.'),
+  })
+  assert.equal(result.status, 'stale')
+  assert.deepEqual(result.problems, [{ reason: 'snapshot-changed' }])
+  assert.deepEqual(result.commits, [])
+  assert.deepEqual(result.retry, { attempt: 0, retryAt: 6000, scheduled: false })
+})
+
+test('a busy writer preserves network backoff and the provider deadline', async (t) => {
+  const { host, client, root, git } = await fixture(t, true)
+  const head = git('rev-parse', 'HEAD')
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const release = await acquireSyncLock(root, 'write')
+  assert.ok(release)
+  try {
+    for (const deadline of [3000, 9000]) {
+      const result = await runSync({
+        host: { ...host, waitMs: 0 },
+        client: {
+          async fetch(targets) {
+            assert.equal(targets.length, 3)
+            return [
+              await client.fetch(targets[0]),
+              {
+                input: targets[1],
+                ref: null,
+                ok: false,
+                error: { code: 'timeout', message: 'Timeout' },
+              },
+              {
+                input: targets[2],
+                ref: null,
+                ok: false,
+                error: { code: 'rate_limited', message: 'Limited', retryAt: new Date(deadline) },
+              },
+            ]
+          },
+        },
+        confirm: async () => true,
+      })
+      assert.equal(result.status, 'busy')
+      const expected = Math.max(6000, deadline)
+      assert.deepEqual(result.retry, { attempt: 0, retryAt: expected, scheduled: false })
+      const plan = planNextSync(result.problems, {
+        manual: false,
+        interval: 120000,
+        attempts: 0,
+        retryAt: result.retryAt,
+      })
+      assert.equal(plan.next, expected)
+      assert.equal(plan.attempts, 1)
+      assert.equal(git('rev-parse', 'HEAD'), head)
+    }
+  } finally {
+    await release()
+  }
 })
 
 for (const archive of [true, false])
