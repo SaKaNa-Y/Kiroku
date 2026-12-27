@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { readCollection, type CollectionSource } from '@kiroku/records'
+import { declaration, ImportFailure, readCollection, type CollectionSource } from '@kiroku/records'
 
 // Only the checked-in fictional fixtures use paths as stable identities.
 function example(name: string): CollectionSource {
@@ -70,4 +70,29 @@ test('accept the same records listed in a different order without retrying', asy
   const result = await readCollection(source)
   assert.equal(result.files.size, 8)
   assert.equal(scans, 2)
+})
+
+test('report the first invalid key or version at its source line in records.json', () => {
+  function diagnostic(text: string) {
+    const report = { root: 'selected', diagnostics: [], ignored: [] }
+    assert.throws(() => declaration(text, report), ImportFailure)
+    return report.diagnostics
+  }
+
+  const file = 'records.json'
+  assert.deepEqual(diagnostic('{"nested":{"id":1,\r\n"i\\u0064":2}, "schemaVersion":1.0}'), [
+    { code: 'DUPLICATE_KEY', file, line: 2 },
+  ])
+  assert.deepEqual(diagnostic('{\n"schemaVersion":\n1.00000000000000001}'), [
+    { code: 'INVALID_DECLARATION', file, field: 'schemaVersion', line: 3 },
+  ])
+  assert.deepEqual(diagnostic('{"type":"records","schemaVersion":-1}'), [
+    {
+      code: 'UNSUPPORTED_VERSION',
+      file,
+      field: 'schemaVersion',
+      declaredVersion: -1,
+      supportedVersion: 1,
+    },
+  ])
 })

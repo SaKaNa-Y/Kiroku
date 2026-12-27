@@ -1,5 +1,5 @@
 import { targetResolver, targetUrl } from '@kiroku/github-sync'
-import { visit } from 'jsonc-parser'
+import { parseVersionedJson } from '#src/versioned-json'
 
 export type SnapshotEntry = {
   state: 'open' | 'closed' | 'merged'
@@ -50,43 +50,12 @@ export function validEntry(url: string, value: unknown): value is SnapshotEntry 
   }
 }
 
-// Strict JSON alone loses duplicate keys and can round fractional versions to 1.
-function parseSnapshot(text: string): unknown {
-  const data: unknown = JSON.parse(text)
-  const objects: Set<string>[] = []
-  let valid = true
-  visit(text, {
-    onObjectBegin() {
-      objects.push(new Set())
-    },
-    onObjectProperty(name) {
-      const keys = objects.at(-1)!
-      if (keys.has(name)) valid = false
-      keys.add(name)
-    },
-    onObjectEnd() {
-      objects.pop()
-    },
-    onLiteralValue(value, offset, length, _line, _column, location) {
-      if (typeof value !== 'number') return
-      const path = location()
-      if (
-        path.length === 1 &&
-        path[0] === 'schemaVersion' &&
-        !/^\d+$/.test(text.slice(offset, offset + length))
-      )
-        valid = false
-    },
-  })
-  return valid ? data : null
-}
-
 export function readSnapshot(text: string | null): Snapshot {
   const targets = new Map<string, SnapshotEntry>()
   if (text === null) return { kind: 'valid', targets }
   let data: unknown
   try {
-    data = parseSnapshot(text)
+    data = parseVersionedJson(text)
   } catch {
     return { kind: 'damaged' }
   }
