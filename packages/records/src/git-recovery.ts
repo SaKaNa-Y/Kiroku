@@ -3,6 +3,7 @@ import { validProjectPath } from '#src/declaration'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readCollection } from '#src/collection'
+import { readBlobs } from '#src/git-blobs'
 import { gitSource } from '#src/git-source'
 import { recordsGit, repository } from '#src/git-transaction'
 import type { SnapshotChange } from '#src/sync'
@@ -180,7 +181,7 @@ export async function inspectArchive(
     await checkIndex(root)
   }
   await verify()
-  const hashes = new Map<string, string>()
+  const objects: { path: string; oid: string }[] = []
   for (const row of entries(await git(['ls-tree', '-rz', live.head]))) {
     const [info, path] = row.split('\t')
     if (
@@ -191,12 +192,12 @@ export async function inspectArchive(
     )
       continue
     if (!info.startsWith('100644 blob ') || !validProjectPath(path)) conflict()
-    hashes.set(
-      path,
-      createHash('sha256')
-        .update(await git(['cat-file', 'blob', info.split(' ')[2]]))
-        .digest('hex'),
-    )
+    objects.push({ path, oid: info.split(' ')[2] })
+  }
+  // Updated overviews can take a completed archive past the preparation limit.
+  const hashes = new Map<string, string>()
+  for await (const [{ path }, data] of readBlobs(git, objects)) {
+    hashes.set(path, createHash('sha256').update(data).digest('hex'))
   }
   await check(hashes, applied)
   await verify()

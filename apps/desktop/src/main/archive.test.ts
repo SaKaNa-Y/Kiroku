@@ -133,6 +133,22 @@ it('moves verified evidence with its binary attachment in one separate commit', 
   expect(git('status', '--porcelain')).toBe('AM note')
   expect(await run()).toBeUndefined()
 })
+
+it('checks the original attachment when an archive stops before the move', async () => {
+  const { run, session, journal, write, git } = await setup()
+  journal.mockImplementationOnce(() => {
+    throw new Error('interrupted')
+  })
+  await expect(run()).rejects.toThrow('interrupted')
+  const inspect = () => checkArchive(session, async () => {})
+  expect(await inspect()).toBe(false)
+
+  await write(path + '/proof.png', Buffer.from([0, 254, 31]))
+  await expect(inspect()).rejects.toThrow()
+  expect(git('rev-list', '--count', 'HEAD')).toBe('1')
+  expect(git('show', ':note')).toBe('staged')
+})
+
 it('keeps an untracked edit and the status commit when archive is unsafe', async () => {
   const { run, git, write, journal } = await setup()
   await write(path + '/working.md', 'draft')
@@ -223,14 +239,16 @@ it('requires fresh evidence only while the original record remains active', asyn
   expect(journal).not.toHaveBeenCalled()
 })
 
-it('counts identical attachments at both paths toward the 64 MiB archive limit', async () => {
-  const { run, git, journal, write, dir } = await setup()
-  const used = git('ls-tree', '-r', '--format=%(objectsize)', 'HEAD')
-    .split('\n')
-    .reduce((total, size) => total + Number(size), 0)
+it('counts duplicate attachments toward 64 MiB and recovers a larger archive', async () => {
+  const { run, git, journal, write, dir, session } = await setup()
+  const limit = 64 * 1024 * 1024
+  const treeBytes = () =>
+    git('ls-tree', '-r', '--format=%(objectsize)', 'HEAD')
+      .split('\n')
+      .reduce((total, size) => total + Number(size), 0)
   const proof = await readFile(join(dir, path, 'proof.png'))
   await write(path + '/copy.png', proof)
-  await write(path + '/padding.bin', Buffer.alloc(64 * 1024 * 1024 - used - proof.length))
+  await write(path + '/padding.bin', Buffer.alloc(limit - treeBytes() - proof.length))
   await write(path + '/extra.bin', 'x')
   git('add', '--', path)
   git('commit', '--only', '-qm', 'Exceed the limit by one byte', '--', path)
@@ -241,8 +259,14 @@ it('counts identical attachments at both paths toward the 64 MiB archive limit',
 
   git('rm', '-q', '--', path + '/extra.bin')
   git('commit', '--only', '-qm', 'Fit the archive limit exactly', '--', path)
+  expect(treeBytes()).toBe(limit)
   expect(await run()).toMatchObject({ count: 1 })
   expect(journal).toHaveBeenCalledOnce()
+
+  const archived = git('rev-parse', 'HEAD')
+  expect(treeBytes()).toBeGreaterThan(limit)
+  expect(await checkArchive(session, async () => {})).toBe(true)
+  expect(git('rev-parse', 'HEAD')).toBe(archived)
   for (const file of ['proof.png', 'copy.png'])
     expect(await readFile(join(dir, moved, file))).toEqual(proof)
   expect(git('status', '--porcelain')).toBe('AM note')
