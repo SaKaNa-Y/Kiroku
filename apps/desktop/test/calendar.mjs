@@ -54,7 +54,10 @@ test(
       assert.equal(await page.locator('article').count(), 0)
       await overview.click()
       await resume.filter({ hasText: '004' }).click()
-      await page.locator('.rows [aria-current=true]').filter({ hasText: '004' }).waitFor()
+      await page
+        .locator('article header [data-number]')
+        .filter({ hasText: /^004\b/ })
+        .waitFor()
       await page.waitForFunction(() => window.reconciled)
       await page.locator('.refresh-controls button:enabled').first().waitFor()
       await page.locator('.collection-switch').click()
