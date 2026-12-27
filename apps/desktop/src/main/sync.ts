@@ -28,6 +28,7 @@ import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
 
 type Session = SavedSession & {
+  joinable?: boolean
   remote?: AbortController
   running?: Promise<void>
   controller?: AbortController
@@ -37,6 +38,7 @@ function canArchive(session: Session) {
   const { grants, stage } = session.state
   return (
     stage === 'idle' &&
+    !session.manualRetry &&
     !session.running &&
     session.confirmed &&
     grants.archive === true &&
@@ -69,6 +71,18 @@ function blocked(state: SyncState, reason: string) {
   state.pending = 1
   state.problems = [{ reason }]
 }
+function clearCache(session: Session) {
+  session.unsaved = undefined
+  session.manualRetry = undefined
+  session.pollUnsaved = undefined
+}
+function cacheKey(session: Session) {
+  // Polls cover waits only. A blocked full save can also contain manual references.
+  return !session.manual && session.manualRetry ? 'pollUnsaved' : 'unsaved'
+}
+function scheduleBusy(state: SyncState) {
+  return state.stage === 'blocked' && state.problems?.[0]?.reason === 'schedule-busy'
+}
 function archiveBlocked(state: SyncState, error: unknown) {
   const reason =
     error instanceof Error && error.message === 'archive-unverified'
@@ -90,6 +104,7 @@ function period(session: Session) {
 export class RecordsSync {
   private readonly sessions = new Map<string, Session>()
   private readonly queue: SyncQueue
+  private readonly deadlines = new Map<string, number>()
   private readonly retiring = new Set<Promise<void>>()
   private restored = false
   private closing = false
@@ -172,7 +187,7 @@ export class RecordsSync {
       !s.state.grants.read
     )
       return
-    if (s.running) return s.manual && s.controller && !s.pending ? this.due(s) : undefined
+    if (s.running) return s.joinable && !s.pending ? this.due(s) : undefined
     if (s.pending && (s.manual || s.state.stage !== 'waiting')) return
     if (s.state.stage === 'waiting' || s.state.stage === 'idle') return this.due(s)
   }
@@ -184,7 +199,7 @@ export class RecordsSync {
       s.running ||
       !s.state.grants.read ||
       s.archivePlan ||
-      (s.state.retryAt ?? 0) > Date.now()
+      this.providerDeadline(s) > Date.now()
     )
       return { status: 'blocked', commits }
     if (s.pending) {
@@ -208,16 +223,27 @@ export class RecordsSync {
       for (const session of this.queue.all()) {
         if (session.pending || ['checking', 'saving', 'preview'].includes(session.state.stage))
           blocked(session.state, 'conflict')
-        if (session.manual && session.pending) session.next = undefined
         if (session.pending) session.pending.id ??= randomUUID()
-        // Recovery can restore unsaved results. Neither cache grants private access after restart.
-        for (const cache of [session.observations, session.unsaved?.results]) {
+        // Recovery can restore unsaved results. Cached results never grant private access.
+        for (const cache of [
+          session.observations,
+          session.unsaved?.results,
+          session.pollUnsaved?.results,
+        ]) {
           if (!cache) continue
           for (const [url, value] of Object.entries(cache))
             if (value.visibility !== 'public') delete cache[url]
         }
         if (session.archivePlan || session.archiveDue) archiveBlocked(session.state, undefined)
         this.sessions.set(session.connection, session)
+        this.deadlines.set(
+          session.account,
+          Math.max(
+            this.providerDeadline(session),
+            session.accountRetryAt ?? 0,
+            session.state.retryAt ?? 0,
+          ),
+        )
       }
     } catch {
       return
@@ -273,9 +299,20 @@ export class RecordsSync {
         .catch(() => blocked(session.state, 'queue'))
     }
   }
+  private providerDeadline(session: Session) {
+    return this.deadlines.get(session.account) ?? 0
+  }
+  private recordLimit(session: Session, deadline: number) {
+    if (deadline <= this.providerDeadline(session)) return
+    this.deadlines.set(session.account, deadline)
+    // The observing collection can be disconnected before restart. Save the
+    // account limit separately from each collection's retry and polling times.
+    for (const other of this.sessions.values())
+      if (other.account === session.account) this.save(other)
+  }
   // Anchor the allowance to the observation, so polling cannot move the deadline forward.
   private due(session: Session) {
-    const earliest = Math.max(session.next ?? 0, session.state.retryAt ?? 0)
+    const earliest = Math.max(session.next ?? 0, this.providerDeadline(session))
     if (!session.next) return earliest
     let targets = 0
     for (const other of this.sessions.values()) {
@@ -317,7 +354,7 @@ export class RecordsSync {
     session.next = undefined
     session.state = empty(session.path)
     session.observations = {}
-    session.unsaved = undefined
+    clearCache(session)
     session.archiveDue = undefined
     this.save(session)
   }
@@ -332,7 +369,7 @@ export class RecordsSync {
     session.generation = randomUUID()
     session.next = undefined
     session.observations = {}
-    session.unsaved = undefined
+    clearCache(session)
     session.state = empty(session.path)
     session.archiveDue = undefined
     const running = session.running
@@ -352,7 +389,16 @@ export class RecordsSync {
   }
   private save(session: Session) {
     if (this.sessions.get(session.connection) !== session) return
-    const { running: _, decide: __, controller: ___, remote: ____, ...saved } = session
+    const {
+      running: _,
+      decide: __,
+      controller: ___,
+      remote: ____,
+      joinable: _____,
+      ...saved
+    } = session
+    const deadline = this.providerDeadline(session)
+    saved.accountRetryAt = deadline > Date.now() ? deadline : undefined
     this.queue.put(saved)
     this.changed(session.connection)
   }
@@ -474,16 +520,31 @@ export class RecordsSync {
       if (targets.length) this.resumeArchive(session, targets)
       else state.archiveResult = 'needMerge'
     } else if (input.action === 'start' || input.action === 'retry') {
-      if (input.action === 'retry' && state.problems?.some((p) => p.reason === 'schedule-busy')) {
-        if (await this.schedule(session)) {
-          if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
-          state.stage = 'idle'
-          state.pending = 0
-          state.problems = []
-          session.next ??= period(session)
-          this.save(session)
-          this.resumeSession(session)
-        }
+      const takeover = scheduleBusy(state)
+      if (
+        input.action === 'retry' &&
+        !session.running &&
+        state.grants.read &&
+        state.grants.frequency !== 'off'
+      ) {
+        const generation = session.generation
+        const owned = await this.schedule(session)
+        if (
+          !current() ||
+          this.closing ||
+          this.sessions.get(id) !== session ||
+          generation !== session.generation
+        )
+          throw new Error('access-changed')
+        if (!owned) return this.present(active, session, false)
+        session.next ??= period(session)
+      }
+      if (input.action === 'retry' && takeover && !session.running) {
+        state.stage = 'idle'
+        state.pending = 0
+        state.problems = []
+        this.save(session)
+        this.resumeSession(session)
       } else if (!session.running && session.archivePlan && input.action === 'retry')
         this.resumeArchive(session)
       else if (!session.running && session.pending && input.action === 'retry')
@@ -491,9 +552,10 @@ export class RecordsSync {
       else if (
         !session.pending &&
         state.grants.read &&
-        (!state.retryAt || state.retryAt <= Date.now())
+        this.providerDeadline(session) <= Date.now()
       ) {
-        if (input.action === 'retry' && !session.manual && !session.archiveDue) {
+        const fullRetry = session.manualRetry && state.stage !== 'blocked'
+        if (input.action === 'retry' && !session.manual && !fullRetry && !session.archiveDue) {
           if (!session.running) this.start(session, false)
         } else {
           void this.scheduler.request(id, { authorization: session.generation }).catch(() => {})
@@ -552,7 +614,8 @@ export class RecordsSync {
       session.observations = {}
       state.archiveNotes = undefined
     }
-    if (!sameAccess || state.stage === 'preview') session.unsaved = undefined
+    if (!sameAccess) clearCache(session)
+    else if (state.stage === 'preview') session[cacheKey(session)] = undefined
     if (
       state.grants.verifyRemote &&
       !input.grants.verifyRemote &&
@@ -564,12 +627,13 @@ export class RecordsSync {
     const keepWaiting =
       state.stage === 'waiting' &&
       ((state.retryAt ?? 0) > Date.now() || input.grants.frequency !== 'off')
-    if (sameAccess && state.stage === 'blocked') {
+    if (sameAccess && state.stage === 'blocked' && !scheduleBusy(state)) {
       session.next = undefined
     } else if (sameAccess && keepWaiting) {
-      session.next = input.grants.frequency === 'off' ? undefined : (state.retryAt ?? session.next)
+      session.next =
+        input.grants.frequency === 'off' ? undefined : (session.next ?? period(session))
     } else {
-      session.attempts = 0
+      if (!sameAccess) session.attempts = 0
       state.problems = []
       state.preview = undefined
       state.stage = 'idle'
@@ -623,10 +687,25 @@ export class RecordsSync {
         problems: state.problems,
         destination: state.destination,
       }
-    const retryAt = state.stage === 'waiting' && session.next ? this.due(session) : state.retryAt
-    const retryScheduled = state.stage === 'waiting' && !!session.next
+    const manualRetry =
+      state.stage === 'idle' || state.stage === 'waiting' ? session.manualRetry : undefined
+    const retryScheduled =
+      state.stage === 'waiting' && !!session.next && !session.manual && !manualRetry
+    const deadline = this.providerDeadline(session)
+    const retryAt = retryScheduled
+      ? this.due(session)
+      : deadline > Date.now()
+        ? deadline
+        : state.retryAt
     const reminders = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
     const result = structuredClone({ ...state, retryAt, retryScheduled, dismissible, reminders })
+    if (manualRetry) {
+      result.stage = 'waiting'
+      result.pending = 1
+      result.problems = structuredClone(
+        session.manual ? manualRetry : [...manualRetry, ...(state.problems ?? [])],
+      )
+    }
     result.canArchive = canArchive(session)
     // A stale toolbar action or pending recovery must not hide a background warning.
     if (state.exposure !== undefined && !result.problems?.some((p) => p.reason === 'exposure'))
@@ -712,7 +791,7 @@ export class RecordsSync {
           if (state.problems?.[0]?.reason !== 'exposure') blocked(state, 'conflict')
           return
         }
-        if (result === 'retry' && (state.retryAt ?? 0) > Date.now()) {
+        if (result === 'retry' && this.providerDeadline(session) > Date.now()) {
           this.waitForRetry(session)
           return
         }
@@ -730,8 +809,9 @@ export class RecordsSync {
           this.start(session, session.manual)
           return session.running
         }
-        session.observations = { ...session.observations, ...session.unsaved?.results }
-        session.unsaved = undefined
+        const key = cacheKey(session)
+        session.observations = { ...session.observations, ...session[key]?.results }
+        session[key] = undefined
         session.confirmed = true
         if (pending.commit && pending.publicResults && state.grants.archive) {
           Object.assign(session.observations, pending.publicResults)
@@ -751,7 +831,7 @@ export class RecordsSync {
         state.stage = 'idle'
         state.problems = []
         state.pending = 0
-        session.next = period(session)
+        if (!session.manual || !state.retryAt) session.next = period(session)
         if (state.retryAt) this.waitForRetry(session)
         this.save(session)
         if (session.archiveDue) {
@@ -774,7 +854,10 @@ export class RecordsSync {
     state.stage = 'waiting'
     state.pending = 1
     state.problems = [{ reason: 'rate_limited' }]
-    session.next = state.grants.frequency === 'off' || session.manual ? undefined : state.retryAt
+    if (state.grants.frequency === 'off') session.next = undefined
+    else if (session.manual) session.next ??= period(session)
+    else session.next = this.providerDeadline(session)
+    if (session.manual && !session.pending) session.manualRetry = state.problems
   }
   private start(session: Session, manual: boolean, round?: ScheduledRound) {
     if (this.closing || session.archivePlan) return
@@ -783,6 +866,10 @@ export class RecordsSync {
     session.manual = manual
     const previous = session.next
     if (!manual) session.next = undefined
+    else {
+      session.manualRetry = undefined
+      session.pollUnsaved = undefined
+    }
     state.stage = 'checking'
     state.pending = 0
     state.archiveNotes = undefined
@@ -796,8 +883,16 @@ export class RecordsSync {
       return
     }
     session.controller = new AbortController()
+    session.joinable = manual && !!round
     const { check, finish } = this.writeGuard(session, generation)
-    session.running = this.round(session, generation, session.controller.signal, check, previous, round)
+    session.running = this.round(
+      session,
+      generation,
+      session.controller.signal,
+      check,
+      previous,
+      round,
+    )
       .finally(finish)
       .catch((error) => {
         if (session.generation !== generation) return
@@ -813,6 +908,7 @@ export class RecordsSync {
       })
       .finally(() => {
         session.controller = undefined
+        session.joinable = undefined
         session.running = undefined
         session.decide = undefined
         state.preview = undefined
@@ -832,7 +928,7 @@ export class RecordsSync {
     session.state.grants.privateSources = []
     session.state.destination = destination
     session.observations = {}
-    session.unsaved = undefined
+    clearCache(session)
     session.next = undefined
     blocked(session.state, 'access-changed')
     this.save(session)
@@ -949,7 +1045,7 @@ export class RecordsSync {
         session.proof = destination.proof
       state.grants.privateSources = []
       session.observations = {}
-      session.unsaved = undefined
+      clearCache(session)
       session.destinationKey = destination.key
     }
     const checkDestination = async () => {
@@ -1074,6 +1170,7 @@ export class RecordsSync {
       },
     }
     let prior: SnapshotPreview | undefined
+    const key = cacheKey(session)
     const result = await runSync({
       attempts: session.attempts,
       retryDelays: round?.retryDelays,
@@ -1083,10 +1180,10 @@ export class RecordsSync {
       store: gitSnapshotStore,
       host,
       cache: {
-        read: () => session.unsaved,
+        read: () => session[key],
         write: (saved) => {
           if (session.generation !== generation) throw new Error('access-changed')
-          session.unsaved = saved
+          session[key] = saved
           if (saved) this.save(session)
         },
       },
@@ -1103,13 +1200,17 @@ export class RecordsSync {
           await authorize()
           // A preview can be cancelled or interrupted before complete() installs fresh evidence.
           // Retire only the targets we rechecked, including any that lost access.
-          for (const url of targets) delete session.observations[url]
+          for (const url of targets) {
+            delete session.observations[url]
+            if (key === 'pollUnsaved') delete session.unsaved?.results[url]
+          }
           state.checked = (state.checked ?? 0) + values.length
 
           // Persist the provider deadline with the pending write, even if completion is interrupted.
           for (const value of values)
             if (!value.ok && value.error.retryAt)
               state.retryAt = Math.max(state.retryAt ?? 0, value.error.retryAt.getTime())
+          if (state.retryAt) this.recordLimit(session, state.retryAt)
           return values
         },
       },
@@ -1189,7 +1290,9 @@ export class RecordsSync {
     })
     session.attempts = plan.attempts
     session.next = plan.next
-    if (plan.retry?.scheduled || state.retryAt) {
+    if (session.manual && (result.status === 'busy' || state.retryAt))
+      session.manualRetry = state.problems
+    if (plan.retry?.scheduled || state.retryAt || result.status === 'busy') {
       state.stage = 'waiting'
       state.pending = 1
     }
