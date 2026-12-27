@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseRecord } from '@kiroku/records'
 import { importCollection } from './collection'
+import { savedStatus } from './saved-status'
 import { declaration } from '@kiroku/records'
 import * as source from './source'
 import { authorizeRoot, readSourceFile } from './source'
@@ -66,6 +67,25 @@ it('publishes the Calendar report and one file locator per record without sendin
     { stage: 'checking' },
   ])
   expect(await readFile(join(root, 'README.md'), 'utf8')).toBe('ignored marker')
+})
+
+it('finds saved status for a mixed-case delivery link in an archived record', async () => {
+  const root = await copy()
+  const file = join(root, 'calendar/archive/007-last-day/record.md')
+  const text = await readFile(file, 'utf8')
+  const url = 'https://github.com/Example/Calendar/pull/42'
+  await writeFile(file, text.replace('(#calendar-print-build-c)', `(${url}#issuecomment-123)`))
+  const entry = { state: 'open', isDraft: true, observedAt: '2026-05-01T12:00:00Z' }
+  await writeFile(
+    join(root, 'calendar/github-status.json'),
+    JSON.stringify({ schemaVersion: 1, targets: { [url.toLowerCase()]: entry } }),
+  )
+  const active = await open(root)
+  const { projectId, records } = active.inventory.projects[0]
+  const archived = records.find((record) => record.number === '007')!
+  expect(await savedStatus(active, projectId, archived.recordRef)).toEqual([
+    { repo: 'example/calendar', kind: 'pull_request', number: '42', ...entry },
+  ])
 })
 
 it('keeps legacy IDs, the empty project, duplicate numbers and separate file identities', async () => {

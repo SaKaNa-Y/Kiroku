@@ -229,6 +229,30 @@ test('routes Enterprise status reads to the GraphQL endpoint outside the REST ba
   assert.ok(result.ok)
 })
 
+test('keeps the configured host and the original response URL for object references', async () => {
+  for (const instance of ['git.example.org:9443', 'api.github.com', 'api.acme.ghe.com']) {
+    const url = `https://${instance}/Example/Calendar/pull/42`
+    const client = createGitHubSync({
+      provider: {
+        instance,
+        async request() {
+          const data = { t0: { target: { ...open, url } } }
+          return { status: 200, headers: new Headers(), data: { data } }
+        },
+      },
+    })
+    const result = await client.fetch({
+      forge: 'github',
+      instance,
+      repo: { forge: 'github', instance, owner: 'Example', name: 'Calendar' },
+      kind: 'pull_request',
+      number: '42',
+    })
+    assert.ok(result.ok)
+    assert.equal(result.data.url, url)
+  }
+})
+
 test('resolves mixed-case repositories and excludes out-of-range GraphQL integers', async () => {
   const url = pr.replace('calendar', 'Calendar')
   const { client, calls } = fixture({ data: { t0: { target: { ...open, url } } } })

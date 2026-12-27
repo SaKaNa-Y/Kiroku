@@ -1,13 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { targetResolver } from '@kiroku/github-sync'
-import {
-  readSnapshot,
-  serializeSnapshot,
-  targetUrl,
-  validEntry,
-  type SnapshotEntry,
-} from '#src/snapshot'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
+import { readSnapshot, serializeSnapshot, validEntry, type SnapshotEntry } from '#src/snapshot'
 
 const pr = 'https://github.com/example/calendar/pull/8'
 const issue = 'https://github.com/example/calendar/issues/3'

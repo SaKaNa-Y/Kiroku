@@ -1306,22 +1306,26 @@ async function checkPrintEvidence(page, resize, rows, examples) {
   await resize(920)
 }
 
-// The initial recheck replaces DOM nodes and invalidates ambiguous selections.
+// The initial recheck can replace rows and disable the next menu action mid-click.
 async function openAndRecheck(open) {
-  await open.evaluate(
-    (button) =>
-      new Promise((resolve) => {
-        let first
-        const unsubscribe = window.kiroku.onWatchStatus(({ viewId, failed }) => {
-          if (failed) return
-          first ??= viewId
-          if (viewId === first) return
-          unsubscribe()
-          resolve()
-        })
-        button.click()
-      }),
-  )
+  const recheck = await open.evaluateHandle(() => {
+    const state = { done: false }
+    let first
+    const unsubscribe = window.kiroku.onWatchStatus(({ viewId, failed }) => {
+      if (failed) return
+      first ??= viewId
+      if (viewId === first) return
+      unsubscribe()
+      state.done = true
+    })
+    return state
+  })
+  try {
+    await open.click()
+    await open.page().waitForFunction((state) => state.done, recheck)
+  } finally {
+    await recheck.dispose()
+  }
 }
 
 async function checkDuplicateWarnings(page, examples) {
@@ -1428,16 +1432,17 @@ test(
     const page = await app.firstWindow()
     page.setDefaultTimeout(4500)
     const menu = page.locator('.collection-switch')
+    const open = page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ })
     for (const name of ['First', 'Second', 'Third']) {
       if (name !== 'First') await menu.click()
-      await page.getByRole('button', { name: /Open Existing Collection|打开已有集合/ }).click()
+      await openAndRecheck(open)
       await page.getByRole('heading', { name, exact: true }).waitFor()
     }
     const caches = await cacheDirectories(join(home, 'profile'))
     assert.equal(new Set(caches).size, 3)
     await Promise.all(caches.map((path) => waitForCache(path, 0)))
     const select = async (name) =>
-      page.locator('.connection > button').filter({ hasText: name }).click()
+      openAndRecheck(page.locator('.connection > button').filter({ hasText: name }))
     await menu.click()
     await select('First')
     await page.getByRole('heading', { name: 'First', exact: true }).waitFor()

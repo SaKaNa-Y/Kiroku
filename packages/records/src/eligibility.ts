@@ -1,7 +1,7 @@
-import { targetResolver } from '@kiroku/github-sync'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import type { RecordFacts, Result } from '#src/facts'
 import { commitIdentity } from '#src/fields'
-import { targetUrl, validEntry, type SnapshotEntry } from '#src/snapshot'
+import { validEntry, type SnapshotEntry } from '#src/snapshot'
 import { collectTargets } from '#src/targets'
 
 type Phase = 'patch' | 'integrated' | 'release'

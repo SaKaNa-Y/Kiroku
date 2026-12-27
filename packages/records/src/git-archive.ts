@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { targetResolver } from '@kiroku/github-sync'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import { readCollection } from '#src/collection'
 import { planArchive, type ArchiveInput, type ArchivePlan } from '#src/archive-plan'
 import { evaluateRecord } from '#src/eligibility'
 import { gitSource } from '#src/git-source'
 import { commitSnapshots, recordsGit, repository, SyncBaseChanged } from '#src/git-transaction'
 import { validProjectPath } from '#src/declaration'
-import { readSnapshot, targetUrl, type SnapshotEntry } from '#src/snapshot'
+import { readSnapshot, type SnapshotEntry } from '#src/snapshot'
 
 export interface ArchiveHost {
   /** The caller can stop waiting before mutation. Authorization remains mandatory throughout. */

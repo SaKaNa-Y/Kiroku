@@ -63,3 +63,9 @@ export function targetResolver(host = 'github.com') {
     }
   }
 }
+
+/** Format a resolved target for comparisons and saved status keys. */
+export function targetUrl({ instance, repo, kind, number }: TargetRef): string {
+  const path = kind === 'issue' ? 'issues' : 'pull'
+  return `https://${instance}/${repo.owner}/${repo.name}/${path}/${number}`.toLowerCase()
+}

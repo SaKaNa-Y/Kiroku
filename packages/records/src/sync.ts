@@ -1,9 +1,9 @@
 import { SyncBaseChanged } from '#src/git-transaction'
-import { targetResolver, type SyncResult } from '@kiroku/github-sync'
+import { targetResolver, targetUrl, type SyncResult } from '@kiroku/github-sync'
 import { validProjectPath } from '#src/declaration'
 import type { readCollection } from '#src/collection'
 import { collectTargets } from '#src/targets'
-import { readSnapshot, serializeSnapshot, targetUrl, type SnapshotEntry } from '#src/snapshot'
+import { readSnapshot, serializeSnapshot, type SnapshotEntry } from '#src/snapshot'
 import {
   mergeConflict,
   nextEntry,

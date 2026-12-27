@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { targetResolver } from '@kiroku/github-sync'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import type { readCollection } from '#src/collection'
 import { validProjectPath } from '#src/declaration'
-import { readSnapshot, targetUrl, type SnapshotEntry } from '#src/snapshot'
+import { readSnapshot, type SnapshotEntry } from '#src/snapshot'
 import { collectTargets } from '#src/targets'
 
 type Collection = Awaited<ReturnType<typeof readCollection>>
