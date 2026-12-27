@@ -133,6 +133,22 @@ it('moves verified evidence with its binary attachment in one separate commit', 
   expect(git('status', '--porcelain')).toBe('AM note')
   expect(await run()).toBeUndefined()
 })
+
+it('checks the original attachment when an archive stops before the move', async () => {
+  const { run, session, journal, write, git } = await setup()
+  journal.mockImplementationOnce(() => {
+    throw new Error('interrupted')
+  })
+  await expect(run()).rejects.toThrow('interrupted')
+  const inspect = () => checkArchive(session, async () => {})
+  expect(await inspect()).toBe(false)
+
+  await write(path + '/proof.png', Buffer.from([0, 254, 31]))
+  await expect(inspect()).rejects.toThrow()
+  expect(git('rev-list', '--count', 'HEAD')).toBe('1')
+  expect(git('show', ':note')).toBe('staged')
+})
+
 it('keeps an untracked edit and the status commit when archive is unsafe', async () => {
   const { run, git, write, journal } = await setup()
   await write(path + '/working.md', 'draft')
