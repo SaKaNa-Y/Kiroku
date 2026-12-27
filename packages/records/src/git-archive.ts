@@ -3,6 +3,7 @@ import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import { readCollection } from '#src/collection'
 import { planArchive, type ArchiveInput, type ArchivePlan } from '#src/archive-plan'
 import { evaluateRecord } from '#src/eligibility'
+import { readBlobs } from '#src/git-blobs'
 import { gitSource } from '#src/git-source'
 import { commitSnapshots, recordsGit, repository, SyncBaseChanged } from '#src/git-transaction'
 import { validProjectPath } from '#src/declaration'
@@ -147,29 +148,30 @@ async function archiveAttempt(host: ArchiveHost, skipped: ArchiveHost['skipped']
   const files = new Map<string, string | null>()
   const bytes = new Map<string, Buffer>()
   const inputs = new Map<string, string>()
-  let size = 0
+  const objects: { path: string; oid: string; text: boolean }[] = []
   for (const line of decoder.decode(tree).split('\0').filter(Boolean)) {
     const [info, path] = line.split('\t')
     const text =
       /\.(md|markdown)$/i.test(path) ||
       path === 'records.json' ||
       path.endsWith('/github-status.json')
-    if (!text && !paths.some((prefix) => path.startsWith(prefix))) {
-      files.set(path, null)
-      continue
-    }
+    files.set(path, null)
+    if (!text && !paths.some((prefix) => path.startsWith(prefix))) continue
     if (
       !info.startsWith('100644 blob ') ||
       !validProjectPath(path) ||
       line.split('\t').length !== 2
     )
       throw new Error('conflict')
-    const data = await git(['cat-file', 'blob', info.split(' ')[2]])
+    objects.push({ path, oid: info.split(' ')[2], text })
+  }
+  let size = 0
+  for await (const [{ path, text }, data] of readBlobs(git, objects)) {
     size += data.length
     if (size > 64 * 1024 * 1024) throw new Error('conflict')
     bytes.set(path, data)
     inputs.set(path, digest(data))
-    files.set(path, text ? decoder.decode(data) : null)
+    if (text) files.set(path, decoder.decode(data))
   }
   const plan = await planArchive({
     sourceId: host.sourceId,

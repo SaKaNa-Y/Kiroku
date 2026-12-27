@@ -19,6 +19,8 @@ import { validProjectPath } from '#src/declaration'
 export type Change = { path: string; before: string | null; after: string | null }
 type BatchChange = { path: string; before: string | Buffer | null; after: string | Buffer | null }
 
+export const gitOutputLimit = 64 * 1024 * 1024
+
 export function recordsGit(root: string, index?: string) {
   return (args: string[], input?: string | Buffer) =>
     new Promise<Buffer>((resolve, reject) => {
@@ -44,7 +46,7 @@ export function recordsGit(root: string, index?: string) {
         {
           cwd: root,
           encoding: 'buffer',
-          maxBuffer: 64 * 1024 * 1024,
+          maxBuffer: gitOutputLimit,
           timeout: 30000,
           env: {
             PATH: '/usr/bin:/bin',
