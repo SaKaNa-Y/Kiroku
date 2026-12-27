@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseRecord, resolveInventory } from '@kiroku/records'
 import {
@@ -196,6 +197,7 @@ async function setup(reference = false) {
     get sync() {
       return sync
     },
+    database: join(profile, 'sync.sqlite'),
     queue: new SyncQueue(profile),
     archive: () => sync.request(active, { viewId, action: 'archive' }),
     archiveGrants: (archive: boolean, privateSources: string[] = []) =>
@@ -546,6 +548,69 @@ async function interrupt() {
   }
 }
 
+it('restores a pending write after malformed archive and observation rows', async () => {
+  const test = await interrupt()
+  const [saved] = test.queue.all()
+  test.queue.remove(test.id)
+  const db = new DatabaseSync(test.database)
+  const archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+  try {
+    const insert = db.prepare('INSERT INTO sessions(connection, data) VALUES (?, ?)')
+    for (const invalid of [
+      { archiveDue, state: { ...saved.state, stage: 'idle', problems: [{}] } },
+      { archiveDue: { ...archiveDue, targets: null } },
+      {
+        archivePlan: {
+          id: crypto.randomUUID(),
+          commit: 'archive',
+          branch: archiveDue.branch,
+          plan: { sourceId: saved.sourceId, revision: 'status', moves: [{}], changes: [] },
+        },
+      },
+      {
+        observations: {
+          [url]: { visibility: 'public', entry: { state: 'merged', observedAt: 'bad' } },
+        },
+      },
+    ]) {
+      const connection = crypto.randomUUID()
+      insert.run(
+        connection,
+        JSON.stringify({ ...saved, pending: undefined, connection, ...invalid }),
+      )
+    }
+  } finally {
+    db.close()
+  }
+  test.queue.put(saved)
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 } })
+  expect(test.queue.all().map((row) => row.connection)).toEqual([test.id])
+})
+
+it('keeps an unseen pending write when the startup read fails and settings change after unlock', async () => {
+  const test = await interrupt()
+  const [saved] = test.queue.all()
+  const db = new DatabaseSync(test.database)
+  try {
+    db.exec('BEGIN EXCLUSIVE')
+    await test.restart()
+  } finally {
+    db.close()
+  }
+  const state = await test.configure('5')
+  expect(test.queue.all()[0]).toEqual(saved)
+  expect(state).toMatchObject({
+    stage: 'blocked',
+    problems: [{ reason: 'queue' }],
+    grants: { read: false },
+  })
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 } })
+})
+
 it('keeps the manual deadline and the saved result through two restarts', async () => {
   const test = await interrupt()
   vi.mocked(reconcile).mockResolvedValueOnce('completed')
@@ -830,6 +895,54 @@ it('rechecks a pending public merge after a private source change without anothe
   )
   expect(test.queue.all()[0].archiveDue).toBeUndefined()
   expect((await test.status()).latestChange).toMatchObject({ changed: 0, archiveCommit: 'archive' })
+})
+
+it('keeps retained merge evidence and the full move plan across interrupted archive recovery', async () => {
+  const test = await setup()
+  await test.archiveGrants(true)
+  const [row] = test.queue.all()
+  const entry = {
+    state: 'merged' as const,
+    mergedAt: '2026-03-01T12:00:00Z',
+    observedAt: '2026-03-01T12:02:00Z',
+    mergeCommit: 'b'.repeat(40),
+  }
+  row.observations[url] = {
+    entry,
+    visibility: 'public',
+    retained: [['app', { ...entry, observedAt: '2026-03-01T12:01:00Z' }]],
+  }
+  row.destinationKey = 'local'
+  row.archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+  row.archivePlan = {
+    id: crypto.randomUUID(),
+    commit: 'archive',
+    branch: row.archiveDue.branch,
+    plan: {
+      sourceId: row.sourceId,
+      revision: row.archiveDue.revision,
+      moves: [
+        {
+          from: 'app/findings/001-label',
+          to: 'app/archive/001-label',
+          uuid: crypto.randomUUID(),
+          kind: 'finding',
+          outcome: 'resolved',
+          reason: 'The label fits.',
+          on: '2026-03-01',
+        },
+      ],
+      changes: [{ path: 'app/README.md', before: null, after: 'Calendar' }],
+    },
+  }
+  test.queue.put(row)
+  vi.mocked(inspectArchive).mockRejectedValueOnce(new Error('partial move'))
+  await test.restart()
+  expect(test.queue.all()[0]).toMatchObject({
+    observations: row.observations,
+    archiveDue: row.archiveDue,
+    archivePlan: row.archivePlan,
+  })
 })
 
 for (const completed of [true, false]) {

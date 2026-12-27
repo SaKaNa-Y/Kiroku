@@ -68,7 +68,7 @@ function archiveBlocked(state: SyncState, error: unknown) {
       : 'archive-blocked'
   const problems = state.problems?.filter((item) => !item.reason.startsWith('archive-')) ?? []
   blocked(state, reason)
-  state.problems?.push(...problems)
+  state.problems = state.problems?.concat(problems)
 }
 function period(session: Session) {
   const { frequency } = session.state.grants
@@ -80,6 +80,7 @@ export class RecordsSync {
   private readonly sessions = new Map<string, Session>()
   private readonly queue: SyncQueue
   private readonly retiring = new Set<Promise<void>>()
+  private restored = false
   private closing = false
   private timer?: ReturnType<typeof setInterval>
   constructor(
@@ -108,6 +109,7 @@ export class RecordsSync {
     } catch {
       return
     }
+    this.restored = true
     this.resume()
   }
   resume() {
@@ -272,6 +274,12 @@ export class RecordsSync {
     const { view, root } = active
     const id = view.connectionId
     if (this.closing || input.viewId !== view.viewId || !id) throw new Error('access-changed')
+    // A failed startup read may hide a pending write for this connection.
+    if (!this.restored) {
+      const state = empty(root.path)
+      blocked(state, 'queue')
+      return state
+    }
     const account = await this.account()
     if (!current() || this.closing) throw new Error('access-changed')
     let session = this.sessions.get(id)
