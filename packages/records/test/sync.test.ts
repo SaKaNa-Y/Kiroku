@@ -600,8 +600,8 @@ test('keep conflicting evidence across retries when the last reference moves', a
   assert.equal(f.entry('2')?.mergeCommit, sha)
 })
 
-test('background checks follow required merges and leave reference issues for manual sync', async () => {
-  const wait = parseRecord({
+function waitingRecord() {
+  return parseRecord({
     recordRef: crypto.randomUUID(),
     number: '002',
     directory: 'findings',
@@ -613,7 +613,10 @@ test('background checks follow required merges and leave reference issues for ma
       '- **Next action** `after-merge` Check [the fix](' + pr + ').',
     ].join('\n'),
   })
-  const f = fixture([record(issue), wait])
+}
+
+test('background checks follow required merges and leave reference issues for manual sync', async () => {
+  const f = fixture([record(issue), waitingRecord()])
   f.respond(pr, 'OPEN')
   f.respond(issue, 'OPEN')
   await syncSnapshots({ ...f, background: true, confirm: async () => true })
@@ -622,4 +625,28 @@ test('background checks follow required merges and leave reference issues for ma
   f.requests.length = 0
   await f.run()
   assert.deepEqual(f.requests.sort(), [issue, pr].sort())
+})
+
+test('an archived wait cannot turn an active reference into a background request', async () => {
+  const archived = waitingRecord()
+  archived.directory = 'archive'
+  const f = fixture([record(), archived, record(issue, true)])
+  const before = serializeSnapshot(new Map([[issue, { state: 'open', observedAt: date }]]))
+  f.files.set('0', before)
+  f.respond(pr, 'OPEN')
+  await syncSnapshots({ ...f, background: true, confirm: async () => true })
+  assert.deepEqual(f.requests, [])
+  assert.equal(f.files.get('0'), before)
+  await f.run()
+  assert.deepEqual(f.requests, [pr])
+  assert.equal(f.entry('0', issue)?.state, 'open')
+})
+
+test('an unresolved delivery pauses cleanup even without an archive', async () => {
+  const f = fixture([record('https://git.example.org/example/calendar/pull/1')])
+  const before = serializeSnapshot(new Map([[pr, merged]]))
+  f.files.set('0', before)
+  assert.deepEqual((await f.run()).problems, [{ projectId: '0', reason: 'cleanup-paused' }])
+  assert.equal(f.files.get('0'), before)
+  assert.deepEqual(f.requests, [])
 })
