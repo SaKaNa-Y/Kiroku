@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createGitHubSync } from '@kiroku/github-sync'
+import { SQLiteSyncStorage } from '@kiroku/records/sync/sqlite'
 import {
   exposureReport,
   destinationScope,
@@ -13,9 +14,11 @@ import {
 } from '@kiroku/records/git'
 import {
   journalWrites,
+  reconcileWrite,
   acquireSyncLock,
   runSync,
   syncSnapshots,
+  type JournalEntry,
   type SnapshotPreview,
 } from '@kiroku/records/sync'
 
@@ -497,17 +500,90 @@ test('run a round with a class host and preserve its receiver', async (t) => {
   assert.deepEqual(result.commits, [{ type: 'status', sha: git('rev-parse', 'HEAD') }])
 })
 
+test('a journal keeps the original host and its write guard', async (t) => {
+  const { host, client, git, state } = await fixture(t)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const head = git('rev-parse', 'HEAD')
+  class Guarded {
+    #allowed = false
+    allow() {
+      this.#allowed = true
+    }
+    root = host.root
+    sourceId = host.sourceId
+    access = host.access
+    check = host.check
+    apply = host.apply
+    complete = host.complete
+    async beforeWrite() {
+      if (!this.#allowed) throw new Error('revoked')
+    }
+  }
+  const guard = new Guarded()
+  const options = {
+    host: journalWrites(guard, storage, 'local'),
+    client,
+    confirm: async () => true,
+  }
+  const result = await runSync(options)
+  assert.equal(result.status, 'failed')
+  assert.match(String(result.error), /revoked/)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.deepEqual(storage.all(), [])
+
+  guard.allow()
+  state.commit = false
+  assert.equal((await runSync(options)).status, 'saved')
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.deepEqual(storage.all(), [])
+})
+
+test('late completion leaves a newer pending plan intact', async (t) => {
+  const { host, client } = await fixture(t)
+  const dir = await mkdtemp(join(tmpdir(), 'kiroku-journal-'))
+  const open = () =>
+    new SQLiteSyncStorage<JournalEntry>(join(dir, 'sync.sqlite'), (row) => row as JournalEntry)
+  const first = open()
+  const second = open()
+  t.after(async () => {
+    first.close()
+    second.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  let replacement: JournalEntry | undefined
+  host.complete = async () => {
+    const [saved] = second.all()
+    assert.equal(await reconcileWrite(host, saved, async () => {}), 'completed')
+    second.remove('local')
+    replacement = { ...saved, writeId: crypto.randomUUID() }
+    second.insert(replacement)
+  }
+  const result = await runSync({
+    host: journalWrites(host, first, 'local'),
+    client,
+    confirm: async () => true,
+  })
+  assert.equal(result.status, 'saved')
+  assert.ok(replacement)
+  assert.deepEqual(second.all(), [replacement])
+})
+
 test('a one-off run records only the write and retains it on interruption', async (t) => {
   const { host, client } = await fixture(t)
-  type Row = import('@kiroku/records/sync').PendingWrite & { connection: string }
-  const rows = new Map<string, Row>()
-  const storage: import('@kiroku/records/sync').SyncStorage<Row> = {
+  const rows = new Map<string, JournalEntry>()
+  const storage: import('@kiroku/records/sync').SyncStorage<JournalEntry> = {
     all: () => [...rows.values()],
     put(row) {
       rows.set(row.connection, row)
     },
     remove(id) {
       rows.delete(id)
+    },
+    insert(row) {
+      if (rows.has(row.connection)) throw new Error('Unresolved sync session')
+      rows.set(row.connection, row)
+      return () => rows.get(row.connection) === row && rows.delete(row.connection)
     },
   }
   const run = (allow: boolean) =>
@@ -525,6 +601,7 @@ test('a one-off run records only the write and retains it on interruption', asyn
     'commit',
     'connection',
     'head',
+    'writeId',
   ])
   assert.equal((await run(true)).status, 'failed')
   assert.equal(rows.get('local'), pending)

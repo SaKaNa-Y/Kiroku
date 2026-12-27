@@ -28,6 +28,9 @@ test('recover readable neighbors without replacing a damaged pending write', asy
   db.close()
   const restored = create()
   try {
+    // A new writer may never have read the damaged row.
+    assert.throws(() => restored.put({ connection: 'b' }), /Unresolved/)
+    assert.throws(() => restored.remove('b'), /Unresolved/)
     assert.deepEqual(
       restored
         .all()

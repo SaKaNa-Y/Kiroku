@@ -20,12 +20,13 @@ export { runSync, type SyncCommit, type RoundOptions, type RoundResult } from '#
 export {
   journalWrites,
   reconcileWrite,
+  type JournalEntry,
   type PendingWrite,
   type SyncStorage,
 } from '#src/sync-storage'
 export { acquireSyncLock } from '#src/sync-lock'
 export { SyncBusyError } from '#src/git-transaction'
-export { readSnapshot, type SnapshotEntry } from '#src/snapshot'
+export { readSnapshot, validEntry, type SnapshotEntry } from '#src/snapshot'
 
 type Collection = Pick<
   Awaited<ReturnType<typeof readCollection>>,
