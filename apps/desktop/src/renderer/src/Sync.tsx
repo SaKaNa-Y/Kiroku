@@ -2,7 +2,7 @@ import type { CollectionView } from '../../shared/bridge'
 import type { SyncRequest, SyncState } from '../../shared/sync'
 import { Button } from '@base-ui/react/button'
 import { Popover } from '@base-ui/react/popover'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SyncActivity } from './SyncActivity'
 import { observeSync } from './sync-status'
@@ -18,8 +18,11 @@ interface Props {
 export default function Sync({ view, disabled, refresh, navigate }: Props) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [snapshot, setSnapshot] = useState<{ viewId: string; data: SyncState }>()
-  const state = snapshot?.viewId === view.viewId ? snapshot.data : undefined
+  const { viewId } = view
+  // A cancelled refresh can resume the same view after it missed a revocation.
+  const scope = useMemo(() => ({ viewId, disabled }), [viewId, disabled])
+  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; data: SyncState }>()
+  const state = snapshot?.scope === scope ? snapshot.data : undefined
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [success, setSuccess] = useState(false)
@@ -27,12 +30,11 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
   const changed = useRef<number | null | undefined>(undefined)
   const manual = useRef<number | null | undefined>(undefined)
   const timer = useRef<number>(undefined)
-  const { viewId } = view
   const running = state?.stage === 'checking' || state?.stage === 'saving'
 
   const publish = useEffectEvent(
-    (source: string, next: SyncState | undefined, action: SyncRequest['action']) => {
-      if (disabled || source !== viewId) return
+    (source: typeof scope, next: SyncState | undefined, action: SyncRequest['action']) => {
+      if (disabled || source !== scope) return
       setBusy(false)
       if (!next) {
         setFailed(true)
@@ -41,7 +43,7 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
         return
       }
       setFailed(false)
-      setSnapshot({ viewId, data: next })
+      setSnapshot({ scope, data: next })
       if (
         action !== 'configure' &&
         manual.current !== undefined &&
@@ -67,16 +69,16 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
   )
 
   useEffect(() => {
-    if (disabled) return
-    const current = observeSync(window.kiroku, viewId, (next, action) =>
-      publish(viewId, next, action),
+    if (scope.disabled) return
+    const current = observeSync(window.kiroku, scope.viewId, (next, action) =>
+      publish(scope, next, action),
     )
     observer.current = current
     return () => {
       observer.current = undefined
       current.close()
     }
-  }, [viewId, disabled])
+  }, [scope])
   useEffect(() => {
     if (!failed) return
     const retry = () => void observer.current?.read()
@@ -147,8 +149,14 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
               </header>
               {failed ? (
                 <p role="alert">{t('sync.unavailable')}</p>
-              ) : state ? (
+              ) : open ? (
                 <SyncActivity
+                  key={JSON.stringify([
+                    view.connectionId,
+                    snapshot?.data.grants,
+                    snapshot?.data.destination,
+                    snapshot?.data.folder,
+                  ])}
                   view={view}
                   state={state}
                   busy={busy || disabled}
@@ -162,9 +170,7 @@ export default function Sync({ view, disabled, refresh, navigate }: Props) {
                   archive={() => void request({ action: 'archive', viewId })}
                   retry={() => void request({ action: 'retry', viewId })}
                 />
-              ) : (
-                <p role="status">{t('sync.loading')}</p>
-              )}
+              ) : null}
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

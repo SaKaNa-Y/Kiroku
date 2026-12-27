@@ -162,12 +162,16 @@ export function registerSync(fixture) {
         await page.keyboard.press('Escape')
         await button('Sync').click()
         await grants.first().waitFor()
+        await grants.first().check()
+        await page.keyboard.press('Meta+r')
+        await page.locator('.refresh-controls [data-success=true]').waitFor()
+        await grants.first().waitFor()
+        assert.equal(await grants.first().isChecked(), true)
         assert.deepEqual(await lookups(), [])
         // A settings form cannot grant access when another window has focus.
         await app.evaluate(({ BrowserWindow }) => {
           BrowserWindow.getAllWindows()[0].webContents.isFocused = () => false
         })
-        await grants.first().check()
         await button('Save settings').click()
         await page
           .getByText('Cannot load sync activity. Check access to this collection.')
@@ -224,6 +228,21 @@ export function registerSync(fixture) {
         await page.keyboard.press('Escape')
         await button('Sync').click()
         await button('Save all changes').waitFor()
+        await page.locator('.sync-file').first().waitFor()
+        // While the view is unsubscribed it could miss an account revocation.
+        await page.evaluate(() => {
+          const trigger = document.querySelector('.sync-controls button')
+          const observer = new MutationObserver(() => {
+            if (!trigger.disabled) return
+            window.previewDuringRefresh = !!document.querySelector('.sync-file')
+            observer.disconnect()
+          })
+          observer.observe(trigger, { attributes: true })
+        })
+        await page.keyboard.press('Meta+r')
+        await page.waitForFunction(() => window.previewDuringRefresh !== undefined)
+        assert.equal(await page.evaluate(() => window.previewDuringRefresh), false)
+        await page.locator('.sync-file').first().waitFor()
         await language('zh-Hans')
         await button('同步活动').waitFor()
         await page.getByText('预览首次保存', { exact: true }).waitFor()
