@@ -138,6 +138,7 @@ async function setup(reference = false, waits = [url]) {
     visibility: 'private' as const,
   }))
   const backgroundAt = vi.fn(() => 0)
+  let onPaused: ((version: string) => void) | undefined
   const create = () =>
     new RecordsSync(
       profile,
@@ -148,6 +149,9 @@ async function setup(reference = false, waits = [url]) {
         },
       },
       {
+        set onPaused(handler: typeof onPaused) {
+          onPaused = handler
+        },
         run: async () => ({
           kind: 'accounts',
           accounts: [
@@ -197,7 +201,8 @@ async function setup(reference = false, waits = [url]) {
       },
       current,
     )
-  const status = () => sync.request(active, { viewId, action: 'status' })
+  const status = (previewId?: string) =>
+    sync.request(active, { viewId, action: 'status', previewId })
   const start = () => sync.request(active, { viewId, action: 'start' })
   const decide = async (action: 'confirm' | 'cancel') => {
     const { preview } = await status()
@@ -262,6 +267,11 @@ async function setup(reference = false, waits = [url]) {
     readBatch,
     save,
     merged,
+    pause: () => {
+      const rejected = version
+      version = crypto.randomUUID()
+      onPaused?.(rejected)
+    },
     rotate: () => {
       version = crypto.randomUUID()
     },
@@ -1210,7 +1220,8 @@ async function privatePreview() {
   await test.configure('off', undefined, grants)
   await test.start()
   await vi.advanceTimersByTimeAsync(0)
-  expect((await test.status()).preview?.changes).toHaveLength(1)
+  const { preview } = await test.status()
+  expect((await test.status(preview!.id)).preview?.changes).toHaveLength(1)
   test.save.mockClear()
   return { ...test, scope, original, grants }
 }
@@ -1516,23 +1527,123 @@ it('does not resume an automatic write when another process owns scheduling', as
   expect(reconcile).toHaveBeenCalledOnce()
 })
 
-it('notifies observers when an interrupted write cannot be reconciled', async () => {
-  const test = await interrupt()
-  vi.mocked(reconcile).mockResolvedValueOnce('blocked')
-  await test.restart()
-  let finish!: (result: 'blocked') => void
-  vi.mocked(reconcile).mockReturnValueOnce(
+it.each([true, false])(
+  'notifies observers when recovery ends, including after a pause (%s)',
+  async (paused) => {
+    const test = await interrupt()
+    vi.mocked(reconcile).mockResolvedValueOnce('blocked')
+    await test.restart()
+    let finish!: (result: 'blocked') => void
+    vi.mocked(reconcile).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const listener = vi.fn()
+    const unsubscribe = test.sync.subscribe(listener)
+    await test.retry()
+    if (paused) {
+      test.pause()
+      expect((await test.status()).dismissible).toBeUndefined()
+    }
+    listener.mockClear()
+    finish('blocked')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.queue.all()[0].state.stage).toBe('blocked')
+    expect((await test.status()).dismissible).toBe(test.queue.all()[0].pending!.id)
+    expect(listener).toHaveBeenCalledWith(test.id)
+    unsubscribe()
+  },
+)
+
+it('sends only the preview identity until the authorized view requests its changes', async () => {
+  const { start, status, decide } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  const state = await status()
+  expect(state.preview?.changes).toEqual([])
+  const id = state.preview!.id
+  expect((await status(id)).preview?.changes.length).toBeGreaterThan(0)
+  await decide('cancel')
+  await expect(status(id)).rejects.toThrow('invalid-preview')
+})
+
+it('rejects an unknown preview without stopping the first scheduled round', async () => {
+  const { configure, status, readBatch } = await setup()
+  await configure('auto')
+  await expect(status(crypto.randomUUID())).rejects.toThrow('invalid-preview')
+  expect((await status()).stage).toBe('idle')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
+})
+
+it('notifies a manual archive observer when the final queue write fails', async () => {
+  const test = await setup()
+  await test.archiveGrants(true)
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  let finish!: (result: undefined) => void
+  vi.mocked(archiveVerified).mockReturnValueOnce(
     new Promise((resolve) => {
       finish = resolve
     }),
   )
+  await test.archive()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).stage).toBe('checking')
   const listener = vi.fn()
   const unsubscribe = test.sync.subscribe(listener)
-  await test.retry()
-  listener.mockClear()
-  finish('blocked')
+  const put = vi.spyOn(SyncQueue.prototype, 'put').mockImplementationOnce(() => {
+    throw new Error('queue')
+  })
+  onTestFinished(() => put.mockRestore())
+  finish(undefined)
   await vi.advanceTimersByTimeAsync(0)
-  expect(test.queue.all()[0].state.stage).toBe('blocked')
+  expect(await test.status()).toMatchObject({ stage: 'blocked', problems: [{ reason: 'queue' }] })
   expect(listener).toHaveBeenCalledWith(test.id)
+  unsubscribe()
+})
+
+it.each([true, false])(
+  'refreshes a waiting view only when another collection moves its retry (%s)',
+  async (delayed) => {
+    const test = await setup()
+    await test.configure('auto')
+    await vi.advanceTimersByTimeAsync(1000)
+    await test.addCollection('auto')
+    test.readBatch.mockResolvedValueOnce([
+      { ok: false, ref: null, input: url, error: { code: 'network_error', message: 'Offline' } },
+    ])
+    await vi.advanceTimersByTimeAsync(2 * minute - 1000)
+    const first = Date.now() + 5000
+    expect(await test.status()).toMatchObject({
+      stage: 'waiting',
+      retryAt: first,
+      retryScheduled: true,
+    })
+    const next = Date.now() + 1000 + 30 * minute
+    test.readBatch.mockImplementationOnce(async () => {
+      if (delayed) test.backgroundAt.mockReturnValue(next)
+      return [test.merged]
+    })
+    const listener = vi.fn()
+    const unsubscribe = test.sync.subscribe(listener)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await test.status()).retryAt).toBe(delayed ? next : first)
+    expect(listener.mock.calls.some(([id]) => id === test.id)).toBe(delayed)
+    unsubscribe()
+  },
+)
+
+it('withdraws an open private preview when a background check pauses its account', async () => {
+  const test = await privatePreview()
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  test.pause()
+  expect(listener).toHaveBeenCalledWith(test.id)
+  expect((await test.status()).preview).toBeUndefined()
+  expect((await test.status()).grants.read).toBe(false)
+  expect(test.save).not.toHaveBeenCalled()
   unsubscribe()
 })

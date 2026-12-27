@@ -185,12 +185,14 @@ it('rejects a delayed response without pausing the CLI credential that recovered
   })
   const target = 'https://github.com/example/project/issues/1'
   const work = await connect(accounts, 'work')
+  accounts.onPaused = vi.fn()
   const first = accounts.readStatus(work.version, target)
   await vi.waitFor(() => expect(reads).toBe(1))
   await install('second')
   expect(await accounts.readStatus(work.version, target)).toMatchObject({ ok: true })
   delayed.resolve(Response.json({}))
   expect(await first).toMatchObject({ ok: false, error: { code: 'unauthorized' } })
+  expect(accounts.onPaused).not.toHaveBeenCalled()
   expect(await accounts.run({ action: 'list' })).toEqual({ kind: 'accounts', accounts: [work] })
 })
 
@@ -226,6 +228,7 @@ esac
   })
   const accounts = new Accounts(dir)
   const work = await connect(accounts, 'work')
+  accounts.onPaused = vi.fn()
   denyProbe = true
   const check = { action: 'recheck', version: work.version } as const
   expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
@@ -237,6 +240,7 @@ esac
     kind: 'accounts',
     accounts: [{ ...work, verifiedAt: expect.any(Number) }],
   })
+  expect(accounts.onPaused).not.toHaveBeenCalled()
   await install('second')
   denyProbe = true
   const target = 'https://github.com/example/project/issues/1'
@@ -244,6 +248,7 @@ esac
     ok: false,
     error: { code: 'forbidden' },
   })
+  expect(accounts.onPaused).toHaveBeenCalledExactlyOnceWith(work.version)
   const restart = new Accounts(dir)
   expect(await restart.run({ action: 'list' })).toMatchObject({
     accounts: [{ id: 1, state: 'paused' }],

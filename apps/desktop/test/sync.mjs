@@ -162,12 +162,16 @@ export function registerSync(fixture) {
         await page.keyboard.press('Escape')
         await button('Sync').click()
         await grants.first().waitFor()
+        await grants.first().check()
+        await page.keyboard.press('Meta+r')
+        await page.locator('.refresh-controls [data-success=true]').waitFor()
+        await grants.first().waitFor()
+        assert.equal(await grants.first().isChecked(), true)
         assert.deepEqual(await lookups(), [])
         // A settings form cannot grant access when another window has focus.
         await app.evaluate(({ BrowserWindow }) => {
           BrowserWindow.getAllWindows()[0].webContents.isFocused = () => false
         })
-        await grants.first().check()
         await button('Save settings').click()
         await page
           .getByText('Cannot load sync activity. Check access to this collection.')
@@ -175,6 +179,8 @@ export function registerSync(fixture) {
         await app.evaluate(({ BrowserWindow }) => {
           BrowserWindow.getAllWindows()[0].webContents.isFocused = () => true
         })
+        // Mocking isFocused does not dispatch the focus event that restores the view.
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
         await grants.first().waitFor()
         assert.equal(await grants.first().isChecked(), false)
         for (const grant of await grants.all()) await grant.check()
@@ -183,19 +189,60 @@ export function registerSync(fixture) {
         assert.deepEqual(await lookups(), [])
         assert.equal(git('status', '--porcelain'), initial)
         await page.keyboard.press('Escape')
+        await page.evaluate(() => {
+          window.syncNotices = []
+          window.endSyncNotices = window.kiroku.onSyncChanged((notice) =>
+            window.syncNotices.push(notice),
+          )
+        })
         await button('Sync').click()
         await button('Save all changes').waitFor()
+        await page.locator('.sync-file').first().waitFor()
         assert.equal(await page.locator('.sync-file').count(), 3)
+        const notices = await page.evaluate(() => {
+          window.endSyncNotices()
+          return window.syncNotices
+        })
+        assert.ok(notices.length)
+        for (const notice of notices) assert.deepEqual(Object.keys(notice), ['viewId'])
+        const status = (previewId) =>
+          page.evaluate(
+            ({ viewId, previewId }) => window.kiroku.sync({ action: 'status', viewId, previewId }),
+            { viewId: notices.at(-1).viewId, previewId },
+          )
+        const summary = await status()
+        assert.equal(summary.status, 'ok')
+        assert.deepEqual(summary.data.preview.changes, [])
         assert.deepEqual(await lookups(), [{ owner0: 'example', name0: 'calendar', number0: 1 }])
         await sync.click()
         await button('Cancel').click()
         await ready.getByText('Ready', { exact: true }).waitFor()
+        assert.deepEqual(await status(summary.data.preview.id), {
+          status: 'error',
+          error: { code: 'INVALID_REQUEST' },
+        })
+        assert.equal((await status()).data.stage, 'idle')
         assert.equal(git('rev-list', '--count', 'HEAD'), '1')
         assert.equal(git('status', '--porcelain'), initial)
         assert.equal((await lookups()).length, 1)
         await page.keyboard.press('Escape')
         await button('Sync').click()
         await button('Save all changes').waitFor()
+        await page.locator('.sync-file').first().waitFor()
+        // While the view is unsubscribed it could miss an account revocation.
+        await page.evaluate(() => {
+          const trigger = document.querySelector('.sync-controls button')
+          const observer = new MutationObserver(() => {
+            if (!trigger.disabled) return
+            window.previewDuringRefresh = !!document.querySelector('.sync-file')
+            observer.disconnect()
+          })
+          observer.observe(trigger, { attributes: true })
+        })
+        await page.keyboard.press('Meta+r')
+        await page.waitForFunction(() => window.previewDuringRefresh !== undefined)
+        assert.equal(await page.evaluate(() => window.previewDuringRefresh), false)
+        await page.locator('.sync-file').first().waitFor()
         await language('zh-Hans')
         await button('同步活动').waitFor()
         await page.getByText('预览首次保存', { exact: true }).waitFor()

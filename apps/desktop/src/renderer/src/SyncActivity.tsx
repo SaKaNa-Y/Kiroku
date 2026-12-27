@@ -3,6 +3,8 @@ import type { SyncGrants, SyncState, SyncSummary } from '../../shared/sync'
 import { syncGrants } from '../../shared/sync'
 import { Button } from '@base-ui/react/button'
 import { useState } from 'react'
+import { QueryClient, useQuery } from '@tanstack/react-query'
+import { readPreview } from './sync-status'
 import { useTranslation } from 'react-i18next'
 
 function useFormats() {
@@ -14,20 +16,29 @@ function useFormats() {
 }
 const schedules = ['off', 'auto', '5', '15', '30', '60'] as const
 
+interface AccessDraft {
+  grants: SyncGrants
+  sources: string
+}
+
 function Access({
   view,
   state,
+  draft,
+  edit,
   busy,
   save,
 }: {
   view: CollectionView
   state: SyncState
+  draft?: AccessDraft
+  edit: (draft: AccessDraft) => void
   busy: boolean
   save: (grants: SyncGrants) => void
 }) {
   const { t } = useTranslation()
-  const [grants, setGrants] = useState(state.grants)
-  const [sources, setSources] = useState(grants.privateSources.join('\n'))
+  const grants = draft?.grants ?? state.grants
+  const sources = draft?.sources ?? grants.privateSources.join('\n')
   const privateAllowed = state.destination === 'no-remote' || state.destination === 'private'
   const permitPrivate =
     privateAllowed &&
@@ -42,17 +53,11 @@ function Access({
   function toggle(name: 'managed' | 'read' | 'write' | 'commit' | 'archive', enabled: boolean) {
     const next = { ...grants, [name]: enabled }
     if (!next.managed) next.write = false
-    if (!next.write) {
-      next.commit = false
-      setSources('')
-    }
+    if (!next.write) next.commit = false
     if (!next.read || !next.managed) next.frequency = 'off'
-    if (!next.read || !next.write) {
-      next.verifyRemote = false
-      setSources('')
-    }
+    if (!next.read || !next.write) next.verifyRemote = false
     if (!next.commit || !next.read) next.archive = false
-    setGrants(next)
+    edit({ grants: next, sources: next.read && next.write ? sources : '' })
   }
   return (
     <form
@@ -101,8 +106,8 @@ function Access({
               type="checkbox"
               checked={!!grants.verifyRemote}
               onChange={(event) => {
-                if (!event.target.checked) setSources('')
-                setGrants({ ...grants, verifyRemote: event.target.checked })
+                const verifyRemote = event.target.checked
+                edit({ grants: { ...grants, verifyRemote }, sources: verifyRemote ? sources : '' })
               }}
             />
             {t('sync.verifyRemote')}
@@ -115,7 +120,7 @@ function Access({
               rows={2}
               placeholder="https://github.com/owner/repository"
               value={sources}
-              onChange={(event) => setSources(event.target.value)}
+              onChange={(event) => edit({ grants, sources: event.target.value })}
             />
             <small>{t('sync.privateHint')}</small>
             {!parsed.success && <span role="alert">{t('sync.invalidSource')}</span>}
@@ -128,7 +133,7 @@ function Access({
             disabled={!grants.read || !grants.managed}
             onChange={(event) => {
               const frequency = schedules.find((value) => value === event.target.value)
-              if (frequency) setGrants({ ...grants, frequency })
+              if (frequency) edit({ grants: { ...grants, frequency }, sources })
             }}
           >
             {schedules.map((value) => (
@@ -255,23 +260,18 @@ function Problem({ reason }: { reason: string }) {
   }
 }
 
-function Preview({
-  preview,
+export function PreviewFiles({
   view,
-  busy,
-  review,
+  changes,
 }: {
-  preview: NonNullable<SyncState['preview']>
   view: CollectionView
-  busy: boolean
-  review: (action: 'confirm' | 'cancel', id: string) => void
+  changes: NonNullable<SyncState['preview']>['changes']
 }) {
   const { t } = useTranslation()
   return (
-    <section className="sync-review">
-      <b>{t('sync.preview')}</b>
-      <p>{preview.revised ? t('sync.revised') : t('sync.first')}</p>
-      {preview.changes.map(({ projectId, path, before, after, targets, revised }) => (
+    <>
+      {' '}
+      {changes.map(({ projectId, path, before, after, targets, revised }) => (
         <details key={path} className="sync-file" data-revised={revised}>
           <summary>
             {revised && <b>{t('sync.updated')} · </b>}
@@ -302,10 +302,47 @@ function Preview({
           )}
         </details>
       ))}
+    </>
+  )
+}
+
+function Preview({
+  preview,
+  view,
+  busy,
+  review,
+}: {
+  preview: NonNullable<SyncState['preview']>
+  view: CollectionView
+  busy: boolean
+  review: (action: 'confirm' | 'cancel', id: string) => void
+}) {
+  const { t } = useTranslation()
+  const [client] = useState(() => new QueryClient())
+  const details = useQuery(
+    {
+      queryKey: ['sync-preview', view.viewId, preview.id],
+      queryFn: () => readPreview(window.kiroku, view.viewId, preview.id),
+      networkMode: 'always',
+      retry: false,
+      gcTime: 0,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    },
+    client,
+  )
+  const changes = details.isSuccess ? details.data : []
+  return (
+    <section className="sync-review">
+      <b>{t('sync.preview')}</b>
+      <p>{preview.revised ? t('sync.revised') : t('sync.first')}</p>
+      {details.isPending && <p role="status">{t('sync.loading')}</p>}
+      {details.isError && <p role="alert">{t('sync.unavailable')}</p>}
+      <PreviewFiles view={view} changes={changes} />
       <div className="flex gap-2">
         <Button
           className="sync-primary"
-          disabled={busy || !preview.changes.length}
+          disabled={busy || !changes.length}
           onClick={() => review('confirm', preview.id)}
         >
           {t('sync.confirm')}
@@ -330,7 +367,7 @@ export function SyncActivity({
   navigate,
 }: {
   view: CollectionView
-  state: SyncState
+  state: SyncState | undefined
   busy: boolean
   save: (grants: SyncGrants) => void
   review: (action: 'confirm' | 'cancel', id: string) => void
@@ -341,6 +378,9 @@ export function SyncActivity({
 }) {
   const { t } = useTranslation()
   const { date, number } = useFormats()
+  // Keep only unsaved form input while the refreshed view proves its access.
+  const [draft, edit] = useState<AccessDraft>()
+  if (!state) return <p role="status">{t('sync.loading')}</p>
   const canSave = state.grants.managed && state.grants.write && state.grants.read
   return (
     <>
@@ -453,15 +493,9 @@ export function SyncActivity({
           {state.archiveResult && <span role="status">{t(`sync.${state.archiveResult}`)}</span>}
         </section>
       )}
-      <details className="sync-options" open={!state.grants.read || undefined}>
+      <details className="sync-options" open={!!draft || !state.grants.read || undefined}>
         <summary>{t('sync.options')}</summary>
-        <Access
-          key={JSON.stringify([state.grants, state.destination, state.folder])}
-          view={view}
-          state={state}
-          busy={busy}
-          save={save}
-        />
+        <Access view={view} state={state} draft={draft} edit={edit} busy={busy} save={save} />
       </details>
       <Summary
         title={t('sync.manual')}

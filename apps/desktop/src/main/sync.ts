@@ -105,6 +105,7 @@ export class RecordsSync {
   private readonly sessions = new Map<string, Session>()
   private readonly queue: SyncQueue
   private readonly deadlines = new Map<string, number>()
+  private readonly shownRetries = new WeakMap<Session, number>()
   private readonly retiring = new Set<Promise<void>>()
   private restored = false
   private closing = false
@@ -116,9 +117,17 @@ export class RecordsSync {
   constructor(
     profile: string,
     private readonly connections: Pick<Connections, 'find'>,
-    private readonly accounts: Pick<Accounts, 'run' | 'readBatch' | 'backgroundAt' | 'destination'>,
+    private readonly accounts: Pick<
+      Accounts,
+      'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused'
+    >,
   ) {
     this.queue = new SyncQueue(profile)
+    // Background checks can reject a credential without an account IPC request.
+    accounts.onPaused = (version) => {
+      for (const session of this.sessions.values())
+        if (session.account === version) this.revoke(session.connection)
+    }
     this.scheduler = new SyncScheduler({
       acquire: (id) => acquireSyncLock(this.sessions.get(id)!.path, 'schedule'),
       authorization: (id) => this.sessions.get(id)?.generation,
@@ -160,6 +169,14 @@ export class RecordsSync {
   }
   private changed(id: string) {
     this.scheduler.invalidate(id)
+    // A successful read can change the shared allowance without hitting a rate limit.
+    for (const other of this.sessions.values()) {
+      const shown = this.shownRetries.get(other)
+      if (shown === undefined) continue
+      if (other.connection !== id && this.due(other) === shown) continue
+      this.shownRetries.delete(other)
+      if (other.connection !== id) this.scheduler.invalidate(other.connection)
+    }
   }
 
   private async schedule(session: Session) {
@@ -292,11 +309,7 @@ export class RecordsSync {
           )
             blocked(session.state, 'access-changed')
         })
-        .finally(() => {
-          session.running = undefined
-          this.save(session)
-        })
-        .catch(() => blocked(session.state, 'queue'))
+        .finally(() => this.finish(session))
     }
   }
   private providerDeadline(session: Session) {
@@ -334,12 +347,16 @@ export class RecordsSync {
   accountChanged(version?: string) {
     for (const session of this.sessions.values()) {
       if (!session.account || session.account === version) continue
-      try {
-        this.disconnect(session.connection)
-      } catch {
-        // Account removal already succeeded. The old binding cannot authorize a new round.
-        console.warn('Could not clear the previous sync queue.')
-      }
+      this.revoke(session.connection)
+    }
+  }
+  private revoke(id: string) {
+    try {
+      this.disconnect(id)
+    } catch {
+      // The binding is already invalid even if the old queue cannot be cleared.
+      this.changed(id)
+      console.warn('Could not clear the previous sync queue.')
     }
   }
   suspend(id: string) {
@@ -402,6 +419,18 @@ export class RecordsSync {
     this.queue.put(saved)
     this.changed(session.connection)
   }
+  private finish(session: Session, generation = session.generation) {
+    session.running = undefined
+    if (this.sessions.get(session.connection) !== session) return
+    // A revoked plan becomes dismissible only once recovery has stopped.
+    if (session.generation !== generation) return this.changed(session.connection)
+    try {
+      this.save(session)
+    } catch {
+      blocked(session.state, 'queue')
+      this.changed(session.connection)
+    }
+  }
   private async account() {
     const result = await this.accounts.run({ action: 'list' })
     const row = result.kind === 'accounts' ? result.accounts[0] : undefined
@@ -435,6 +464,7 @@ export class RecordsSync {
     if (this.closing || input.viewId !== view.viewId || !id) throw new Error('access-changed')
     // A failed startup read may hide a pending write for this connection.
     if (!this.restored) {
+      if (input.action === 'status' && input.previewId) throw new Error('access-changed')
       const state = empty(root.path)
       blocked(state, 'queue')
       return state
@@ -442,6 +472,9 @@ export class RecordsSync {
     const account = await this.account()
     if (!current() || this.closing) throw new Error('access-changed')
     let session = this.sessions.get(id)
+    const previewId = input.action === 'status' ? input.previewId : undefined
+    // A stale ID must not start a session or revalidate an unrelated destination.
+    if (previewId && session?.state.preview?.id !== previewId) throw new Error('invalid-preview')
     if (input.action === 'dismiss') {
       if (
         !session ||
@@ -464,6 +497,7 @@ export class RecordsSync {
         session.path !== root.path ||
         session.sourceId !== view.collection.sourceId)
     ) {
+      if (previewId) throw new Error('access-changed')
       if (session.decide) {
         session.decide(false)
         await session.running
@@ -509,7 +543,7 @@ export class RecordsSync {
     const { state } = session
     if (input.action === 'configure') {
       const result = await this.configure(session, input, current)
-      if (result) return result
+      if (result) return this.present(active, session, false)
       await this.schedule(session)
       if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
     } else if (input.action === 'archive') {
@@ -569,6 +603,14 @@ export class RecordsSync {
       session.decide = undefined
     }
     if (input.action !== 'status') this.changed(id)
+    if (previewId) {
+      const preview = await this.scheduler.getPreview(id, previewId)
+      if (!current() || this.closing || this.sessions.get(id) !== session)
+        throw new Error('access-changed')
+      if (state.preview?.id !== previewId) throw new Error('invalid-preview')
+      if (!preview) throw new Error('access-changed')
+      return { ...this.present(active, session, true), preview }
+    }
     return this.present(active, session, input.action === 'status')
   }
   private async configure(
@@ -697,8 +739,10 @@ export class RecordsSync {
       : deadline > Date.now()
         ? deadline
         : state.retryAt
+    if (retryScheduled && retryAt !== undefined) this.shownRetries.set(session, retryAt)
     const reminders = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
-    const result = structuredClone({ ...state, retryAt, retryScheduled, dismissible, reminders })
+    const snapshot = this.scheduler.getSnapshot(session.connection)!
+    const result = { ...snapshot, retryAt, retryScheduled, dismissible, reminders }
     if (manualRetry) {
       result.stage = 'waiting'
       result.pending = 1
@@ -763,11 +807,7 @@ export class RecordsSync {
       .catch((error) => {
         if (generation === session.generation) archiveBlocked(state, error)
       })
-      .finally(() => {
-        session.running = undefined
-        this.save(session)
-      })
-      .catch(() => blocked(state, 'queue'))
+      .finally(() => this.finish(session))
   }
   private recover(session: Session, retry: boolean) {
     const { pending, generation, state } = session
@@ -840,14 +880,7 @@ export class RecordsSync {
         }
       })
       .catch(() => blocked(state, 'queue'))
-      .finally(() => {
-        session.running = undefined
-        if (session.generation === generation) this.save(session)
-      })
-      .catch(() => {
-        blocked(state, 'queue')
-        this.changed(session.connection)
-      })
+      .finally(() => this.finish(session, generation))
   }
   private waitForRetry(session: Session) {
     const { state } = session
@@ -909,12 +942,10 @@ export class RecordsSync {
       .finally(() => {
         session.controller = undefined
         session.joinable = undefined
-        session.running = undefined
         session.decide = undefined
         state.preview = undefined
-        this.save(session)
+        this.finish(session)
       })
-      .catch(() => blocked(state, 'queue'))
   }
   private invalidate(session: Session, destination: SyncState['destination']) {
     void this.scheduler.stop(session.connection)

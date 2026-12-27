@@ -81,23 +81,43 @@ export function registerImports(
       return { status: 'ok' as const, data: null }
     },
   )
+  if (sync) {
+    const unsubscribe = sync.subscribe((connection) => {
+      const view = workspace.current?.view
+      if (!view || view.connectionId !== connection || contents.isDestroyed()) return
+      const frame = contents.mainFrame
+      if (!frame.detached && frame.url === entry)
+        frame.send(channels.syncChanged, { viewId: view.viewId })
+    })
+    contents.once('destroyed', unsubscribe)
+  }
   handle('sync', syncRequest, async (request, frame) => {
+    const active = workspace.current
+    const current = () =>
+      workspace.current === active &&
+      !contents.isDestroyed() &&
+      !frame.detached &&
+      frame === contents.mainFrame &&
+      frame.url === entry
     if (
       !sync ||
+      !active ||
+      active.view.viewId !== request.viewId ||
       (request.action !== 'status' && !(await activated())) ||
-      frame.detached ||
-      !workspace.current ||
-      workspace.current.view.viewId !== request.viewId
+      !current()
     )
       return fail('ACCESS_DENIED')
-    const active = workspace.current
-    return {
-      status: 'ok' as const,
-      data: await sync.request(
-        active,
-        request,
-        () => workspace.current === active && !frame.detached,
-      ),
+    try {
+      const data = await sync.request(active, request, current)
+      return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+    } catch (error) {
+      if (!current()) return fail('ACCESS_DENIED')
+      if (error instanceof Error) {
+        if (error.message === 'invalid-preview') return fail('INVALID_REQUEST')
+        if (['access-changed', 'sign-in', 'exposure'].includes(error.message))
+          return fail('ACCESS_DENIED')
+      }
+      throw error
     }
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {

@@ -72,3 +72,18 @@ it('shares import progress and exclusion with a manual refresh, releasing the sl
   expect(await api.openCollection()).toMatchObject({ error: { code: 'IPC_FAILURE' } })
   expect(invoke).toHaveBeenCalledTimes(2)
 })
+
+it('passes only the changed sync view and removes one listener at a time', () => {
+  const ipc = new EventEmitter()
+  const api = importBridge(ipc as unknown as IpcRenderer)
+  const first = vi.fn()
+  const second = vi.fn()
+  const off = api.onSyncChanged(first)
+  const remove = api.onSyncChanged(second)
+  off()
+  ipc.emit(channels.syncChanged, { sender: 'private' }, { viewId: 'view', preview: 'private' })
+  expect(first).not.toHaveBeenCalled()
+  expect(second.mock.calls).toEqual([[{ viewId: 'view' }]])
+  remove()
+  expect(ipc.listenerCount(channels.syncChanged)).toBe(0)
+})
