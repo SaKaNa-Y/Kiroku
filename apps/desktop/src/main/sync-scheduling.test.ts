@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { acquireSyncLock } from '@kiroku/records/sync'
+import { acquireSyncLock, SyncBusyError } from '@kiroku/records/sync'
 import { parseRecord, resolveInventory } from '@kiroku/records'
 import {
   destinationScope,
@@ -37,11 +38,12 @@ const url = 'https://github.com/example/calendar/pull/42'
 const minute = 60000
 
 const issue = 'https://github.com/example/calendar/issues/2'
-async function setup(reference = false) {
+async function setup(reference = false, waits = [url]) {
   const profile = await mkdtemp(join(tmpdir(), 'kiroku-schedule-'))
   const id = crypto.randomUUID()
   const viewId = crypto.randomUUID()
   const root = { path: join(profile, 'calendar'), identity: 'fixture' }
+  const roots = new Map<string, typeof root>([[id, root]])
   const sourceId = 'calendar'
   const record = parseRecord({
     recordRef: crypto.randomUUID(),
@@ -53,7 +55,9 @@ async function setup(reference = false) {
       '- **ID** `' + crypto.randomUUID() + '`',
       '- **Assessment** `confirmed` Label.',
       ...(reference ? ['- **Delivery** `reference` `external` [background](' + issue + ')'] : []),
-      '- **Next action** `after-merge` Check [the label](' + url + ').',
+      ...waits.map(
+        (target) => '- **Next action** `after-merge` Check [the label](' + target + ').',
+      ),
     ].join('\n'),
   })
   const inventory = resolveInventory(sourceId, [{ projectId: 'app', records: [record] }])
@@ -73,6 +77,8 @@ async function setup(reference = false) {
   }
   const files = new Map<string, string | null>([['app', null]])
   const preflight = vi.fn()
+  const acquired = vi.fn()
+  const released = vi.fn()
   const save = vi.fn()
   vi.mocked(gitSnapshotStore).mockImplementation((host) => ({
     load: async () => ({
@@ -87,7 +93,14 @@ async function setup(reference = false) {
       preflight()
       const commit = (await host.access()).commit && changes.length ? 'status' : undefined
       if (changes.length) await host.beforeWrite?.()
-      if (changes.length) await host.apply('base', commit, changes, 'refs/heads/main', verified)
+      if (changes.length) {
+        acquired()
+        try {
+          await host.apply('base', commit, changes, 'refs/heads/main', verified)
+        } finally {
+          released()
+        }
+      }
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
       await host.complete(changes, verified, commit)
@@ -128,7 +141,12 @@ async function setup(reference = false) {
   const create = () =>
     new RecordsSync(
       profile,
-      { find: async () => ({ id, sourceId, ...root, cacheKey: id }) },
+      {
+        find: async (id) => {
+          const copy = roots.get(id)
+          return copy && { id, sourceId, ...copy, cacheKey: id }
+        },
+      },
       {
         run: async () => ({
           kind: 'accounts',
@@ -194,6 +212,18 @@ async function setup(reference = false) {
     get sync() {
       return sync
     },
+    async addCollection(frequency: SyncGrants['frequency']) {
+      const connectionId = crypto.randomUUID()
+      const other = { path: join(profile, 'planner'), identity: 'planner' }
+      roots.set(connectionId, other)
+      const next = { ...view, connectionId, viewId: crypto.randomUUID() }
+      const { grants } = await status()
+      await sync.request(
+        { ...active, root: other, view: next },
+        { action: 'configure', viewId: next.viewId, grants: { ...grants, frequency } },
+      )
+    },
+    database: join(profile, 'sync.sqlite'),
     queue: new SyncQueue(profile),
     archive: () => sync.request(active, { viewId, action: 'archive' }),
     archiveGrants: (archive: boolean, privateSources: string[] = []) =>
@@ -222,6 +252,8 @@ async function setup(reference = false) {
     inventory,
     files,
     preflight,
+    acquired,
+    released,
     retry: () => sync.request(active, { viewId, action: 'retry' }),
     configure,
     status,
@@ -345,26 +377,30 @@ it('suspends in-flight and scheduled reads even if the binding remains after dis
   expect(save).not.toHaveBeenCalled()
 })
 
-it('retries a scheduled save offline without adding manual references', async () => {
-  const { readBatch, preflight, decide, retry, status, files } = await setup(true)
-  preflight.mockImplementationOnce(() => {
-    throw new Error('conflict')
-  })
-  await vi.advanceTimersByTimeAsync(15 * minute)
-  await decide('confirm')
-  expect((await status()).stage).toBe('blocked')
-  expect(files.get('app')).toBeNull()
-  readBatch.mockRejectedValue(new Error('offline'))
-  await retry()
-  await vi.advanceTimersByTimeAsync(0)
-  await decide('confirm')
-  expect(readBatch).toHaveBeenCalledOnce()
-  expect(files.get('app')).toContain(url)
-  expect((await status()).latestManual).toBeUndefined()
-})
+it.each([false, true])(
+  'retries a scheduled save offline (change interval: %s)',
+  async (changeInterval) => {
+    const { configure, readBatch, preflight, decide, retry, status, files } = await setup(true)
+    preflight.mockImplementationOnce(() => {
+      throw new Error('conflict')
+    })
+    await vi.advanceTimersByTimeAsync(15 * minute)
+    await decide('confirm')
+    expect((await status()).stage).toBe('blocked')
+    expect(files.get('app')).toBeNull()
+    if (changeInterval) await configure('5')
+    readBatch.mockRejectedValue(new Error('offline'))
+    await retry()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('confirm')
+    expect(readBatch).toHaveBeenCalledOnce()
+    expect(files.get('app')).toContain(url)
+    expect((await status()).latestManual).toBeUndefined()
+  },
+)
 
 it('keeps manual issue lookups on retry after a provider deadline', async () => {
-  const { start, readBatch } = await setup(true)
+  const { start, retry, status, readBatch } = await setup(true)
   const limited = {
     ok: false,
     ref: null,
@@ -373,9 +409,15 @@ it('keeps manual issue lookups on retry after a provider deadline', async () => 
   } as const
   readBatch.mockResolvedValue([limited, { ...limited, input: issue }])
   await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await status()).toMatchObject({
+    retryScheduled: false,
+    retryAt: limited.error.retryAt.getTime(),
+  })
+  await retry()
   await vi.advanceTimersByTimeAsync(minute)
   expect(readBatch).toHaveBeenCalledOnce()
-  await start()
+  await retry()
   await vi.advanceTimersByTimeAsync(0)
   expect(readBatch).toHaveBeenCalledTimes(2)
   expect(readBatch).toHaveBeenLastCalledWith(
@@ -495,14 +537,18 @@ it('revokes access and closes pending previews on sign-out without a status poll
   expect(save).not.toHaveBeenCalled()
 })
 
-async function interrupt() {
+async function interrupt(frequency: 'off' | '15' = 'off') {
   const test = await setup(true)
-  await test.configure('off')
+  await test.configure(frequency)
+  const pull: SyncResult =
+    frequency === 'off'
+      ? test.merged
+      : { ...test.merged, data: { ...test.merged.data, state: 'open', mergedAt: undefined } }
   const retryAt = Date.now() + minute
   test.readBatch.mockImplementationOnce(async (_, targets) =>
     targets.map((input) =>
       input === url
-        ? test.merged
+        ? pull
         : {
             ok: false,
             ref: null,
@@ -541,6 +587,70 @@ async function interrupt() {
   }
 }
 
+it('restores a pending write after malformed archive and observation rows', async () => {
+  const test = await interrupt()
+  const [saved] = test.queue.all()
+  test.queue.remove(test.id)
+  const db = new DatabaseSync(test.database)
+  const archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+  try {
+    const insert = db.prepare('INSERT INTO sessions(connection, data) VALUES (?, ?)')
+    for (const invalid of [
+      { archiveDue, state: { ...saved.state, stage: 'idle', problems: [{}] } },
+      { archiveDue: { ...archiveDue, targets: null } },
+      { observations: { [url]: null } },
+      {
+        archivePlan: {
+          id: crypto.randomUUID(),
+          commit: 'archive',
+          branch: archiveDue.branch,
+          plan: { sourceId: saved.sourceId, revision: 'status', moves: [{}], changes: [] },
+        },
+      },
+      {
+        observations: {
+          [url]: { visibility: 'public', entry: { state: 'merged', observedAt: 'bad' } },
+        },
+      },
+    ]) {
+      const connection = crypto.randomUUID()
+      insert.run(
+        connection,
+        JSON.stringify({ ...saved, pending: undefined, connection, ...invalid }),
+      )
+    }
+  } finally {
+    db.close()
+  }
+  test.queue.put(saved)
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 } })
+  expect(test.queue.all().map((row) => row.connection)).toEqual([test.id])
+})
+
+it('keeps an unseen pending write when the startup read fails and settings change after unlock', async () => {
+  const test = await interrupt()
+  const [saved] = test.queue.all()
+  const db = new DatabaseSync(test.database)
+  try {
+    db.exec('BEGIN EXCLUSIVE')
+    await test.restart()
+  } finally {
+    db.close()
+  }
+  const state = await test.configure('5')
+  expect(test.queue.all()[0]).toEqual(saved)
+  expect(state).toMatchObject({
+    stage: 'blocked',
+    problems: [{ reason: 'queue' }],
+    grants: { read: false },
+  })
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 } })
+})
+
 it('keeps the manual deadline and the saved result through two restarts', async () => {
   const test = await interrupt()
   vi.mocked(reconcile).mockResolvedValueOnce('completed')
@@ -561,6 +671,44 @@ it('keeps the manual deadline and the saved result through two restarts', async 
   await test.retry()
   await vi.advanceTimersByTimeAsync(0)
   expect(test.readBatch.mock.calls[1][1]).toEqual([issue])
+})
+
+it('keeps automatic checks after recovering a partially successful manual write', async () => {
+  const test = await interrupt('15')
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 }, retryAt: test.retryAt })
+  await vi.advanceTimersByTimeAsync(15 * minute - 1)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  expect(test.readBatch.mock.calls[1].slice(1, 3)).toEqual([[url], 'automatic'])
+})
+
+it('leaves a recovered manual preview open without repeatedly dispatching overdue work', async () => {
+  const test = await setup()
+  test.released.mockImplementationOnce(() => {
+    throw new Error('Interrupted after journaling')
+  })
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.queue.all()[0].pending).toBeDefined()
+  vi.mocked(reconcile).mockResolvedValueOnce('retry')
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  const { preview } = await test.status()
+  expect(preview).toBeDefined()
+  await vi.advanceTimersByTimeAsync(15 * minute + 1)
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  await vi.advanceTimersByTimeAsync(20)
+  unsubscribe()
+  expect((await test.status()).preview?.id).toBe(preview!.id)
+  expect(listener).not.toHaveBeenCalled()
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  await test.decide('confirm')
+  expect(test.save).toHaveBeenCalledOnce()
 })
 
 it('keeps the untouched plan when Retry is too early', async () => {
@@ -604,6 +752,7 @@ it('keeps a paused background batch until explicit retry and reuses its offline 
   const [row] = test.queue.all()
   row.manual = false
   row.state.retryAt = undefined
+  row.accountRetryAt = undefined
   test.queue.put(row)
   test.files.set('app', null)
   vi.mocked(reconcile).mockResolvedValue('retry')
@@ -639,9 +788,63 @@ it('bounds automatic retries for transient failures and keeps manual-only sync o
     retryAt: Date.now() + 2 * minute,
     problems: [{ url, reason: 'network_error' }],
   })
-  await vi.advanceTimersByTimeAsync(30 * minute)
+  await configure('off')
+  await configure('auto')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect((await status()).retryAt).toBe(Date.now() + 2 * minute)
+  await vi.advanceTimersByTimeAsync(28 * minute)
   expect(readBatch).toHaveBeenCalledTimes(22)
 })
+
+it('keeps the later network deadline when applying settings during a provider wait', async () => {
+  const test = await setup(false, [url, url + '1'])
+  test.readBatch.mockImplementation(async (_, targets) =>
+    targets.map((input) => ({
+      ok: false,
+      input,
+      ref: null,
+      error:
+        input === url
+          ? { code: 'network_error', message: 'Offline' }
+          : { code: 'rate_limited', message: 'Wait', retryAt: new Date(Date.now() + 1000) },
+    })),
+  )
+  await test.configure('auto')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect(test.readBatch.mock.calls[0][1]).toHaveLength(2)
+  await test.configure('auto')
+  expect((await test.status()).retryAt).toBe(Date.now() + 5000)
+  await vi.advanceTimersByTimeAsync(4999)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+})
+
+it.each([false, true])(
+  'restores the account deadline before another collection reads (disconnect first: %s)',
+  async (disconnect) => {
+    const test = await setup()
+    await test.configure('auto')
+    await test.addCollection('5')
+    const retryAt = new Date(Date.now() + 22 * minute)
+    test.readBatch.mockResolvedValueOnce([
+      {
+        ok: false,
+        input: url,
+        ref: null,
+        error: { code: 'rate_limited', message: 'Wait', retryAt },
+      },
+    ])
+    await vi.advanceTimersByTimeAsync(2 * minute)
+    expect(test.readBatch).toHaveBeenCalledOnce()
+    if (disconnect) test.sync.disconnect(test.id)
+    await test.restart()
+    await vi.advanceTimersByTimeAsync(20 * minute - 1)
+    expect(test.readBatch).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(test.readBatch).toHaveBeenCalledTimes(disconnect ? 2 : 3)
+  },
+)
 
 it.each(['auto', '5'] as const)(
   'rechecks the account allowance before dispatch on %s',
@@ -838,6 +1041,54 @@ it('rechecks a pending public merge after a private source change without anothe
   expect((await test.status()).latestChange).toMatchObject({ changed: 0, archiveCommit: 'archive' })
 })
 
+it('keeps retained merge evidence and the full move plan across interrupted archive recovery', async () => {
+  const test = await setup()
+  await test.archiveGrants(true)
+  const [row] = test.queue.all()
+  const entry = {
+    state: 'merged' as const,
+    mergedAt: '2026-03-01T12:00:00Z',
+    observedAt: '2026-03-01T12:02:00Z',
+    mergeCommit: 'b'.repeat(40),
+  }
+  row.observations[url] = {
+    entry,
+    visibility: 'public',
+    retained: [['app', { ...entry, observedAt: '2026-03-01T12:01:00Z' }]],
+  }
+  row.destinationKey = 'local'
+  row.archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+  row.archivePlan = {
+    id: crypto.randomUUID(),
+    commit: 'archive',
+    branch: row.archiveDue.branch,
+    plan: {
+      sourceId: row.sourceId,
+      revision: row.archiveDue.revision,
+      moves: [
+        {
+          from: 'app/findings/001-label',
+          to: 'app/archive/001-label',
+          uuid: crypto.randomUUID(),
+          kind: 'finding',
+          outcome: 'resolved',
+          reason: 'The label fits.',
+          on: '2026-03-01',
+        },
+      ],
+      changes: [{ path: 'app/README.md', before: null, after: 'Calendar' }],
+    },
+  }
+  test.queue.put(row)
+  vi.mocked(inspectArchive).mockRejectedValueOnce(new Error('partial move'))
+  await test.restart()
+  expect(test.queue.all()[0]).toMatchObject({
+    observations: row.observations,
+    archiveDue: row.archiveDue,
+    archivePlan: row.archivePlan,
+  })
+})
+
 for (const completed of [true, false]) {
   it(
     'checks an interrupted archive without new move authority, completed=' + completed,
@@ -966,6 +1217,25 @@ async function privatePreview() {
   return { ...test, scope, original, grants }
 }
 
+it('checks a changed push URL remotely only after releasing the writer', async () => {
+  const { scope, acquired, released, decide, status, save } = await privatePreview()
+  const lookupMirror = vi.fn()
+  acquired.mockImplementationOnce(() => {
+    scope.mockImplementation(async (_, lookup) => {
+      if (lookup) lookupMirror()
+      return { key: 'mirror', destination: lookup ? 'public' : 'unknown', proof: undefined }
+    })
+  })
+  await decide('confirm')
+  expect(released).toHaveBeenCalledBefore(lookupMirror)
+  expect(lookupMirror).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+  expect(await status()).toMatchObject({
+    problems: [{ reason: 'exposure' }],
+    grants: { privateSources: [], write: false },
+  })
+})
+
 it('retires private grants even if a public mirror disappears before retry', async () => {
   const { scope, original, decide, retry, status, files } = await privatePreview()
   scope.mockImplementation(async (_, lookup) => ({
@@ -1079,12 +1349,10 @@ it('asks for a fresh sync when enabling archives clears a saved public merge', a
   expect(test.readBatch).toHaveBeenCalledTimes(2)
 })
 
-it('keeps unrelated read warnings after empty and blocked manual archive checks', async () => {
-  const test = await setup(true)
-  await test.archiveGrants(true)
+function openIssue(visibility: 'public' | 'private'): SyncResult {
   const ref = targetResolver()(issue)
   if (ref?.kind !== 'issue') throw new Error('Invalid fixture')
-  const privateIssue: SyncResult = {
+  return {
     ok: true,
     input: issue,
     ref: { ...ref, kind: ref.kind },
@@ -1092,11 +1360,72 @@ it('keeps unrelated read warnings after empty and blocked manual archive checks'
       url: issue,
       title: 'Dates',
       state: 'open',
-      visibility: 'private',
+      visibility,
       checkedAt: new Date(),
       updatedAt: new Date(),
     },
   }
+}
+
+it('keeps a busy manual save available for offline retry across an automatic poll', async () => {
+  const test = await setup(true, [])
+  test.readBatch.mockResolvedValueOnce([openIssue('public')])
+  test.preflight.mockImplementationOnce(() => {
+    throw new SyncBusyError()
+  })
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  const busy = {
+    stage: 'waiting',
+    pending: 1,
+    retryScheduled: false,
+    problems: [{ reason: 'sync-busy' }],
+  }
+  expect(await test.status()).toMatchObject(busy)
+  expect(test.queue.all()[0].next).toBe(Date.now() + 15 * minute)
+  test.readBatch.mockRejectedValue(new Error('Offline'))
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(await test.status()).toMatchObject(busy)
+  const [saved] = test.queue.all()
+  expect(saved.next).toBe(Date.now() + 15 * minute)
+  expect(saved.unsaved?.results[issue]).toBeDefined()
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  expect(test.files.get('app')).toContain(issue)
+  expect(test.queue.all()[0].unsaved).toBeUndefined()
+})
+
+it('drops superseded manual evidence only for targets rechecked by a poll', async () => {
+  const test = await setup(true)
+  test.readBatch.mockImplementationOnce(async (_, targets) =>
+    targets.map((target) => (target === issue ? openIssue('public') : test.merged)),
+  )
+  test.preflight.mockImplementationOnce(() => {
+    throw new SyncBusyError()
+  })
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  test.readBatch.mockResolvedValue([
+    { ok: false, input: url, ref: null, error: { code: 'forbidden', message: 'Denied' } },
+  ])
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  await test.restart()
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.readBatch.mock.calls.map((call) => call[1]).slice(1)).toEqual([[url], [url]])
+  expect(test.files.get('app')).toContain(issue)
+  expect(test.files.get('app')).not.toContain(url)
+})
+
+it('keeps unrelated read warnings after empty and blocked manual archive checks', async () => {
+  const test = await setup(true)
+  await test.archiveGrants(true)
+  const privateIssue = openIssue('private')
   test.readBatch.mockImplementationOnce(async (_, targets) =>
     targets.map((target) => (target === issue ? privateIssue : test.merged)),
   )
@@ -1113,6 +1442,63 @@ it('keeps unrelated read warnings after empty and blocked manual archive checks'
   await vi.advanceTimersByTimeAsync(0)
   expect((await test.status()).problems).toEqual([{ reason: 'archive-blocked' }, ...problems!])
   expect(test.readBatch).toHaveBeenCalledOnce()
+})
+
+it('keeps manual sync available when turning off a schedule owned by another process', async () => {
+  const test = await setup()
+  vi.mocked(acquireSyncLock).mockResolvedValueOnce(undefined)
+  await test.restart()
+  expect((await test.status()).problems?.[0].reason).toBe('schedule-busy')
+  expect(await test.configure('off')).toMatchObject({ stage: 'idle', pending: 0 })
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('cancel')
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+})
+
+it('reacquires the schedule after a temporary failure to access the folder', async () => {
+  const test = await setup()
+  vi.mocked(acquireSyncLock).mockRejectedValueOnce(new Error('Unavailable'))
+  await test.restart()
+  expect((await test.status()).problems?.[0].reason).toBe('queue')
+  test.readBatch.mockResolvedValue([
+    { ...test.merged, data: { ...test.merged.data, state: 'open', mergedAt: undefined } },
+  ])
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  await vi.advanceTimersByTimeAsync(15 * minute)
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  expect(test.readBatch.mock.calls[1][2]).toBe('automatic')
+})
+
+it('resumes regular checks after retrying a changed destination', async () => {
+  const test = await setup()
+  const scope = vi.mocked(destinationScope)
+  const original = { key: 'remote', destination: 'private' as const, proof: '[123]' }
+  onTestFinished(() => {
+    scope.mockResolvedValue({ key: 'local', destination: 'no-remote', proof: undefined })
+  })
+  scope.mockResolvedValue(original)
+  test.readBatch.mockResolvedValue([
+    { ...test.merged, data: { ...test.merged.data, state: 'open', mergedAt: undefined } },
+  ])
+  await test.configure('auto', undefined, { verifyRemote: true })
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  await test.decide('confirm')
+  scope.mockResolvedValue({ ...original, proof: '[456]' })
+  test.sync.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).problems?.[0].reason).toBe('access-changed')
+  scope.mockResolvedValue(original)
+  await test.retry()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).stage).toBe('idle')
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect(test.readBatch).toHaveBeenCalledTimes(3)
+  expect(test.readBatch.mock.calls[2][2]).toBe('automatic')
 })
 
 it('does not resume an automatic write when another process owns scheduling', async () => {
@@ -1134,28 +1520,23 @@ it('does not resume an automatic write when another process owns scheduling', as
 
 it('notifies observers when an interrupted write cannot be reconciled', async () => {
   const test = await interrupt()
-  vi.mocked(reconcile).mockResolvedValue('blocked')
+  vi.mocked(reconcile).mockResolvedValueOnce('blocked')
   await test.restart()
+  let finish!: (result: 'blocked') => void
+  vi.mocked(reconcile).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
   const listener = vi.fn()
   const unsubscribe = test.sync.subscribe(listener)
   await test.retry()
+  listener.mockClear()
+  finish('blocked')
   await vi.advanceTimersByTimeAsync(0)
   expect(test.queue.all()[0].state.stage).toBe('blocked')
   expect(listener).toHaveBeenCalledWith(test.id)
   unsubscribe()
-})
-
-it('isolates malformed observations from neighboring stored sessions', async () => {
-  const { queue, id } = await setup()
-  const saved = queue.all().find((row) => row.connection === id)!
-  queue.put({ ...saved, connection: 'broken', observations: JSON.parse('{"u":null}') })
-  queue.put({ ...saved, connection: 'valid' })
-  expect(
-    queue
-      .all()
-      .map((row) => row.connection)
-      .sort(),
-  ).toEqual([id, 'valid'].sort())
 })
 
 it('sends only the preview identity until the authorized view requests its changes', async () => {

@@ -1,15 +1,27 @@
-import { statusProvider } from '#src/gh'
+import { statusProvider, verificationFailure, withRecordsLimits } from '#src/gh'
 import type { RequestProvider } from '#src/index'
 
 export async function repositoryVisibility(
   provider: RequestProvider,
   repo: string,
   signal?: AbortSignal,
+  onLimit?: (retryAt: number) => void,
 ) {
   if (!/^[a-z0-9_-]+\/(?!\.{1,2}$)[a-z0-9_.-]+$/.test(repo)) return
-  const { status, data } = await statusProvider(provider).request('GET', '/repos/' + repo, {
-    signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
-  })
+  const request = () =>
+    statusProvider(provider).request('GET', '/repos/' + repo, {
+      signal: AbortSignal.any([AbortSignal.timeout(15000), ...(signal ? [signal] : [])]),
+    })
+  const response = onLimit
+    ? await withRecordsLimits(request).catch((error) => {
+        const failure = verificationFailure(error)
+        if (failure.status !== 'rate-limited') throw error
+        onLimit(failure.retryAt)
+      })
+    : await request()
+  if (!response) return
+  const { status, data, rateLimit } = response
+  if (rateLimit?.remaining === 0 && rateLimit.resetAt) onLimit?.(rateLimit.resetAt.getTime())
   if (
     status !== 200 ||
     !data ||

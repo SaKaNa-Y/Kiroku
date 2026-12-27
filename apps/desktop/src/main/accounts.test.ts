@@ -513,3 +513,47 @@ it('accepts only matching GitHub destination identities under the active binding
   expect(await accounts.destination(work.version, 'example/..')).toBeUndefined()
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it('defers other destinations on a REST limit without borrowing GraphQL allowance', async () => {
+  const { accounts } = await setup()
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi.spyOn(globalThis, 'fetch')
+  onTestFinished(() => {
+    api.mockRestore()
+    clock.mockRestore()
+  })
+  api.mockResolvedValueOnce(Response.json({ id: 7, login: 'work' }))
+  const preview = await accounts.run({
+    action: 'verify-token',
+    token: 'ghp_fixture',
+    remember: false,
+  })
+  if (preview.kind !== 'preview') throw new Error(preview.kind)
+  const { version } = preview.next
+  await accounts.run({ action: 'confirm', preview: version })
+  const repo = { id: 42, visibility: 'private', private: true, full_name: 'example/other' }
+  api
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 429,
+        headers: {
+          'retry-after': '1',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(Date.now() / 1000 + 5),
+        },
+      }),
+    )
+    .mockImplementation(async () => Response.json(repo))
+  expect(await accounts.destination(version, 'example/calendar')).toBeUndefined()
+  expect(await accounts.destination(version, 'example/other')).toBeUndefined()
+  clock.mockReturnValue(Date.now() + 4999)
+  expect(await accounts.destination(version, 'example/other')).toBeUndefined()
+  expect(api).toHaveBeenCalledTimes(2)
+  expect(accounts.backgroundAt(version, 1)).toBe(0)
+  clock.mockReturnValue(Date.now() + 1)
+  expect(await accounts.destination(version, 'example/other')).toEqual({
+    id: 42,
+    visibility: 'private',
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+})
