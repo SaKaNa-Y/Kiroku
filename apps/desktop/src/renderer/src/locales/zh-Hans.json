@@ -88,6 +88,8 @@
     "totals": "已检查 {{checked}} 项 · 更改 {{changed}} 项",
     "localCommit": "本地提交",
     "problem": {
+      "scheduleBusy": "另一个进程正在自动同步此文件夹。停止该进程后重试，即可接管自动同步。",
+      "writeBusy": "另一个进程正在写入此文件夹，请稍后重试。",
       "archiveUnverified": "归档需要重新核实合并信息。请重试以再次查询 GitHub。",
       "exposure": "此目标现已公开，已暂停写入。请在分享前检查已保存的文件和 Git 历史。",
       "archiveBlocked": "请检查归档目录和待处理的修改。状态提交已保留。",

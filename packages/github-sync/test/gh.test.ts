@@ -59,18 +59,22 @@ exit ${code}
     install,
     calls: () => readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean),
     requests: [] as string[],
+    identities: [] as Response[],
     status: async (_auth: string) => success(),
   }
   t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
     state.requests.push(input)
     const auth = new Headers(init.headers).get('authorization') ?? ''
-    if (input.endsWith('/user'))
+    if (input.endsWith('/user')) {
+      const reply = state.identities.shift()
+      if (reply) return reply
       return Response.json(
         { id: state.id, login: state.login },
         {
           headers: state.scopes ? { 'x-oauth-scopes': state.scopes } : {},
         },
       )
+    }
     return state.status(auth)
   })
   return state
@@ -523,4 +527,131 @@ test('pauses after the replacement for a rejected CLI token cannot be verified',
   assert.equal(client.isPaused(), true)
   await assert.rejects(client.recheck(), isCredentialRejected)
   assert.equal(calls, 2)
+})
+
+for (const source of ['verified CLI', 'verified token', 'token', 'CLI'] as const) {
+  test(`returns Records rate limits immediately and shares deadlines for ${source}`, async (t) => {
+    const f = fixture(t)
+    f.install('first')
+    const now = Date.UTC(2026, 0, 1)
+    t.mock.timers.enable({ apis: ['Date'], now })
+    const sync =
+      source === 'token'
+        ? createGitHubSync({ token: 'ghp_fixture', backoffOnLimit: true })
+        : createGitHubSync({
+            provider:
+              source === 'CLI'
+                ? gh()
+                : (
+                    await (source === 'verified CLI'
+                      ? verifyCliAccount('alice')
+                      : verifyTokenAccount('ghp_fixture'))
+                  ).provider,
+            backoffOnLimit: true,
+          })
+    let calls = 0
+    const replies = [
+      new Response(null, { status: 429, headers: { 'retry-after': '1' } }),
+      new Response(null, {
+        status: 429,
+        headers: {
+          'retry-after': '1',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(now / 1000 + 5),
+        },
+      }),
+      Response.json({ errors: [{ type: 'RATE_LIMITED' }] }, { headers: { 'retry-after': '2' } }),
+      new Response(null, { status: 429 }),
+      Response.json({ errors: [{ type: 'RATE_LIMITED' }] }),
+      success(),
+    ]
+    f.status = async () => replies[calls++]
+    for (const [index, seconds] of [1, 4, 2, 60, 120].entries()) {
+      const result = await sync.fetch(url)
+      assert.ok(!result.ok && result.error.code === 'rate_limited')
+      assert.deepEqual(result.error.retryAt, new Date(Date.now() + seconds * 1000))
+      const blocked = await sync.fetch(url + '2')
+      assert.ok(!blocked.ok && blocked.error.code === 'rate_limited')
+      assert.deepEqual(blocked.error.retryAt, result.error.retryAt)
+      assert.equal(calls, index + 1)
+      t.mock.timers.tick(seconds * 1000)
+    }
+    assert.ok((await sync.fetch(url)).ok)
+    assert.equal(calls, replies.length)
+  })
+}
+
+test('handles a lazy CLI identity limit before sending the Records query', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  const now = Date.UTC(2026, 0, 1)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  f.identities.push(
+    new Response(null, {
+      status: 429,
+      headers: {
+        'retry-after': '1',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(now / 1000 + 300),
+      },
+    }),
+  )
+  const sync = createGitHubSync({ provider: gh(), backoffOnLimit: true })
+  const result = await sync.fetch(url)
+  assert.ok(!result.ok && result.error.code === 'rate_limited')
+  assert.deepEqual(result.error.retryAt, new Date(now + 300_000))
+  t.mock.timers.tick(299_999)
+  assert.equal((await sync.fetch(url)).ok, false)
+  assert.deepEqual(f.requests, ['https://api.github.com/user'])
+  t.mock.timers.tick(1)
+  assert.ok((await sync.fetch(url)).ok)
+})
+
+test('retains the standalone retry for lazy CLI verification', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  f.identities.push(new Response(null, { status: 429, headers: { 'retry-after': '0' } }))
+  assert.ok((await createGitHubSync({ provider: gh() }).fetch(url)).ok)
+  assert.deepEqual(
+    f.requests.map((request) => new URL(request).pathname),
+    ['/user', '/user', '/graphql'],
+  )
+})
+
+test('keeps the one verified CLI credential replacement separate from Records throttling', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  const { provider } = await verifyCliAccount('alice')
+  const sync = createGitHubSync({ provider, backoffOnLimit: true })
+  const sent: string[] = []
+  f.status = async (auth) => {
+    sent.push(auth.split(' ').at(-1)!)
+    if (sent.length === 1) {
+      f.install('second')
+      return new Response(null, { status: 401 })
+    }
+    return new Response(null, { status: 429, headers: { 'retry-after': '0' } })
+  }
+  const result = await sync.fetch(url)
+  assert.ok(!result.ok && result.error.code === 'rate_limited')
+  assert.deepEqual(sent, ['first', 'second'])
+})
+
+test('retains the standalone short retry for token and CLI reads', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  for (const sync of [
+    createGitHubSync({ token: 'ghp_fixture' }),
+    createGitHubSync({ provider: gh() }),
+    createGitHubSync({ provider: (await verifyCliAccount('alice')).provider }),
+    createGitHubSync({ provider: (await verifyTokenAccount('ghp_fixture')).provider }),
+  ]) {
+    let calls = 0
+    f.status = async () =>
+      ++calls === 1
+        ? new Response(null, { status: 429, headers: { 'retry-after': '0' } })
+        : success()
+    assert.ok((await sync.fetch(url)).ok)
+    assert.equal(calls, 2)
+  }
 })

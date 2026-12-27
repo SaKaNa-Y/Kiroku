@@ -321,3 +321,17 @@ test('a full manual sync restores polling after an unexpected automatic failure'
   calls[2].finish()
   await scheduler.stop('a')
 })
+
+test('stopping a failed acquisition leaves its error with the starter', async () => {
+  const scheduler = new SyncScheduler({
+    acquire: async () => {
+      throw new Error('Folder unavailable')
+    },
+    authorization: () => access.authorization,
+    due: () => undefined,
+    run: async () => assert.fail('No lock acquired'),
+    snapshot: () => undefined,
+  })
+  const starting = scheduler.start('a')
+  await Promise.all([assert.rejects(starting, /Folder unavailable/), scheduler.stop('a')])
+})

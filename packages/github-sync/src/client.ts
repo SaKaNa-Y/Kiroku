@@ -19,7 +19,7 @@ import type {
   SyncError,
 } from '#src/index'
 import { createBatcher, type Outcome } from '#src/batch'
-import { recheckAccess } from '#src/gh'
+import { recheckAccess, recordsLimits, withRecordsLimits } from '#src/gh'
 import { readStatus } from '#src/status'
 import { targetResolver } from '#src/targets'
 
@@ -50,7 +50,11 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
   const provider =
     options.token === undefined
       ? options.provider
-      : github({ auth: { type: 'token', token: options.token }, readOnly: true })
+      : github({
+          ...(options.backoffOnLimit ? recordsLimits : {}),
+          auth: { type: 'token', token: options.token },
+          readOnly: true,
+        })
   if (
     typeof provider?.request !== 'function' ||
     ('forge' in provider && provider.forge !== 'github')
@@ -63,10 +67,12 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
     (signal) => (read ? undefined : recheckAccess(provider, signal)),
     async (refs, signal, limit) => {
       try {
-        const outcomes =
-          read === undefined
-            ? await readStatus(provider, refs, { signal }, limit, options.onBudget)
-            : await read(provider, refs, { signal })
+        const request = () => readStatus(provider, refs, { signal }, limit, options.onBudget)
+        const outcomes = read
+          ? await read(provider, refs, { signal })
+          : options.backoffOnLimit
+            ? await withRecordsLimits(request)
+            : await request()
         return new Map(outcomes.map((result) => [threadKey(result.ref), result]))
       } catch (cause) {
         const error = describeFailure(cause)

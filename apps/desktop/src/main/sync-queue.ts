@@ -14,6 +14,15 @@ const summary = z.object({
   commit: z.optional(z.string()),
   archiveCommit: z.optional(z.string()),
 })
+const problems = z.optional(
+  z.array(
+    z.object({
+      reason: z.string(),
+      url: z.optional(z.string()),
+      projectId: z.optional(z.string()),
+    }),
+  ),
+)
 // Previews and display-only fields are rebuilt by the active session.
 const state: z.ZodMiniType<SyncState> = z.object({
   folder: z.string(),
@@ -25,15 +34,7 @@ const state: z.ZodMiniType<SyncState> = z.object({
   latestManual: z.optional(summary),
   latestChange: z.optional(summary),
   destination: z.optional(z.enum(['public', 'private', 'no-remote', 'unknown'])),
-  problems: z.optional(
-    z.array(
-      z.object({
-        reason: z.string(),
-        url: z.optional(z.string()),
-        projectId: z.optional(z.string()),
-      }),
-    ),
-  ),
+  problems,
   exposure: z.optional(
     z.nullable(z.object({ files: count, history: count, paths: z.array(z.string()) })),
   ),
@@ -90,6 +91,7 @@ const archivePlan = z.object({
     changes: z.array(z.object({ path, before: z.nullable(z.string()), after: z.string() })),
   }),
 })
+const unsaved = z.optional(z.object({ baseline: z.string(), results: observations }))
 const session = z.object({
   connection: z.string(),
   path: z.string(),
@@ -100,13 +102,16 @@ const session = z.object({
   destinationKey: z.optional(z.string()),
   proof: z.optional(z.string()),
   wasPrivate: z.optional(z.boolean()),
+  accountRetryAt: z.optional(count),
   attempts: count,
   manual: z.boolean(),
   confirmed: z.boolean(),
   next: z.optional(count),
   state,
   observations,
-  unsaved: z.optional(z.object({ baseline: z.string(), results: observations })),
+  unsaved,
+  manualRetry: problems,
+  pollUnsaved: unsaved,
   archiveDue: z.optional(
     z.object({ branch: z.string(), revision: z.string(), targets: z.array(z.string()) }),
   ),

@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { acquireSyncLock } from '#src/sync-lock'
+import { SyncBusyError } from '#src/git-transaction'
 import { inspectSnapshotBatch } from '#src/git-recovery'
 import type { GitHost } from '#src/git-store'
 
 /** A profile stores sessions independently from the working copy and its disposable caches. */
 export interface SyncStorage<Row extends { connection: string }> {
   all(): Row[]
+  /** Reject unreadable entries. The receipt atomically clears only the row that was read. */
+  read?(connection: string): { row: Row; clear: () => boolean } | undefined
   put(row: Row): void
   remove(connection: string): void
   /** Persist before returning. Reject an occupied key. The callback atomically removes only this write. */
@@ -63,6 +67,34 @@ export function journalWrites(
     access: () => host.access(),
     check: (...args) => host.check(...args),
     beforeWrite: host.beforeWrite?.bind(host),
+    async recover(signal) {
+      // Older adapters have no atomic receipt for existing rows. Leave those for the host.
+      if (!storage.read)
+        return storage.all().some((row) => row.connection === connection) ? 'blocked' : 'ready'
+      if (!storage.read(connection)) return 'ready'
+      const release = await acquireSyncLock(host.root, 'write', {
+        waitMs: host.waitMs,
+        signal:
+          host.signal && signal ? AbortSignal.any([host.signal, signal]) : (host.signal ?? signal),
+      })
+      if (!release) throw new SyncBusyError()
+      try {
+        const pending = storage.read(connection)
+        if (!pending) return 'ready'
+        const access = await host.access()
+        const result = await reconcileWrite(host, pending.row, async () => {
+          const fresh = await host.access()
+          if (!access.read || !fresh.read || access.scope !== fresh.scope)
+            throw new Error('access-changed')
+        })
+        signal?.throwIfAborted()
+        host.signal?.throwIfAborted()
+        if (result === 'blocked' || !pending.clear()) return 'blocked'
+        return 'ready'
+      } finally {
+        await release()
+      }
+    },
     async apply(head, commit, changes, branch, verified) {
       // A later write can have the same paths and content, even without a Git commit.
       const clear = storage.insert({

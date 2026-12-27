@@ -16,6 +16,7 @@ type Access = Pick<
 }
 
 export interface GitHost {
+  recover?(signal?: AbortSignal): Promise<'ready' | 'blocked'>
   /** The caller can stop waiting before mutation. Authorization remains mandatory throughout. */
   caller?: AbortSignal
   waitMs?: number

@@ -74,6 +74,14 @@ export class SQLiteSyncStorage<Row extends { connection: string }> implements Sy
       db.prepare('DELETE FROM sessions WHERE connection=?').run(connection)
     })
   }
+  read(connection: string) {
+    const saved = this.open()
+      .prepare('SELECT data FROM sessions WHERE connection=?')
+      .get(connection)
+    if (!saved) return
+    const data = String(saved.data)
+    return { row: this.decode(connection, data), clear: this.receipt(connection, data) }
+  }
   insert(row: Row) {
     const { connection } = row
     const data = JSON.stringify(row)
@@ -83,6 +91,9 @@ export class SQLiteSyncStorage<Row extends { connection: string }> implements Sy
       )
       .run(connection, data)
     if (!result.changes) throw new Error('Unresolved sync session')
+    return this.receipt(connection, data)
+  }
+  private receipt(connection: string, data: string) {
     return () =>
       this.open()
         .prepare('DELETE FROM sessions WHERE connection=? AND data=?')

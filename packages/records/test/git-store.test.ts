@@ -67,7 +67,7 @@ async function fixture(t: TestContext, distinctTargets = false) {
   git('add', 'note')
   await write('note', 'draft')
   const date = '2026-04-07T09:08:07Z'
-  const state = { calls: 0, scope: 'device', write: true, commit: true }
+  const state = { calls: 0, scope: 'device', write: true, commit: true, merge: 'a'.repeat(40) }
   const client = createGitHubSync({
     provider: {
       async request() {
@@ -89,7 +89,7 @@ async function fixture(t: TestContext, distinctTargets = false) {
                   isDraft: false,
                   closedAt: date,
                   mergedAt: date,
-                  mergeCommit: { oid: 'a'.repeat(40) },
+                  mergeCommit: { oid: state.merge },
                 },
               },
             },
@@ -650,6 +650,10 @@ test('a one-off run records only the write and retains it on interruption', asyn
   const rows = new Map<string, JournalEntry>()
   const storage: import('@kiroku/records/sync').SyncStorage<JournalEntry> = {
     all: () => [...rows.values()],
+    read(id) {
+      const row = rows.get(id)
+      if (row) return { row, clear: () => rows.get(id) === row && rows.delete(id) }
+    },
     put(row) {
       rows.set(row.connection, row)
     },
@@ -666,11 +670,20 @@ test('a one-off run records only the write and retains it on interruption', asyn
     runSync({ host: journalWrites(host, storage, 'local'), client, confirm: async () => allow })
   assert.equal((await run(false)).status, 'cancelled')
   assert.equal(rows.size, 0)
+  const apply = host.apply
   host.apply = async () => {
     throw new Error('interrupted')
   }
   assert.equal((await run(true)).status, 'failed')
   const pending = rows.get('local')!
+  const legacy = { ...storage, read: undefined }
+  const blocked = await runSync({
+    host: journalWrites(host, legacy, 'local'),
+    client,
+    confirm: async () => true,
+  })
+  assert.equal(blocked.status, 'blocked')
+  assert.equal(rows.get('local'), pending)
   assert.deepEqual(Object.keys(pending).sort(), [
     'branch',
     'changes',
@@ -679,6 +692,79 @@ test('a one-off run records only the write and retains it on interruption', asyn
     'head',
     'writeId',
   ])
-  assert.equal((await run(true)).status, 'failed')
-  assert.equal(rows.get('local'), pending)
+  host.apply = apply
+  const complete = host.complete
+  host.complete = async () => {
+    throw new Error('exit after Git commit')
+  }
+  const interrupted = await run(true)
+  assert.equal(interrupted.status, 'failed')
+  assert.equal(interrupted.commits.length, 1)
+  assert.equal(rows.size, 1)
+  host.complete = complete
+  const resumed = await run(true)
+  assert.equal(resumed.status, 'unchanged')
+  assert.equal(rows.size, 0)
+})
+
+test('a verified write without a commit clears its SQLite journal', async (t) => {
+  const { host, client, state } = await fixture(t)
+  state.commit = false
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const result = await runSync({
+    host: journalWrites(host, storage, 'local'),
+    client,
+    confirm: async () => true,
+  })
+  assert.equal(result.status, 'saved')
+  assert.deepEqual(result.commits, [])
+  assert.deepEqual(storage.all(), [])
+})
+
+test('a shared journal keeps the next interrupted write when the first round finishes', async (t) => {
+  const { host, client, state, git } = await fixture(t)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const options = { host: journalWrites(host, storage, 'local'), client, confirm: async () => true }
+  let interrupted: JournalEntry | undefined
+  host.complete = async () => {
+    const [first] = storage.all()
+    state.merge = 'b'.repeat(40)
+    const apply = host.apply
+    host.apply = async (...args) => {
+      await apply(...args)
+      throw new Error('Interrupted before commit')
+    }
+    const next = await runSync(options)
+    assert.equal(next.status, 'failed')
+    assert.match(String(next.error), /Interrupted before commit/)
+    interrupted = storage.all()[0]
+    assert.notEqual(interrupted.writeId, first.writeId)
+    assert.equal(interrupted.head, first.commit)
+  }
+  assert.equal((await runSync(options)).status, 'saved')
+  assert.ok(interrupted)
+  assert.equal(git('rev-parse', 'HEAD'), interrupted.head)
+  assert.deepEqual(storage.all(), [interrupted])
+})
+
+test('recovery cannot clear a replacement written during verification', async (t) => {
+  const { host, client, state } = await fixture(t)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const options = { host: journalWrites(host, storage, 'local'), client, confirm: async () => true }
+  host.complete = async () => {
+    throw new Error('Interrupted after commit')
+  }
+  assert.equal((await runSync(options)).status, 'failed')
+  const replacement = { ...storage.all()[0], writeId: crypto.randomUUID() }
+  const check = host.check
+  host.check = async (...args) => {
+    await check(...args)
+    storage.put(replacement)
+  }
+  assert.equal((await runSync(options)).status, 'blocked')
+  assert.deepEqual(storage.all(), [replacement])
+  assert.equal(state.calls, 1)
 })
