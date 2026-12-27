@@ -458,3 +458,35 @@ for (const archive of [true, false])
     assert.deepEqual(result.commits, [{ type: 'status', sha: git('rev-parse', 'HEAD') }])
     assert.equal(git('rev-list', '--count', 'HEAD'), '2')
   })
+
+test('respect host cancellation alone and alongside a round signal', async (t) => {
+  const { host, client, git } = await fixture(t)
+  const head = git('rev-parse', 'HEAD')
+  for (const signal of [undefined, new AbortController().signal]) {
+    const caller = new AbortController()
+    host.caller = caller.signal
+    host.beforeWrite = async () => caller.abort()
+    const result = await runSync({ host, client, signal, confirm: async () => true })
+    assert.equal(result.status, 'cancelled')
+    assert.deepEqual(result.commits, [])
+    assert.equal(git('rev-parse', 'HEAD'), head)
+  }
+})
+
+test('run a round with a class host and preserve its receiver', async (t) => {
+  const { host, client, git } = await fixture(t)
+  class Adapter {
+    #host = host
+    root = host.root
+    sourceId = host.sourceId
+    access() {
+      return this.#host.access()
+    }
+    check = host.check
+    apply = host.apply
+    complete = host.complete
+  }
+  const result = await runSync({ host: new Adapter(), client, confirm: async () => true })
+  assert.equal(result.status, 'saved')
+  assert.deepEqual(result.commits, [{ type: 'status', sha: git('rev-parse', 'HEAD') }])
+})
