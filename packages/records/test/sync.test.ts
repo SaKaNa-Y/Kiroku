@@ -287,6 +287,20 @@ test('disputed revisions need confirmation before correcting even archive-only r
   for (const id of ['0', '1'])
     f.files.set(id, serializeSnapshot(new Map([[pr, { ...merged, mergeCommit: id.repeat(40) }]])))
   const before = new Map(f.files)
+  const failed = await syncSnapshots({
+    store: f.store,
+    client: {
+      fetch: async () => [
+        { input: pr, ref: null, ok: false, error: { code: 'timeout', message: 'Timeout' } },
+      ],
+    },
+    confirm: async () => assert.fail('Do not save disputed facts.'),
+  })
+  assert.deepEqual(
+    failed.problems.map((p) => p.reason),
+    ['merge-conflict', 'timeout'],
+  )
+  assert.deepEqual(f.files, before)
   f.respond(pr, 'MERGED', 'PUBLIC', null)
   assert.equal((await f.run()).problems[0].reason, 'merge-conflict')
   assert.deepEqual(f.files, before)

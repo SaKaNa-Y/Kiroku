@@ -233,14 +233,9 @@ async function plan(
       (conflict &&
         (value.entry.state !== 'merged' || (conflict.needsCommit && !value.entry.mergeCommit)))
     ) {
-      problems.push({
-        url,
-        reason: conflict
-          ? 'merge-conflict'
-          : !result || result.ok
-            ? 'unverified'
-            : result.error.code,
-      })
+      if (conflict) problems.push({ url, reason: 'merge-conflict' })
+      if (result && !result.ok) problems.push({ url, reason: result.error.code })
+      else if (!conflict) problems.push({ url, reason: 'unverified' })
       continue
     }
     verified.set(url, { entry: value.entry, visibility: value.visibility })
@@ -423,3 +418,11 @@ export function repositoryMoveReport(inventory: Collection['inventory'], from: s
   }
   return { source, destination, active, archived }
 }
+
+export {
+  SyncScheduler,
+  type RoundRequest,
+  type ScheduledRound,
+  type SchedulerHost,
+} from '#src/scheduler'
+export { planNextSync, defaultRetryDelays } from '#src/sync-retry'
