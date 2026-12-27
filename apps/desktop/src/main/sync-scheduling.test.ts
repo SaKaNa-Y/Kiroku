@@ -1527,26 +1527,34 @@ it('does not resume an automatic write when another process owns scheduling', as
   expect(reconcile).toHaveBeenCalledOnce()
 })
 
-it('notifies observers when an interrupted write cannot be reconciled', async () => {
-  const test = await interrupt()
-  vi.mocked(reconcile).mockResolvedValueOnce('blocked')
-  await test.restart()
-  let finish!: (result: 'blocked') => void
-  vi.mocked(reconcile).mockReturnValueOnce(
-    new Promise((resolve) => {
-      finish = resolve
-    }),
-  )
-  const listener = vi.fn()
-  const unsubscribe = test.sync.subscribe(listener)
-  await test.retry()
-  listener.mockClear()
-  finish('blocked')
-  await vi.advanceTimersByTimeAsync(0)
-  expect(test.queue.all()[0].state.stage).toBe('blocked')
-  expect(listener).toHaveBeenCalledWith(test.id)
-  unsubscribe()
-})
+it.each([true, false])(
+  'notifies observers when recovery ends, including after a pause (%s)',
+  async (paused) => {
+    const test = await interrupt()
+    vi.mocked(reconcile).mockResolvedValueOnce('blocked')
+    await test.restart()
+    let finish!: (result: 'blocked') => void
+    vi.mocked(reconcile).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const listener = vi.fn()
+    const unsubscribe = test.sync.subscribe(listener)
+    await test.retry()
+    if (paused) {
+      test.pause()
+      expect((await test.status()).dismissible).toBeUndefined()
+    }
+    listener.mockClear()
+    finish('blocked')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.queue.all()[0].state.stage).toBe('blocked')
+    expect((await test.status()).dismissible).toBe(test.queue.all()[0].pending!.id)
+    expect(listener).toHaveBeenCalledWith(test.id)
+    unsubscribe()
+  },
+)
 
 it('sends only the preview identity until the authorized view requests its changes', async () => {
   const { start, status, decide } = await setup()
@@ -1567,6 +1575,34 @@ it('rejects an unknown preview without stopping the first scheduled round', asyn
   expect((await status()).stage).toBe('idle')
   await vi.advanceTimersByTimeAsync(2 * minute)
   expect(readBatch).toHaveBeenCalledOnce()
+})
+
+it('notifies a manual archive observer when the final queue write fails', async () => {
+  const test = await setup()
+  await test.archiveGrants(true)
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  let finish!: (result: undefined) => void
+  vi.mocked(archiveVerified).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  await test.archive()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await test.status()).stage).toBe('checking')
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  const put = vi.spyOn(SyncQueue.prototype, 'put').mockImplementationOnce(() => {
+    throw new Error('queue')
+  })
+  onTestFinished(() => put.mockRestore())
+  finish(undefined)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(await test.status()).toMatchObject({ stage: 'blocked', problems: [{ reason: 'queue' }] })
+  expect(listener).toHaveBeenCalledWith(test.id)
+  unsubscribe()
 })
 
 it('withdraws an open private preview when a background check pauses its account', async () => {

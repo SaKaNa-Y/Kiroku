@@ -300,11 +300,7 @@ export class RecordsSync {
           )
             blocked(session.state, 'access-changed')
         })
-        .finally(() => {
-          session.running = undefined
-          this.save(session)
-        })
-        .catch(() => blocked(session.state, 'queue'))
+        .finally(() => this.finish(session))
     }
   }
   private providerDeadline(session: Session) {
@@ -413,6 +409,18 @@ export class RecordsSync {
     saved.accountRetryAt = deadline > Date.now() ? deadline : undefined
     this.queue.put(saved)
     this.changed(session.connection)
+  }
+  private finish(session: Session, generation = session.generation) {
+    session.running = undefined
+    if (this.sessions.get(session.connection) !== session) return
+    // A revoked plan becomes dismissible only once recovery has stopped.
+    if (session.generation !== generation) return this.changed(session.connection)
+    try {
+      this.save(session)
+    } catch {
+      blocked(session.state, 'queue')
+      this.changed(session.connection)
+    }
   }
   private async account() {
     const result = await this.accounts.run({ action: 'list' })
@@ -789,11 +797,7 @@ export class RecordsSync {
       .catch((error) => {
         if (generation === session.generation) archiveBlocked(state, error)
       })
-      .finally(() => {
-        session.running = undefined
-        this.save(session)
-      })
-      .catch(() => blocked(state, 'queue'))
+      .finally(() => this.finish(session))
   }
   private recover(session: Session, retry: boolean) {
     const { pending, generation, state } = session
@@ -866,14 +870,7 @@ export class RecordsSync {
         }
       })
       .catch(() => blocked(state, 'queue'))
-      .finally(() => {
-        session.running = undefined
-        if (session.generation === generation) this.save(session)
-      })
-      .catch(() => {
-        blocked(state, 'queue')
-        this.changed(session.connection)
-      })
+      .finally(() => this.finish(session, generation))
   }
   private waitForRetry(session: Session) {
     const { state } = session
@@ -935,12 +932,10 @@ export class RecordsSync {
       .finally(() => {
         session.controller = undefined
         session.joinable = undefined
-        session.running = undefined
         session.decide = undefined
         state.preview = undefined
-        this.save(session)
+        this.finish(session)
       })
-      .catch(() => blocked(state, 'queue'))
   }
   private invalidate(session: Session, destination: SyncState['destination']) {
     void this.scheduler.stop(session.connection)
