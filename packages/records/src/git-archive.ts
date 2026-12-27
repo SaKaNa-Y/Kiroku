@@ -4,7 +4,7 @@ import { readCollection } from '#src/collection'
 import { planArchive, type ArchiveInput, type ArchivePlan } from '#src/archive-plan'
 import { evaluateRecord } from '#src/eligibility'
 import { gitSource } from '#src/git-source'
-import { commitSnapshots, recordsGit, repository } from '#src/git-transaction'
+import { commitSnapshots, recordsGit, repository, SyncBaseChanged } from '#src/git-transaction'
 import { validProjectPath } from '#src/declaration'
 import { readSnapshot, targetUrl, type SnapshotEntry } from '#src/snapshot'
 
@@ -32,6 +32,21 @@ function digest(bytes: Buffer | string) {
 // Only a single public fix with a check pinned to its exact integrated commit
 // has an unambiguous automatic target. Other records stay active for review.
 export async function archiveVerified(host: ArchiveHost) {
+  for (let attempt = 1; ; attempt++) {
+    host.caller?.throwIfAborted()
+    const skipped: Parameters<ArchiveHost['skipped']>[] = []
+    try {
+      const result = await archiveAttempt(host, (...args) => skipped.push(args))
+      for (const args of skipped) host.skipped(...args)
+      return result
+    } catch (error) {
+      // Only the pre-write base check can restart a plan. Keep the original evidence revision.
+      if (!(error instanceof SyncBaseChanged) || attempt >= 4) throw error
+    }
+  }
+}
+
+async function archiveAttempt(host: ArchiveHost, skipped: ArchiveHost['skipped']) {
   await host.authorize()
   const base = await repository(host.root)
   if (base.branch !== host.branch || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(host.revision))
@@ -73,7 +88,7 @@ export async function archiveVerified(host: ArchiveHost) {
       const status = host.observed.get(url)
       if (status?.state !== 'merged') continue
       if (!status.mergeCommit) {
-        host.skipped(input.path, 'revision')
+        skipped(input.path, 'revision')
         continue
       }
       const build =
@@ -94,7 +109,7 @@ export async function archiveVerified(host: ArchiveHost) {
           const missing = assessment.cases
             .filter((c) => c.status !== 'passed')
             .map((c) => c.decisionId + '/' + c.caseId)
-          host.skipped(input.path, 'cases', missing)
+          skipped(input.path, 'cases', missing)
         }
         continue
       }
@@ -109,7 +124,7 @@ export async function archiveVerified(host: ArchiveHost) {
         entry.mergeCommit !== status.mergeCommit ||
         entry.mergedAt !== status.mergedAt
       ) {
-        host.skipped(input.path, 'snapshot')
+        skipped(input.path, 'snapshot')
         continue
       }
       requests.push({

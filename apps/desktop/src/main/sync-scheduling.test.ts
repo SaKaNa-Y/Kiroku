@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { parseRecord, resolveInventory } from '@kiroku/records'
 import {
@@ -68,6 +69,8 @@ async function setup(reference = false) {
   }
   const files = new Map<string, string | null>([['app', null]])
   const preflight = vi.fn()
+  const acquired = vi.fn()
+  const released = vi.fn()
   const save = vi.fn()
   vi.mocked(gitSnapshotStore).mockImplementation((host) => ({
     load: async () => ({
@@ -82,7 +85,14 @@ async function setup(reference = false) {
       preflight()
       const commit = (await host.access()).commit && changes.length ? 'status' : undefined
       if (changes.length) await host.beforeWrite?.()
-      if (changes.length) await host.apply('base', commit, changes, 'refs/heads/main', verified)
+      if (changes.length) {
+        acquired()
+        try {
+          await host.apply('base', commit, changes, 'refs/heads/main', verified)
+        } finally {
+          released()
+        }
+      }
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
       await host.complete(changes, verified, commit)
@@ -187,6 +197,7 @@ async function setup(reference = false) {
     get sync() {
       return sync
     },
+    database: join(profile, 'sync.sqlite'),
     queue: new SyncQueue(profile),
     archive: () => sync.request(active, { viewId, action: 'archive' }),
     archiveGrants: (archive: boolean, privateSources: string[] = []) =>
@@ -215,6 +226,8 @@ async function setup(reference = false) {
     inventory,
     files,
     preflight,
+    acquired,
+    released,
     retry: () => sync.request(active, { viewId, action: 'retry' }),
     configure,
     status,
@@ -338,23 +351,27 @@ it('suspends in-flight and scheduled reads even if the binding remains after dis
   expect(save).not.toHaveBeenCalled()
 })
 
-it('retries a scheduled save offline without adding manual references', async () => {
-  const { readBatch, preflight, decide, retry, status, files } = await setup(true)
-  preflight.mockImplementationOnce(() => {
-    throw new Error('conflict')
-  })
-  await vi.advanceTimersByTimeAsync(15 * minute)
-  await decide('confirm')
-  expect((await status()).stage).toBe('blocked')
-  expect(files.get('app')).toBeNull()
-  readBatch.mockRejectedValue(new Error('offline'))
-  await retry()
-  await vi.advanceTimersByTimeAsync(0)
-  await decide('confirm')
-  expect(readBatch).toHaveBeenCalledOnce()
-  expect(files.get('app')).toContain(url)
-  expect((await status()).latestManual).toBeUndefined()
-})
+it.each([false, true])(
+  'retries a scheduled save offline (change interval: %s)',
+  async (changeInterval) => {
+    const { configure, readBatch, preflight, decide, retry, status, files } = await setup(true)
+    preflight.mockImplementationOnce(() => {
+      throw new Error('conflict')
+    })
+    await vi.advanceTimersByTimeAsync(15 * minute)
+    await decide('confirm')
+    expect((await status()).stage).toBe('blocked')
+    expect(files.get('app')).toBeNull()
+    if (changeInterval) await configure('5')
+    readBatch.mockRejectedValue(new Error('offline'))
+    await retry()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('confirm')
+    expect(readBatch).toHaveBeenCalledOnce()
+    expect(files.get('app')).toContain(url)
+    expect((await status()).latestManual).toBeUndefined()
+  },
+)
 
 it('keeps manual issue lookups on retry after a provider deadline', async () => {
   const { start, readBatch } = await setup(true)
@@ -530,6 +547,69 @@ async function interrupt() {
     },
   }
 }
+
+it('restores a pending write after malformed archive and observation rows', async () => {
+  const test = await interrupt()
+  const [saved] = test.queue.all()
+  test.queue.remove(test.id)
+  const db = new DatabaseSync(test.database)
+  const archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+  try {
+    const insert = db.prepare('INSERT INTO sessions(connection, data) VALUES (?, ?)')
+    for (const invalid of [
+      { archiveDue, state: { ...saved.state, stage: 'idle', problems: [{}] } },
+      { archiveDue: { ...archiveDue, targets: null } },
+      {
+        archivePlan: {
+          id: crypto.randomUUID(),
+          commit: 'archive',
+          branch: archiveDue.branch,
+          plan: { sourceId: saved.sourceId, revision: 'status', moves: [{}], changes: [] },
+        },
+      },
+      {
+        observations: {
+          [url]: { visibility: 'public', entry: { state: 'merged', observedAt: 'bad' } },
+        },
+      },
+    ]) {
+      const connection = crypto.randomUUID()
+      insert.run(
+        connection,
+        JSON.stringify({ ...saved, pending: undefined, connection, ...invalid }),
+      )
+    }
+  } finally {
+    db.close()
+  }
+  test.queue.put(saved)
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 } })
+  expect(test.queue.all().map((row) => row.connection)).toEqual([test.id])
+})
+
+it('keeps an unseen pending write when the startup read fails and settings change after unlock', async () => {
+  const test = await interrupt()
+  const [saved] = test.queue.all()
+  const db = new DatabaseSync(test.database)
+  try {
+    db.exec('BEGIN EXCLUSIVE')
+    await test.restart()
+  } finally {
+    db.close()
+  }
+  const state = await test.configure('5')
+  expect(test.queue.all()[0]).toEqual(saved)
+  expect(state).toMatchObject({
+    stage: 'blocked',
+    problems: [{ reason: 'queue' }],
+    grants: { read: false },
+  })
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  await test.restart()
+  expect(await test.status()).toMatchObject({ latestChange: { changed: 1 } })
+})
 
 it('keeps the manual deadline and the saved result through two restarts', async () => {
   const test = await interrupt()
@@ -817,6 +897,54 @@ it('rechecks a pending public merge after a private source change without anothe
   expect((await test.status()).latestChange).toMatchObject({ changed: 0, archiveCommit: 'archive' })
 })
 
+it('keeps retained merge evidence and the full move plan across interrupted archive recovery', async () => {
+  const test = await setup()
+  await test.archiveGrants(true)
+  const [row] = test.queue.all()
+  const entry = {
+    state: 'merged' as const,
+    mergedAt: '2026-03-01T12:00:00Z',
+    observedAt: '2026-03-01T12:02:00Z',
+    mergeCommit: 'b'.repeat(40),
+  }
+  row.observations[url] = {
+    entry,
+    visibility: 'public',
+    retained: [['app', { ...entry, observedAt: '2026-03-01T12:01:00Z' }]],
+  }
+  row.destinationKey = 'local'
+  row.archiveDue = { revision: 'status', branch: 'refs/heads/main', targets: [url] }
+  row.archivePlan = {
+    id: crypto.randomUUID(),
+    commit: 'archive',
+    branch: row.archiveDue.branch,
+    plan: {
+      sourceId: row.sourceId,
+      revision: row.archiveDue.revision,
+      moves: [
+        {
+          from: 'app/findings/001-label',
+          to: 'app/archive/001-label',
+          uuid: crypto.randomUUID(),
+          kind: 'finding',
+          outcome: 'resolved',
+          reason: 'The label fits.',
+          on: '2026-03-01',
+        },
+      ],
+      changes: [{ path: 'app/README.md', before: null, after: 'Calendar' }],
+    },
+  }
+  test.queue.put(row)
+  vi.mocked(inspectArchive).mockRejectedValueOnce(new Error('partial move'))
+  await test.restart()
+  expect(test.queue.all()[0]).toMatchObject({
+    observations: row.observations,
+    archiveDue: row.archiveDue,
+    archivePlan: row.archivePlan,
+  })
+})
+
 for (const completed of [true, false]) {
   it(
     'checks an interrupted archive without new move authority, completed=' + completed,
@@ -944,6 +1072,25 @@ async function privatePreview() {
   test.save.mockClear()
   return { ...test, scope, original, grants }
 }
+
+it('checks a changed push URL remotely only after releasing the writer', async () => {
+  const { scope, acquired, released, decide, status, save } = await privatePreview()
+  const lookupMirror = vi.fn()
+  acquired.mockImplementationOnce(() => {
+    scope.mockImplementation(async (_, lookup) => {
+      if (lookup) lookupMirror()
+      return { key: 'mirror', destination: lookup ? 'public' : 'unknown', proof: undefined }
+    })
+  })
+  await decide('confirm')
+  expect(released).toHaveBeenCalledBefore(lookupMirror)
+  expect(lookupMirror).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+  expect(await status()).toMatchObject({
+    problems: [{ reason: 'exposure' }],
+    grants: { privateSources: [], write: false },
+  })
+})
 
 it('retires private grants even if a public mirror disappears before retry', async () => {
   const { scope, original, decide, retry, status, files } = await privatePreview()

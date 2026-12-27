@@ -101,9 +101,23 @@ async function setup() {
   const revision = git('rev-parse', 'HEAD')
   const journal = vi.fn()
   const branch = git('symbolic-ref', 'HEAD')
-  const run = () => archiveAfterSave(session, revision, branch, [url], async () => {}, journal)
+  const run = (authorize = async () => {}) =>
+    archiveAfterSave(session, revision, branch, [url], authorize, journal)
   return { run, git, write, session, journal, id, dir }
 }
+it('replans an archive when HEAD advances at lock acquisition', async () => {
+  const { run, git, journal, id } = await setup()
+  let checks = 0
+  const result = await run(async () => {
+    if (++checks === 2) git('commit', '--allow-empty', '--only', '-qm', 'advance')
+  })
+  expect(result?.commit).toBe(git('rev-parse', 'HEAD'))
+  expect(git('log', '-1', '--format=%s', 'HEAD^')).toBe('advance')
+  expect(git('show', 'HEAD:' + moved + '/record.md')).toContain(id)
+  expect(journal).toHaveBeenCalledOnce()
+  expect(git('status', '--porcelain')).toBe('AM note')
+})
+
 it('moves verified evidence with its binary attachment in one separate commit', async () => {
   const { run, git, session, journal, id, dir } = await setup()
   expect(await run()).toMatchObject({ count: 1, commit: git('rev-parse', 'HEAD') })
