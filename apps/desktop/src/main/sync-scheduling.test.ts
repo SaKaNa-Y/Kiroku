@@ -68,6 +68,8 @@ async function setup(reference = false) {
   }
   const files = new Map<string, string | null>([['app', null]])
   const preflight = vi.fn()
+  const acquired = vi.fn()
+  const released = vi.fn()
   const save = vi.fn()
   vi.mocked(gitSnapshotStore).mockImplementation((host) => ({
     load: async () => ({
@@ -82,7 +84,14 @@ async function setup(reference = false) {
       preflight()
       const commit = (await host.access()).commit && changes.length ? 'status' : undefined
       if (changes.length) await host.beforeWrite?.()
-      if (changes.length) await host.apply('base', commit, changes, 'refs/heads/main', verified)
+      if (changes.length) {
+        acquired()
+        try {
+          await host.apply('base', commit, changes, 'refs/heads/main', verified)
+        } finally {
+          released()
+        }
+      }
       for (const change of changes) files.set(change.projectId, change.after)
       save(changes)
       await host.complete(changes, verified, commit)
@@ -215,6 +224,8 @@ async function setup(reference = false) {
     inventory,
     files,
     preflight,
+    acquired,
+    released,
     retry: () => sync.request(active, { viewId, action: 'retry' }),
     configure,
     status,
@@ -948,6 +959,25 @@ async function privatePreview() {
   test.save.mockClear()
   return { ...test, scope, original, grants }
 }
+
+it('checks a changed push URL remotely only after releasing the writer', async () => {
+  const { scope, acquired, released, decide, status, save } = await privatePreview()
+  const lookupMirror = vi.fn()
+  acquired.mockImplementationOnce(() => {
+    scope.mockImplementation(async (_, lookup) => {
+      if (lookup) lookupMirror()
+      return { key: 'mirror', destination: lookup ? 'public' : 'unknown', proof: undefined }
+    })
+  })
+  await decide('confirm')
+  expect(released).toHaveBeenCalledBefore(lookupMirror)
+  expect(lookupMirror).toHaveBeenCalledOnce()
+  expect(save).not.toHaveBeenCalled()
+  expect(await status()).toMatchObject({
+    problems: [{ reason: 'exposure' }],
+    grants: { privateSources: [], write: false },
+  })
+})
 
 it('retires private grants even if a public mirror disappears before retry', async () => {
   const { scope, original, decide, retry, status, files } = await privatePreview()

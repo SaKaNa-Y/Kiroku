@@ -489,11 +489,7 @@ export class RecordsSync {
     const { state, generation } = session
     state.archiveResult = undefined
     state.stage = 'checking'
-    const authorize = async () => {
-      await this.authorized(session, generation)
-      await this.checkKey(session, generation)
-      await this.authorized(session, generation)
-    }
+    const { check: authorize, finish } = this.writeGuard(session, generation)
     session.running = (async () => {
       if (state.grants.verifyRemote) await this.validateRemote(session, generation)
       if (targets) {
@@ -536,6 +532,7 @@ export class RecordsSync {
       session.next = period(session)
       if (state.retryAt) this.waitForRetry(session)
     })()
+      .finally(finish)
       .catch((error) => {
         if (generation === session.generation) archiveBlocked(state, error)
       })
@@ -645,7 +642,9 @@ export class RecordsSync {
       return
     }
     session.controller = new AbortController()
-    session.running = this.round(session, generation, session.controller.signal)
+    const { check, finish } = this.writeGuard(session, generation)
+    session.running = this.round(session, generation, session.controller.signal, check)
+      .finally(finish)
       .catch((error) => {
         if (session.generation !== generation) return
         const reason = error instanceof Error ? error.message : 'conflict'
@@ -707,7 +706,25 @@ export class RecordsSync {
     }
     throw new Error('exposure')
   }
-  private async checkKey(session: Session, generation: string) {
+  private writeGuard(session: Session, generation: string) {
+    // Revoke immediately inside a transaction. Look up the new remote only after lock release.
+    let pending: (() => Promise<void>) | undefined
+    return {
+      check: async () => {
+        await this.authorized(session, generation)
+        await this.checkKey(session, generation, (lookup) => {
+          pending = lookup
+        })
+        await this.authorized(session, generation)
+      },
+      finish: () => pending?.(),
+    }
+  }
+  private async checkKey(
+    session: Session,
+    generation: string,
+    defer?: (lookup: () => Promise<void>) => void,
+  ) {
     const local = await destinationScope(session.path)
     await this.authorized(session, generation)
     if (local.key === session.destinationKey) return
@@ -715,9 +732,14 @@ export class RecordsSync {
     this.invalidate(session, local.destination)
     if (session.state.grants.verifyRemote) {
       const next = session.generation
-      const changed = await this.destination(session)
-      await this.authorized(session, next)
-      await this.exposed(session, changed.destination)
+      const lookup = async () => {
+        await this.authorized(session, next)
+        const changed = await this.destination(session)
+        await this.authorized(session, next)
+        await this.exposed(session, changed.destination)
+      }
+      if (defer) defer(lookup)
+      else await lookup()
     }
     throw new Error('access-changed')
   }
@@ -751,7 +773,12 @@ export class RecordsSync {
         : undefined,
     )
   }
-  private async round(session: Session, generation: string, signal: AbortSignal) {
+  private async round(
+    session: Session,
+    generation: string,
+    signal: AbortSignal,
+    check: () => Promise<void>,
+  ) {
     const { state, account } = session
     const authorize = () => this.authorized(session, generation)
     await authorize()
@@ -769,8 +796,7 @@ export class RecordsSync {
       session.destinationKey = destination.key
     }
     const checkDestination = async () => {
-      await authorize()
-      await this.checkKey(session, generation)
+      await check()
       signal.throwIfAborted()
     }
     const archive = async () => {
