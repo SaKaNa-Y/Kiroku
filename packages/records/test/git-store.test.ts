@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createGitHubSync } from '@kiroku/github-sync'
+import { SQLiteSyncStorage } from '@kiroku/records/sync/sqlite'
 import {
   exposureReport,
   destinationScope,
@@ -13,13 +14,16 @@ import {
 } from '@kiroku/records/git'
 import {
   journalWrites,
+  reconcileWrite,
   acquireSyncLock,
+  planNextSync,
   runSync,
   syncSnapshots,
+  type JournalEntry,
   type SnapshotPreview,
 } from '@kiroku/records/sync'
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, distinctTargets = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'kiroku-round-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   const git = (...args: string[]) =>
@@ -32,7 +36,7 @@ async function fixture(t: TestContext) {
   git('config', 'user.name', 'Calendar')
   git('config', 'user.email', 'calendar@example.test')
   const write = (path: string, text: string) => writeFile(join(root, path), text)
-  const url = 'https://github.com/example/calendar/pull/1'
+  const pull = 'https://github.com/example/calendar/pull/'
   await write(
     'records.json',
     JSON.stringify({
@@ -43,6 +47,7 @@ async function fixture(t: TestContext) {
     }),
   )
   for (const [index, role] of ['fix', 'reference', 'reproduction'].entries()) {
+    const url = pull + (distinctTargets ? index + 1 : 1)
     const dir = 'calendar/findings/00' + (index + 1) + '-cost'
     await mkdir(join(root, dir), { recursive: true })
     await write(
@@ -62,7 +67,7 @@ async function fixture(t: TestContext) {
   git('add', 'note')
   await write('note', 'draft')
   const date = '2026-04-07T09:08:07Z'
-  const state = { calls: 0, scope: 'device', write: true, commit: true }
+  const state = { calls: 0, scope: 'device', write: true, commit: true, merge: 'a'.repeat(40) }
   const client = createGitHubSync({
     provider: {
       async request() {
@@ -76,7 +81,7 @@ async function fixture(t: TestContext) {
                 visibility: 'PUBLIC',
                 target: {
                   __typename: 'PullRequest',
-                  url,
+                  url: pull + 1,
                   number: 1,
                   state: 'MERGED',
                   title: 'Cost',
@@ -84,7 +89,7 @@ async function fixture(t: TestContext) {
                   isDraft: false,
                   closedAt: date,
                   mergedAt: date,
-                  mergeCommit: { oid: 'a'.repeat(40) },
+                  mergeCommit: { oid: state.merge },
                 },
               },
             },
@@ -435,12 +440,86 @@ test('a manual preview never waits behind a writer and a busy save leaves HEAD i
   try {
     const result = await runSync(options)
     assert.equal(result.status, 'busy')
+    assert.deepEqual(result.problems, [{ reason: 'sync-busy' }])
+    assert.equal(result.retry?.retryAt, undefined)
     assert.equal(previews, 1)
     assert.equal(git('rev-parse', 'HEAD'), head)
   } finally {
     await release()
   }
   assert.equal((await runSync(options)).status, 'saved')
+})
+
+test('a concurrent snapshot change stops the write but keeps timeout guidance', async (t) => {
+  const { host, git, write } = await fixture(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const result = await runSync({
+    host,
+    client: {
+      async fetch([input]) {
+        const file = 'calendar/github-status.json'
+        await write(file, JSON.stringify({ schemaVersion: 1, targets: {} }))
+        git('add', file)
+        git('commit', '-qm', 'advance snapshot', '--', file)
+        return [{ input, ref: null, ok: false, error: { code: 'timeout', message: 'Timeout' } }]
+      },
+    },
+    confirm: async () => assert.fail('Do not save a stale snapshot.'),
+  })
+  assert.equal(result.status, 'stale')
+  assert.deepEqual(result.problems, [{ reason: 'snapshot-changed' }])
+  assert.deepEqual(result.commits, [])
+  assert.deepEqual(result.retry, { attempt: 0, retryAt: 6000, scheduled: false })
+})
+
+test('a busy writer preserves network backoff and the provider deadline', async (t) => {
+  const { host, client, root, git } = await fixture(t, true)
+  const head = git('rev-parse', 'HEAD')
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const release = await acquireSyncLock(root, 'write')
+  assert.ok(release)
+  try {
+    for (const deadline of [3000, 9000]) {
+      const result = await runSync({
+        host: { ...host, waitMs: 0 },
+        client: {
+          async fetch(targets) {
+            assert.equal(targets.length, 3)
+            return [
+              await client.fetch(targets[0]),
+              {
+                input: targets[1],
+                ref: null,
+                ok: false,
+                error: { code: 'timeout', message: 'Timeout' },
+              },
+              {
+                input: targets[2],
+                ref: null,
+                ok: false,
+                error: { code: 'rate_limited', message: 'Limited', retryAt: new Date(deadline) },
+              },
+            ]
+          },
+        },
+        confirm: async () => true,
+      })
+      assert.equal(result.status, 'busy')
+      const expected = Math.max(6000, deadline)
+      assert.deepEqual(result.retry, { attempt: 0, retryAt: expected, scheduled: false })
+      const plan = planNextSync(result.problems, {
+        manual: false,
+        interval: 120000,
+        attempts: 0,
+        retryAt: result.retryAt,
+      })
+      assert.equal(plan.next, expected)
+      assert.equal(plan.attempts, 1)
+      assert.equal(git('rev-parse', 'HEAD'), head)
+    }
+  } finally {
+    await release()
+  }
 })
 
 for (const archive of [true, false])
@@ -465,17 +544,126 @@ for (const archive of [true, false])
     assert.equal(git('rev-list', '--count', 'HEAD'), '2')
   })
 
+test('respect host cancellation alone and alongside a round signal', async (t) => {
+  const { host, client, git } = await fixture(t)
+  const head = git('rev-parse', 'HEAD')
+  for (const signal of [undefined, new AbortController().signal]) {
+    const caller = new AbortController()
+    host.caller = caller.signal
+    host.beforeWrite = async () => caller.abort()
+    const result = await runSync({ host, client, signal, confirm: async () => true })
+    assert.equal(result.status, 'cancelled')
+    assert.deepEqual(result.commits, [])
+    assert.equal(git('rev-parse', 'HEAD'), head)
+  }
+})
+
+test('run a round with a class host and preserve its receiver', async (t) => {
+  const { host, client, git } = await fixture(t)
+  class Adapter {
+    #host = host
+    root = host.root
+    sourceId = host.sourceId
+    access() {
+      return this.#host.access()
+    }
+    check = host.check
+    apply = host.apply
+    complete = host.complete
+  }
+  const result = await runSync({ host: new Adapter(), client, confirm: async () => true })
+  assert.equal(result.status, 'saved')
+  assert.deepEqual(result.commits, [{ type: 'status', sha: git('rev-parse', 'HEAD') }])
+})
+
+test('a journal keeps the original host and its write guard', async (t) => {
+  const { host, client, git, state } = await fixture(t)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const head = git('rev-parse', 'HEAD')
+  class Guarded {
+    #allowed = false
+    allow() {
+      this.#allowed = true
+    }
+    root = host.root
+    sourceId = host.sourceId
+    access = host.access
+    check = host.check
+    apply = host.apply
+    complete = host.complete
+    async beforeWrite() {
+      if (!this.#allowed) throw new Error('revoked')
+    }
+  }
+  const guard = new Guarded()
+  const options = {
+    host: journalWrites(guard, storage, 'local'),
+    client,
+    confirm: async () => true,
+  }
+  const result = await runSync(options)
+  assert.equal(result.status, 'failed')
+  assert.match(String(result.error), /revoked/)
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.deepEqual(storage.all(), [])
+
+  guard.allow()
+  state.commit = false
+  assert.equal((await runSync(options)).status, 'saved')
+  assert.equal(git('rev-parse', 'HEAD'), head)
+  assert.deepEqual(storage.all(), [])
+})
+
+test('late completion leaves a newer pending plan intact', async (t) => {
+  const { host, client } = await fixture(t)
+  const dir = await mkdtemp(join(tmpdir(), 'kiroku-journal-'))
+  const open = () =>
+    new SQLiteSyncStorage<JournalEntry>(join(dir, 'sync.sqlite'), (row) => row as JournalEntry)
+  const first = open()
+  const second = open()
+  t.after(async () => {
+    first.close()
+    second.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  let replacement: JournalEntry | undefined
+  host.complete = async () => {
+    const [saved] = second.all()
+    assert.equal(await reconcileWrite(host, saved, async () => {}), 'completed')
+    second.remove('local')
+    replacement = { ...saved, writeId: crypto.randomUUID() }
+    second.insert(replacement)
+  }
+  const result = await runSync({
+    host: journalWrites(host, first, 'local'),
+    client,
+    confirm: async () => true,
+  })
+  assert.equal(result.status, 'saved')
+  assert.ok(replacement)
+  assert.deepEqual(second.all(), [replacement])
+})
+
 test('a one-off run records only the write and retains it on interruption', async (t) => {
   const { host, client } = await fixture(t)
-  type Row = import('@kiroku/records/sync').PendingWrite & { connection: string }
-  const rows = new Map<string, Row>()
-  const storage: import('@kiroku/records/sync').SyncStorage<Row> = {
+  const rows = new Map<string, JournalEntry>()
+  const storage: import('@kiroku/records/sync').SyncStorage<JournalEntry> = {
     all: () => [...rows.values()],
+    read(id) {
+      const row = rows.get(id)
+      if (row) return { row, clear: () => rows.get(id) === row && rows.delete(id) }
+    },
     put(row) {
       rows.set(row.connection, row)
     },
     remove(id) {
       rows.delete(id)
+    },
+    insert(row) {
+      if (rows.has(row.connection)) throw new Error('Unresolved sync session')
+      rows.set(row.connection, row)
+      return () => rows.get(row.connection) === row && rows.delete(row.connection)
     },
   }
   const run = (allow: boolean) =>
@@ -488,12 +676,21 @@ test('a one-off run records only the write and retains it on interruption', asyn
   }
   assert.equal((await run(true)).status, 'failed')
   const pending = rows.get('local')!
+  const legacy = { ...storage, read: undefined }
+  const blocked = await runSync({
+    host: journalWrites(host, legacy, 'local'),
+    client,
+    confirm: async () => true,
+  })
+  assert.equal(blocked.status, 'blocked')
+  assert.equal(rows.get('local'), pending)
   assert.deepEqual(Object.keys(pending).sort(), [
     'branch',
     'changes',
     'commit',
     'connection',
     'head',
+    'writeId',
   ])
   host.apply = apply
   const complete = host.complete
@@ -513,9 +710,7 @@ test('a one-off run records only the write and retains it on interruption', asyn
 test('a verified write without a commit clears its SQLite journal', async (t) => {
   const { host, client, state } = await fixture(t)
   state.commit = false
-  const { SQLiteSyncStorage } = await import('@kiroku/records/sync/sqlite')
-  type Row = import('@kiroku/records/sync').PendingWrite & { connection: string }
-  const storage = new SQLiteSyncStorage<Row>(':memory:', (value) => value as Row)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
   t.after(() => storage.close())
   const result = await runSync({
     host: journalWrites(host, storage, 'local'),
@@ -525,4 +720,51 @@ test('a verified write without a commit clears its SQLite journal', async (t) =>
   assert.equal(result.status, 'saved')
   assert.deepEqual(result.commits, [])
   assert.deepEqual(storage.all(), [])
+})
+
+test('a shared journal keeps the next interrupted write when the first round finishes', async (t) => {
+  const { host, client, state, git } = await fixture(t)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const options = { host: journalWrites(host, storage, 'local'), client, confirm: async () => true }
+  let interrupted: JournalEntry | undefined
+  host.complete = async () => {
+    const [first] = storage.all()
+    state.merge = 'b'.repeat(40)
+    const apply = host.apply
+    host.apply = async (...args) => {
+      await apply(...args)
+      throw new Error('Interrupted before commit')
+    }
+    const next = await runSync(options)
+    assert.equal(next.status, 'failed')
+    assert.match(String(next.error), /Interrupted before commit/)
+    interrupted = storage.all()[0]
+    assert.notEqual(interrupted.writeId, first.writeId)
+    assert.equal(interrupted.head, first.commit)
+  }
+  assert.equal((await runSync(options)).status, 'saved')
+  assert.ok(interrupted)
+  assert.equal(git('rev-parse', 'HEAD'), interrupted.head)
+  assert.deepEqual(storage.all(), [interrupted])
+})
+
+test('recovery cannot clear a replacement written during verification', async (t) => {
+  const { host, client, state } = await fixture(t)
+  const storage = new SQLiteSyncStorage<JournalEntry>(':memory:', (row) => row as JournalEntry)
+  t.after(() => storage.close())
+  const options = { host: journalWrites(host, storage, 'local'), client, confirm: async () => true }
+  host.complete = async () => {
+    throw new Error('Interrupted after commit')
+  }
+  assert.equal((await runSync(options)).status, 'failed')
+  const replacement = { ...storage.all()[0], writeId: crypto.randomUUID() }
+  const check = host.check
+  host.check = async (...args) => {
+    await check(...args)
+    storage.put(replacement)
+  }
+  assert.equal((await runSync(options)).status, 'blocked')
+  assert.deepEqual(storage.all(), [replacement])
+  assert.equal(state.calls, 1)
 })

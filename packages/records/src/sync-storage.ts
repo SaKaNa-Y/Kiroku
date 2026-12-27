@@ -1,17 +1,22 @@
+import { randomUUID } from 'node:crypto'
 import { acquireSyncLock } from '#src/sync-lock'
 import { SyncBusyError } from '#src/git-transaction'
-import { isDeepStrictEqual } from 'node:util'
 import { inspectSnapshotBatch } from '#src/git-recovery'
 import type { GitHost } from '#src/git-store'
 
 /** A profile stores sessions independently from the working copy and its disposable caches. */
 export interface SyncStorage<Row extends { connection: string }> {
   all(): Row[]
+  /** Reject unreadable entries. The receipt atomically clears only the row that was read. */
+  read?(connection: string): { row: Row; clear: () => boolean } | undefined
   put(row: Row): void
   remove(connection: string): void
+  /** Persist before returning. Reject an occupied key. The callback atomically removes only this write. */
+  insert(row: Row): () => boolean
 }
 
 export type PendingWrite = Parameters<typeof inspectSnapshotBatch>[2]
+export type JournalEntry = PendingWrite & { connection: string; writeId: string }
 
 /** Match a durable plan against both Git and working files. Never replay an uncertain write. */
 export async function reconcileWrite(
@@ -43,47 +48,71 @@ export async function reconcileWrite(
   }
 }
 
-/** Use a host-scoped key for one-off writes. No timer or session is persisted. */
+/**
+ * Use a host-scoped key for one-off writes. No timer or session is persisted.
+ * Like gitSnapshotStore, custom stores must pass the same changes array to apply and complete.
+ */
 export function journalWrites(
   host: GitHost,
-  storage: SyncStorage<PendingWrite & { connection: string }>,
+  storage: SyncStorage<JournalEntry>,
   connection: string,
 ): GitHost {
-  const pending = () => storage.all().find((row) => row.connection === connection)
-  let written: (PendingWrite & { connection: string }) | undefined
+  const receipts = new WeakMap<PendingWrite['changes'], () => boolean>()
   return {
-    ...host,
+    root: host.root,
+    sourceId: host.sourceId,
+    caller: host.caller,
+    signal: host.signal,
+    waitMs: host.waitMs,
+    access: () => host.access(),
+    check: (...args) => host.check(...args),
+    beforeWrite: host.beforeWrite?.bind(host),
     async recover(signal) {
-      if (!pending()) return 'ready'
-      const release = await acquireSyncLock(host.root, 'write', { waitMs: host.waitMs, signal })
+      // Older adapters have no atomic receipt for existing rows. Leave those for the host.
+      if (!storage.read)
+        return storage.all().some((row) => row.connection === connection) ? 'blocked' : 'ready'
+      if (!storage.read(connection)) return 'ready'
+      const release = await acquireSyncLock(host.root, 'write', {
+        waitMs: host.waitMs,
+        signal:
+          host.signal && signal ? AbortSignal.any([host.signal, signal]) : (host.signal ?? signal),
+      })
       if (!release) throw new SyncBusyError()
       try {
-        const row = pending()
-        if (!row) return 'ready'
+        const pending = storage.read(connection)
+        if (!pending) return 'ready'
         const access = await host.access()
-        const result = await reconcileWrite(host, row, async () => {
+        const result = await reconcileWrite(host, pending.row, async () => {
           const fresh = await host.access()
           if (!access.read || !fresh.read || access.scope !== fresh.scope)
             throw new Error('access-changed')
         })
         signal?.throwIfAborted()
-        if (result === 'blocked' || !isDeepStrictEqual(row, pending())) return 'blocked'
-        storage.remove(connection)
+        host.signal?.throwIfAborted()
+        if (result === 'blocked' || !pending.clear()) return 'blocked'
         return 'ready'
       } finally {
         await release()
       }
     },
     async apply(head, commit, changes, branch, verified) {
-      if (pending()) throw new Error('Unresolved sync session')
-      written = { connection, head, branch, ...(commit === undefined ? {} : { commit }), changes }
-      storage.put(written)
+      // A later write can have the same paths and content, even without a Git commit.
+      const clear = storage.insert({
+        connection,
+        writeId: randomUUID(),
+        head,
+        branch,
+        commit,
+        changes,
+      })
+      receipts.set(changes, clear)
       await host.apply(head, commit, changes, branch, verified)
     },
     async complete(changes, verified, commit) {
+      const clear = receipts.get(changes)
+      receipts.delete(changes)
       await host.complete(changes, verified, commit)
-      if (changes.length && written && isDeepStrictEqual(written, pending()))
-        storage.remove(connection)
+      clear?.()
     },
   }
 }

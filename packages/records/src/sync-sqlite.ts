@@ -6,7 +6,6 @@ export class SQLiteSyncStorage<Row extends { connection: string }> implements Sy
   private db?: DatabaseSync
   private readonly path: string
   private readonly parse: (data: unknown) => Row
-  private readonly unreadable = new Set<string>()
 
   constructor(path: string, parse: (data: unknown) => Row) {
     this.path = path
@@ -26,31 +25,79 @@ export class SQLiteSyncStorage<Row extends { connection: string }> implements Sy
       throw error
     }
   }
+  private decode(connection: string, data: string) {
+    const saved = this.parse(JSON.parse(data))
+    if (saved.connection !== connection) throw new Error('Connection mismatch')
+    return saved
+  }
   all() {
     const rows: Row[] = []
     for (const row of this.open().prepare('SELECT connection,data FROM sessions').all()) {
       try {
-        const saved = this.parse(JSON.parse(String(row.data)))
-        if (saved.connection !== row.connection) throw new Error('Connection mismatch')
-        rows.push(saved)
+        rows.push(this.decode(String(row.connection), String(row.data)))
       } catch {
-        this.unreadable.add(String(row.connection))
         console.warn('A saved sync session could not be restored.')
       }
     }
     return rows
   }
-  private writable(id: string) {
-    if (this.unreadable.has(id)) throw new Error('Unresolved sync session')
-    return this.open()
+  // Hold the SQLite write transaction from validation through replacement or removal.
+  private change(connection: string, write: (db: DatabaseSync) => void) {
+    const db = this.open()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const current = db.prepare('SELECT data FROM sessions WHERE connection=?').get(connection)
+      if (current) {
+        try {
+          this.decode(connection, String(current.data))
+        } catch {
+          throw new Error('Unresolved sync session')
+        }
+      }
+      write(db)
+      db.exec('COMMIT')
+    } catch (error) {
+      if (db.isTransaction) db.exec('ROLLBACK')
+      throw error
+    }
   }
   put(row: Row) {
-    this.writable(row.connection)
-      .prepare('INSERT OR REPLACE INTO sessions(connection,data) VALUES (?,?)')
-      .run(row.connection, JSON.stringify(row))
+    this.change(row.connection, (db) => {
+      db.prepare('INSERT OR REPLACE INTO sessions(connection,data) VALUES (?,?)').run(
+        row.connection,
+        JSON.stringify(row),
+      )
+    })
   }
   remove(connection: string) {
-    this.writable(connection).prepare('DELETE FROM sessions WHERE connection=?').run(connection)
+    this.change(connection, (db) => {
+      db.prepare('DELETE FROM sessions WHERE connection=?').run(connection)
+    })
+  }
+  read(connection: string) {
+    const saved = this.open()
+      .prepare('SELECT data FROM sessions WHERE connection=?')
+      .get(connection)
+    if (!saved) return
+    const data = String(saved.data)
+    return { row: this.decode(connection, data), clear: this.receipt(connection, data) }
+  }
+  insert(row: Row) {
+    const { connection } = row
+    const data = JSON.stringify(row)
+    const result = this.open()
+      .prepare(
+        'INSERT INTO sessions(connection,data) VALUES (?,?) ON CONFLICT(connection) DO NOTHING',
+      )
+      .run(connection, data)
+    if (!result.changes) throw new Error('Unresolved sync session')
+    return this.receipt(connection, data)
+  }
+  private receipt(connection: string, data: string) {
+    return () =>
+      this.open()
+        .prepare('DELETE FROM sessions WHERE connection=? AND data=?')
+        .run(connection, data).changes === 1
   }
   close() {
     this.db?.close()

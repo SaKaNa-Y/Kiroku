@@ -167,12 +167,16 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
     this.arm()
   }
 
-  private deadline(id: string) {
+  private schedule(id: string) {
     const authorization = this.host.authorization(id)
     if (authorization === undefined || this.failed.has(id)) return
     const active = this.queues.get(id)?.[0]
-    if (active && (active.automatic || !covers(active, { authorization }))) return
-    return this.host.due(id)
+    if (active?.automatic) return
+    const due = this.host.due(id)
+    if (due === undefined || !Number.isFinite(due)) return
+    const targets = this.host.automaticTargets?.(id)
+    if (active && !covers(active, { authorization, targets })) return
+    return { due, authorization, targets, active }
   }
 
   private arm() {
@@ -180,8 +184,8 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
     if (this.paused) return
     let earliest = Infinity
     for (const id of this.enabled) {
-      const due = this.deadline(id)
-      if (due !== undefined && Number.isFinite(due)) earliest = Math.min(earliest, due)
+      const schedule = this.schedule(id)
+      if (schedule) earliest = Math.min(earliest, schedule.due)
     }
     if (earliest === Infinity) return
     // Node clamps delays outside the signed 32-bit range to one millisecond.
@@ -194,16 +198,14 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
   private wake() {
     for (const id of this.enabled) {
       if (this.paused) return
-      const due = this.deadline(id)
-      if (due === undefined || due > Date.now()) continue
-      const authorization = this.host.authorization(id)
-      if (authorization === undefined) continue
-      const active = this.queues.get(id)?.[0]
+      const schedule = this.schedule(id)
+      if (!schedule || schedule.due > Date.now()) continue
+      const { active, authorization, targets } = schedule
       if (active) {
-        if (covers(active, { authorization })) active.automatic = true
+        active.automatic = true
         continue
       }
-      const automatic = job<Result>(authorization, this.host.automaticTargets?.(id))
+      const automatic = job<Result>(authorization, targets?.slice())
       automatic.automatic = true
       this.queues.set(id, [automatic])
       void this.execute(id, automatic)
@@ -263,6 +265,14 @@ export class SyncScheduler<Result extends Outcome, Snapshot, Preview = never> {
         retryDelays: this.delays,
         verified: (commit) => round.commits.push(commit),
       })
+      // A full manual sync can replace the expired deadline after a host failure.
+      if (
+        this.failed.has(id) &&
+        !round.targets &&
+        this.host.authorization(id) === round.authorization &&
+        (this.host.due(id) ?? 0) > Date.now()
+      )
+        this.failed.delete(id)
       for (const finish of round.consumers)
         finish(result.status === 'cancelled' ? { ...result, scope: 'sync' } : result)
     } catch (error) {

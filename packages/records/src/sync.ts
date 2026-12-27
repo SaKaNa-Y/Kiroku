@@ -20,12 +20,13 @@ export { runSync, type SyncCommit, type RoundOptions, type RoundResult } from '#
 export {
   journalWrites,
   reconcileWrite,
+  type JournalEntry,
   type PendingWrite,
   type SyncStorage,
 } from '#src/sync-storage'
 export { acquireSyncLock } from '#src/sync-lock'
 export { SyncBusyError } from '#src/git-transaction'
-export { readSnapshot, type SnapshotEntry } from '#src/snapshot'
+export { readSnapshot, validEntry, type SnapshotEntry } from '#src/snapshot'
 
 type Collection = Pick<
   Awaited<ReturnType<typeof readCollection>>,
@@ -232,14 +233,9 @@ async function plan(
       (conflict &&
         (value.entry.state !== 'merged' || (conflict.needsCommit && !value.entry.mergeCommit)))
     ) {
-      problems.push({
-        url,
-        reason: conflict
-          ? 'merge-conflict'
-          : !result || result.ok
-            ? 'unverified'
-            : result.error.code,
-      })
+      if (conflict) problems.push({ url, reason: 'merge-conflict' })
+      if (result && !result.ok) problems.push({ url, reason: result.error.code })
+      else if (!conflict) problems.push({ url, reason: 'unverified' })
       continue
     }
     verified.set(url, { entry: value.entry, visibility: value.visibility })

@@ -7,11 +7,15 @@ const saved = { status: 'saved', commits: [status] }
 const cancelled = { status: 'cancelled', commits: [status] }
 const access = { authorization: 'first' }
 
-function setup(retryDelays?: number[]) {
+function setup(retryDelays?: number[], automaticTargets?: string[]) {
   const due = new Map<string, number>()
   const releases: string[] = []
   let authorization = access.authorization
-  const calls: (ScheduledRound & { id: string; finish(result?: typeof saved): void })[] = []
+  const calls: (ScheduledRound & {
+    id: string
+    finish(result?: typeof saved, next?: number): void
+    fail(): void
+  })[] = []
   const scheduler = new SyncScheduler({
     retryDelays,
     acquire: async (id) =>
@@ -21,18 +25,23 @@ function setup(retryDelays?: number[]) {
             releases.push(id)
           },
     authorization: () => authorization,
+    automaticTargets: () => automaticTargets,
     due: (id) => due.get(id),
     run(id, round) {
-      return new Promise<typeof saved>((resolve) => {
+      return new Promise<typeof saved>((resolve, reject) => {
         calls.push({
           id,
           ...round,
           get automatic() {
             return round.automatic
           },
-          finish(result = saved) {
-            due.delete(id)
+          finish(result = saved, next) {
+            if (next === undefined) due.delete(id)
+            else due.set(id, next)
             resolve(result)
+          },
+          fail() {
+            reject(new Error('Storage unavailable'))
           },
         })
       })
@@ -231,5 +240,84 @@ test('a deadline that elapses during a manual round promotes its retry policy', 
   assert.equal(calls[0].automatic, true)
   calls[0].finish()
   await result
+  await scheduler.stop('a')
+})
+
+test('a new target must wait for its own round after automatic dispatch', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const targets = ['pr']
+  const { scheduler, calls, due } = setup(undefined, targets)
+  due.set('a', 10)
+  await scheduler.start('a')
+  t.mock.timers.tick(10)
+  const joined = scheduler.request('a', { ...access, targets: ['pr'] })
+  targets.push('issue')
+  scheduler.invalidate('a')
+  const next = scheduler.request('a', { ...access, targets: ['issue'] })
+  assert.equal(calls.length, 1)
+  calls[0].finish()
+  await joined
+  assert.deepEqual(
+    calls.map((call) => call.targets),
+    [['pr'], ['issue']],
+  )
+  calls[1].finish()
+  assert.equal(await next, saved)
+  await scheduler.stop('a')
+})
+
+test('a poll joins only a manual round that covers its targets', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { scheduler, due, calls } = setup(undefined, ['pr'])
+  due.set('a', 10)
+  due.set('b', 10)
+  await Promise.all([scheduler.start('a'), scheduler.start('b')])
+  const controller = new AbortController()
+  const covering = scheduler.request('a', {
+    ...access,
+    targets: ['pr', 'issue'],
+    signal: controller.signal,
+  })
+  const other = scheduler.request('b', { ...access, targets: ['issue'] })
+  t.mock.timers.tick(10)
+  assert.equal(calls[0].automatic, true)
+  assert.equal(calls[1].automatic, false)
+  controller.abort()
+  assert.equal(calls[0].signal.aborted, false)
+  assert.deepEqual(await covering, { status: 'cancelled', scope: 'caller', commits: [] })
+  calls[0].finish()
+  calls[1].finish(saved, 10)
+  await other
+  t.mock.timers.tick(0)
+  assert.deepEqual(
+    calls.map((call) => call.id),
+    ['a', 'b', 'b'],
+  )
+  assert.deepEqual(calls[2].targets, ['pr'])
+  calls[2].finish()
+  await Promise.all([scheduler.stop('a'), scheduler.stop('b')])
+})
+
+test('a full manual sync restores polling after an unexpected automatic failure', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const { scheduler, due, calls } = setup()
+  due.set('a', 10)
+  await scheduler.start('a')
+  t.mock.timers.tick(10)
+  calls[0].fail()
+  await Promise.resolve()
+  t.mock.timers.tick(10)
+  assert.equal(calls.length, 1)
+  const manual = scheduler.request('a', access)
+  calls[1].finish(saved, 120)
+  await manual
+  t.mock.timers.tick(99)
+  assert.equal(calls.length, 2)
+  t.mock.timers.tick(1)
+  assert.deepEqual(
+    calls.map((call) => call.automatic),
+    [true, false, true],
+  )
+  calls[2].finish()
   await scheduler.stop('a')
 })
