@@ -105,6 +105,7 @@ export class RecordsSync {
   private readonly sessions = new Map<string, Session>()
   private readonly queue: SyncQueue
   private readonly deadlines = new Map<string, number>()
+  private readonly shownRetries = new WeakMap<Session, number>()
   private readonly retiring = new Set<Promise<void>>()
   private restored = false
   private closing = false
@@ -168,6 +169,14 @@ export class RecordsSync {
   }
   private changed(id: string) {
     this.scheduler.invalidate(id)
+    // A successful read can change the shared allowance without hitting a rate limit.
+    for (const other of this.sessions.values()) {
+      const shown = this.shownRetries.get(other)
+      if (shown === undefined) continue
+      if (other.connection !== id && this.due(other) === shown) continue
+      this.shownRetries.delete(other)
+      if (other.connection !== id) this.scheduler.invalidate(other.connection)
+    }
   }
 
   private async schedule(session: Session) {
@@ -730,6 +739,7 @@ export class RecordsSync {
       : deadline > Date.now()
         ? deadline
         : state.retryAt
+    if (retryScheduled && retryAt !== undefined) this.shownRetries.set(session, retryAt)
     const reminders = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
     const snapshot = this.scheduler.getSnapshot(session.connection)!
     const result = { ...snapshot, retryAt, retryScheduled, dismissible, reminders }

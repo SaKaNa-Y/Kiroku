@@ -1605,6 +1605,37 @@ it('notifies a manual archive observer when the final queue write fails', async 
   unsubscribe()
 })
 
+it.each([true, false])(
+  'refreshes a waiting view only when another collection moves its retry (%s)',
+  async (delayed) => {
+    const test = await setup()
+    await test.configure('auto')
+    await vi.advanceTimersByTimeAsync(1000)
+    await test.addCollection('auto')
+    test.readBatch.mockResolvedValueOnce([
+      { ok: false, ref: null, input: url, error: { code: 'network_error', message: 'Offline' } },
+    ])
+    await vi.advanceTimersByTimeAsync(2 * minute - 1000)
+    const first = Date.now() + 5000
+    expect(await test.status()).toMatchObject({
+      stage: 'waiting',
+      retryAt: first,
+      retryScheduled: true,
+    })
+    const next = Date.now() + 1000 + 30 * minute
+    test.readBatch.mockImplementationOnce(async () => {
+      if (delayed) test.backgroundAt.mockReturnValue(next)
+      return [test.merged]
+    })
+    const listener = vi.fn()
+    const unsubscribe = test.sync.subscribe(listener)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect((await test.status()).retryAt).toBe(delayed ? next : first)
+    expect(listener.mock.calls.some(([id]) => id === test.id)).toBe(delayed)
+    unsubscribe()
+  },
+)
+
 it('withdraws an open private preview when a background check pauses its account', async () => {
   const test = await privatePreview()
   const listener = vi.fn()
