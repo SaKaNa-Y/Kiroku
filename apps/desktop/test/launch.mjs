@@ -41,3 +41,25 @@ async function start(env, visible) {
     throw error
   }
 }
+
+// The initial recheck can replace rows and disable the next menu action mid-click.
+export async function openAndRecheck(open) {
+  const recheck = await open.evaluateHandle(() => {
+    const state = { done: false }
+    let first
+    const unsubscribe = window.kiroku.onWatchStatus(({ viewId, failed }) => {
+      if (failed) return
+      first ??= viewId
+      if (viewId === first) return
+      unsubscribe()
+      state.done = true
+    })
+    return state
+  })
+  try {
+    await open.click()
+    await open.page().waitForFunction((state) => state.done, recheck)
+  } finally {
+    await recheck.dispose()
+  }
+}
