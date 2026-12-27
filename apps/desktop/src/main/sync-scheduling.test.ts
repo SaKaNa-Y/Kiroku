@@ -338,23 +338,27 @@ it('suspends in-flight and scheduled reads even if the binding remains after dis
   expect(save).not.toHaveBeenCalled()
 })
 
-it('retries a scheduled save offline without adding manual references', async () => {
-  const { readBatch, preflight, decide, retry, status, files } = await setup(true)
-  preflight.mockImplementationOnce(() => {
-    throw new Error('conflict')
-  })
-  await vi.advanceTimersByTimeAsync(15 * minute)
-  await decide('confirm')
-  expect((await status()).stage).toBe('blocked')
-  expect(files.get('app')).toBeNull()
-  readBatch.mockRejectedValue(new Error('offline'))
-  await retry()
-  await vi.advanceTimersByTimeAsync(0)
-  await decide('confirm')
-  expect(readBatch).toHaveBeenCalledOnce()
-  expect(files.get('app')).toContain(url)
-  expect((await status()).latestManual).toBeUndefined()
-})
+it.each([false, true])(
+  'retries a scheduled save offline (change interval: %s)',
+  async (changeInterval) => {
+    const { configure, readBatch, preflight, decide, retry, status, files } = await setup(true)
+    preflight.mockImplementationOnce(() => {
+      throw new Error('conflict')
+    })
+    await vi.advanceTimersByTimeAsync(15 * minute)
+    await decide('confirm')
+    expect((await status()).stage).toBe('blocked')
+    expect(files.get('app')).toBeNull()
+    if (changeInterval) await configure('5')
+    readBatch.mockRejectedValue(new Error('offline'))
+    await retry()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('confirm')
+    expect(readBatch).toHaveBeenCalledOnce()
+    expect(files.get('app')).toContain(url)
+    expect((await status()).latestManual).toBeUndefined()
+  },
+)
 
 it('keeps manual issue lookups on retry after a provider deadline', async () => {
   const { start, readBatch } = await setup(true)

@@ -816,7 +816,14 @@ export class RecordsSync {
         await checkDestination()
         const grants = state.grants
         return {
-          scope: generation,
+          // Changing the poll interval retires the running task but preserves its evidence.
+          scope: JSON.stringify([
+            account,
+            session.identity,
+            destination.key,
+            destination.proof,
+            { ...grants, frequency: undefined },
+          ]),
           read: grants.read,
           write: grants.managed && grants.write && !archiveWaiting && !recheck,
           commit: grants.commit,
