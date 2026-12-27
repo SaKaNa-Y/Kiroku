@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readBlobs } from '#src/git-blobs'
-import { gitOutputLimit } from '#src/git-transaction'
 
 const oid = 'a'.repeat(40)
 const other = 'b'.repeat(40)
@@ -68,21 +67,31 @@ test('reject missing, inconsistent or incomplete Git replies without retrying in
   }
 })
 
-test('include framing in the output budget and read oversized batches one object at a time', async () => {
+test('batch a full 64 MiB reply and switch to individual reads one byte over', async () => {
   const id = 'f'.repeat(64)
-  const calls: string[][] = []
-  const result = readBlobs(
-    async (args) => {
-      calls.push(args)
-      if (args[1] === '--batch-check') return Buffer.from(id + ' blob ' + gitOutputLimit + '\n')
-      return Buffer.alloc(gitOutputLimit)
-    },
-    [{ oid: id }],
-  )
-  const [[, data]] = await collect(result)
-  assert.equal(data.length, gitOutputLimit)
-  assert.deepEqual(calls, [
-    ['cat-file', '--batch-check'],
-    ['cat-file', 'blob', id],
-  ])
+  const limit = 64 * 1024 * 1024
+  const reply = Buffer.alloc(limit)
+  const header = (size: number) => Buffer.from(id + ' blob ' + size + '\n')
+  const exact = limit - header(limit).length - 1
+  for (const size of [exact, exact + 1, limit]) {
+    const info = header(size)
+    const calls: string[][] = []
+    const result = readBlobs(
+      async (args) => {
+        calls.push(args)
+        if (args[1] === '--batch-check') return info
+        if (args[1] === 'blob') return reply.subarray(0, size)
+        info.copy(reply)
+        reply[reply.length - 1] = 10
+        return reply
+      },
+      [{ oid: id }],
+    )
+    const [[, data]] = await collect(result)
+    assert.equal(data.length, size)
+    assert.deepEqual(calls, [
+      ['cat-file', '--batch-check'],
+      size === exact ? ['cat-file', '--batch'] : ['cat-file', 'blob', id],
+    ])
+  }
 })
