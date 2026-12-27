@@ -197,7 +197,8 @@ async function setup(reference = false, waits = [url]) {
       },
       current,
     )
-  const status = () => sync.request(active, { viewId, action: 'status' })
+  const status = (previewId?: string) =>
+    sync.request(active, { viewId, action: 'status', previewId })
   const start = () => sync.request(active, { viewId, action: 'start' })
   const decide = async (action: 'confirm' | 'cancel') => {
     const { preview } = await status()
@@ -207,8 +208,6 @@ async function setup(reference = false, waits = [url]) {
   }
   await configure('15')
   return {
-    summary: (previewId?: string) =>
-      sync.request(active, { viewId, action: 'status', previewId }, () => true, true),
     get sync() {
       return sync
     },
@@ -1212,7 +1211,8 @@ async function privatePreview() {
   await test.configure('off', undefined, grants)
   await test.start()
   await vi.advanceTimersByTimeAsync(0)
-  expect((await test.status()).preview?.changes).toHaveLength(1)
+  const { preview } = await test.status()
+  expect((await test.status(preview!.id)).preview?.changes).toHaveLength(1)
   test.save.mockClear()
   return { ...test, scope, original, grants }
 }
@@ -1540,13 +1540,22 @@ it('notifies observers when an interrupted write cannot be reconciled', async ()
 })
 
 it('sends only the preview identity until the authorized view requests its changes', async () => {
-  const { start, summary, decide } = await setup()
+  const { start, status, decide } = await setup()
   await start()
   await vi.advanceTimersByTimeAsync(0)
-  const state = await summary()
+  const state = await status()
   expect(state.preview?.changes).toEqual([])
   const id = state.preview!.id
-  expect((await summary(id)).preview?.changes.length).toBeGreaterThan(0)
+  expect((await status(id)).preview?.changes.length).toBeGreaterThan(0)
   await decide('cancel')
-  await expect(summary(id)).rejects.toThrow('access-changed')
+  await expect(status(id)).rejects.toThrow('invalid-preview')
+})
+
+it('rejects an unknown preview without stopping the first scheduled round', async () => {
+  const { configure, status, readBatch } = await setup()
+  await configure('auto')
+  await expect(status(crypto.randomUUID())).rejects.toThrow('invalid-preview')
+  expect((await status()).stage).toBe('idle')
+  await vi.advanceTimersByTimeAsync(2 * minute)
+  expect(readBatch).toHaveBeenCalledOnce()
 })

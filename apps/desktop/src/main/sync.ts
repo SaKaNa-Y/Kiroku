@@ -429,13 +429,13 @@ export class RecordsSync {
     active: ActiveCollection,
     input: SyncRequest,
     current = () => true,
-    lightweight = false,
   ): Promise<SyncState> {
     const { view, root } = active
     const id = view.connectionId
     if (this.closing || input.viewId !== view.viewId || !id) throw new Error('access-changed')
     // A failed startup read may hide a pending write for this connection.
     if (!this.restored) {
+      if (input.action === 'status' && input.previewId) throw new Error('access-changed')
       const state = empty(root.path)
       blocked(state, 'queue')
       return state
@@ -443,6 +443,9 @@ export class RecordsSync {
     const account = await this.account()
     if (!current() || this.closing) throw new Error('access-changed')
     let session = this.sessions.get(id)
+    const previewId = input.action === 'status' ? input.previewId : undefined
+    // A stale ID must not start a session or revalidate an unrelated destination.
+    if (previewId && session?.state.preview?.id !== previewId) throw new Error('invalid-preview')
     if (input.action === 'dismiss') {
       if (
         !session ||
@@ -465,6 +468,7 @@ export class RecordsSync {
         session.path !== root.path ||
         session.sourceId !== view.collection.sourceId)
     ) {
+      if (previewId) throw new Error('access-changed')
       if (session.decide) {
         session.decide(false)
         await session.running
@@ -510,7 +514,7 @@ export class RecordsSync {
     const { state } = session
     if (input.action === 'configure') {
       const result = await this.configure(session, input, current)
-      if (result) return this.present(active, session, false, !lightweight)
+      if (result) return this.present(active, session, false)
       await this.schedule(session)
       if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
     } else if (input.action === 'archive') {
@@ -537,7 +541,7 @@ export class RecordsSync {
           generation !== session.generation
         )
           throw new Error('access-changed')
-        if (!owned) return this.present(active, session, false, !lightweight)
+        if (!owned) return this.present(active, session, false)
         session.next ??= period(session)
       }
       if (input.action === 'retry' && takeover && !session.running) {
@@ -570,19 +574,15 @@ export class RecordsSync {
       session.decide = undefined
     }
     if (input.action !== 'status') this.changed(id)
-    const previewId = input.action === 'status' ? input.previewId : undefined
-    const preview = previewId ? await this.scheduler.getPreview(id, previewId) : undefined
-    if (
-      previewId &&
-      (!current() ||
-        !preview ||
-        this.sessions.get(id) !== session ||
-        state.preview?.id !== previewId)
-    )
-      throw new Error('access-changed')
-    const result = this.present(active, session, input.action === 'status', !lightweight)
-    if (preview) result.preview = preview
-    return result
+    if (previewId) {
+      const preview = await this.scheduler.getPreview(id, previewId)
+      if (!current() || this.closing || this.sessions.get(id) !== session)
+        throw new Error('access-changed')
+      if (state.preview?.id !== previewId) throw new Error('invalid-preview')
+      if (!preview) throw new Error('access-changed')
+      return { ...this.present(active, session, true), preview }
+    }
+    return this.present(active, session, input.action === 'status')
   }
   private async configure(
     session: Session,
@@ -684,7 +684,7 @@ export class RecordsSync {
       blocked(state, 'queue')
     }
   }
-  private present(active: ActiveCollection, session: Session, status: boolean, details: boolean) {
+  private present(active: ActiveCollection, session: Session, status: boolean) {
     const { state } = session
     const { root } = active
     const dismissible =
@@ -711,9 +711,7 @@ export class RecordsSync {
         ? deadline
         : state.retryAt
     const reminders = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
-    const snapshot = details
-      ? structuredClone(state)
-      : this.scheduler.getSnapshot(session.connection)!
+    const snapshot = this.scheduler.getSnapshot(session.connection)!
     const result = { ...snapshot, retryAt, retryScheduled, dismissible, reminders }
     if (manualRetry) {
       result.stage = 'waiting'

@@ -107,8 +107,18 @@ export function registerImports(
       !current()
     )
       return fail('ACCESS_DENIED')
-    const data = await sync.request(active, request, current, true)
-    return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+    try {
+      const data = await sync.request(active, request, current)
+      return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+    } catch (error) {
+      if (!current()) return fail('ACCESS_DENIED')
+      if (error instanceof Error) {
+        if (error.message === 'invalid-preview') return fail('INVALID_REQUEST')
+        if (['access-changed', 'sign-in', 'exposure'].includes(error.message))
+          return fail('ACCESS_DENIED')
+      }
+      throw error
+    }
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')

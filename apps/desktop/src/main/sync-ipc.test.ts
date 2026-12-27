@@ -101,6 +101,19 @@ it('accepts preview IDs only as validated inputs to the same authorized read', a
     a.workspace.current,
     { action: 'status', viewId: a.view.viewId, previewId },
     expect.any(Function),
-    true,
   )
+})
+
+it.each([
+  ['invalid-preview', 'INVALID_REQUEST'],
+  ['access-changed', 'ACCESS_DENIED'],
+  ['sign-in', 'ACCESS_DENIED'],
+  ['storage error', 'INTERNAL'],
+])('maps a preview read failure (%s) without leaking its details', async (reason, code) => {
+  const { open, request } = fixture()
+  request.mockRejectedValueOnce(new Error(reason))
+  expect(await open('a').read(undefined, randomUUID())).toEqual({
+    status: 'error',
+    error: { code },
+  })
 })

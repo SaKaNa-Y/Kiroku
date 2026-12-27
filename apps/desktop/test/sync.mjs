@@ -201,16 +201,23 @@ export function registerSync(fixture) {
         })
         assert.ok(notices.length)
         for (const notice of notices) assert.deepEqual(Object.keys(notice), ['viewId'])
-        const summary = await page.evaluate(
-          (viewId) => window.kiroku.sync({ action: 'status', viewId }),
-          notices.at(-1).viewId,
-        )
+        const status = (previewId) =>
+          page.evaluate(
+            ({ viewId, previewId }) => window.kiroku.sync({ action: 'status', viewId, previewId }),
+            { viewId: notices.at(-1).viewId, previewId },
+          )
+        const summary = await status()
         assert.equal(summary.status, 'ok')
         assert.deepEqual(summary.data.preview.changes, [])
         assert.deepEqual(await lookups(), [{ owner0: 'example', name0: 'calendar', number0: 1 }])
         await sync.click()
         await button('Cancel').click()
         await ready.getByText('Ready', { exact: true }).waitFor()
+        assert.deepEqual(await status(summary.data.preview.id), {
+          status: 'error',
+          error: { code: 'INVALID_REQUEST' },
+        })
+        assert.equal((await status()).data.stage, 'idle')
         assert.equal(git('rev-list', '--count', 'HEAD'), '1')
         assert.equal(git('status', '--porcelain'), initial)
         assert.equal((await lookups()).length, 1)
