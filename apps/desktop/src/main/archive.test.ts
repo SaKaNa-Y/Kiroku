@@ -10,7 +10,7 @@ import type { SavedSession } from './sync-queue'
 const url = 'https://github.com/example/calendar/pull/1'
 const path = 'calendar/findings/001-day'
 const moved = 'calendar/archive/001-day'
-async function setup() {
+async function setup(about = '[Day](findings/001-day/record.md)') {
   const dir = await mkdtemp(join(tmpdir(), 'calendar-archive-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const git = (...args: string[]) =>
@@ -34,7 +34,7 @@ async function setup() {
       projects: [{ id: 'calendar', path: 'calendar' }],
     }),
   )
-  await write('calendar/ABOUT.md', '[Day](findings/001-day/record.md)')
+  await write('calendar/ABOUT.md', about)
   const id = crypto.randomUUID()
   const sha = 'b'.repeat(40)
   const entry = {
@@ -132,6 +132,27 @@ it('moves verified evidence with its binary attachment in one separate commit', 
   expect(git('show', ':note')).toBe('staged')
   expect(git('status', '--porcelain')).toBe('AM note')
   expect(await run()).toBeUndefined()
+})
+
+it('preserves Markdown link text when retrying and verifying an archive', async () => {
+  const before = '[Day](findings/001&#45;day/record.md?x=1&amp;y=2 "findings/001-day/record.md")'
+  const after = '[Day](archive/001-day/record.md?x=1&amp;y=2 "findings/001-day/record.md")'
+  const { run, git, session, journal, dir } = await setup(before)
+  const inspect = () => checkArchive(JSON.parse(JSON.stringify(session)), async () => {})
+  journal.mockImplementationOnce(() => {
+    throw new Error('interrupted')
+  })
+  await expect(run()).rejects.toThrow('interrupted')
+  expect(await inspect()).toBe(false)
+  expect(await readFile(join(dir, 'calendar/ABOUT.md'), 'utf8')).toBe(before)
+
+  await run()
+  expect(git('show', 'HEAD:calendar/ABOUT.md')).toBe(after)
+  expect(await readFile(join(dir, 'calendar/ABOUT.md'), 'utf8')).toBe(after)
+  expect(await inspect()).toBe(true)
+  expect(await inspect()).toBe(true)
+  expect(git('rev-list', '--count', 'HEAD')).toBe('2')
+  expect(git('status', '--porcelain')).toBe('AM note')
 })
 
 it('checks the original attachment when an archive stops before the move', async () => {
