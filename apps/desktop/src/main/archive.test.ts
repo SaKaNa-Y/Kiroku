@@ -105,6 +105,8 @@ async function setup(about = '[Day](findings/001-day/record.md)') {
     archiveAfterSave(session, revision, branch, [url], authorize, journal)
   return { run, git, write, session, journal, id, dir }
 }
+
+// Replanning and recovery run several Git transactions against the same repository.
 it('replans an archive when HEAD advances at lock acquisition', async () => {
   const { run, git, journal, id } = await setup()
   let checks = 0
@@ -116,7 +118,7 @@ it('replans an archive when HEAD advances at lock acquisition', async () => {
   expect(git('show', 'HEAD:' + moved + '/record.md')).toContain(id)
   expect(journal).toHaveBeenCalledOnce()
   expect(git('status', '--porcelain')).toBe('AM note')
-})
+}, 15000)
 
 it('moves verified evidence with its binary attachment in one separate commit', async () => {
   const { run, git, session, journal, id, dir } = await setup()
@@ -153,7 +155,7 @@ it('preserves Markdown link text when retrying and verifying an archive', async 
   expect(await inspect()).toBe(true)
   expect(git('rev-list', '--count', 'HEAD')).toBe('2')
   expect(git('status', '--porcelain')).toBe('AM note')
-})
+}, 15000)
 
 it('checks the original attachment when an archive stops before the move', async () => {
   const { run, session, journal, write, git } = await setup()
