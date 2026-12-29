@@ -47,7 +47,8 @@ it('reports missing, ambiguous and inaccessible targets without guessing a merge
   const fix = '- **Delivery** `fix` `ours` [Change](https://github.com/demo/transit/pull/81)'
   const wait = '- **Next action** `after-merge` Check the result.'
   const records = [
-    input('missing', [wait]),
+    input('local-only', [wait]),
+    input('missing', [fix.replace('`fix`', '`reference`'), wait]),
     input('ambiguous', [fix, fix.replace('81', '82'), wait]),
     input('other', [
       fix,
@@ -58,7 +59,7 @@ it('reports missing, ambiguous and inaccessible targets without guessing a merge
     resolveInventory('sample', [{ projectId: 'planner', records }]),
   )
   expect(unresolvedTargets).toEqual([
-    { recordRef: 'missing', line: 4, reason: 'missing-fix' },
+    { recordRef: 'missing', line: 5, reason: 'missing-fix' },
     { recordRef: 'ambiguous', line: 6, reason: 'ambiguous-fixes' },
     { recordRef: 'other', line: 5, reason: 'unavailable-target' },
   ])
