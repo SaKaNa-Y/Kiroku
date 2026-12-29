@@ -1,3 +1,4 @@
+import { arrive, initialVisits, type Move } from './related/visits'
 import type { ChecksOverview } from '../../shared/checks'
 import type { WorkScope } from '../../shared/bridge'
 import type { WorkItem, WorkRequest, WorkResult } from '@kiroku/github-sync/work'
@@ -46,6 +47,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   )
   const [open, setOpen] = useState(!!destination)
   const [{ list, recent }, setResults] = useState<Results>({ recent: [] })
+  const [accessEpoch, discardLinks] = useState(0)
+  const [visits, setVisits] = useState(initialVisits)
   const [thread, setThread] = useState<Reader>()
   const [waits, setWaits] = useState(() => new Map<string, string>())
   const [error, setError] = useState<WorkError>()
@@ -58,6 +61,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       if (open) setDestination((previous) => previous ?? { version, id: thread?.item.id })
       setResults({ recent: [] })
       setThread(undefined)
+      setVisits(initialVisits)
       setPending(undefined)
       setError(undefined)
     }
@@ -73,6 +77,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       setWaits(new Map())
       setResults({ recent: [] })
       setThread(undefined)
+      setVisits(initialVisits)
       rememberGitHubDestination()
       reload()
     })
@@ -87,6 +92,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   }
 
   function hideDenied(ticket: number, denied?: WorkScope, resume?: string) {
+    discardLinks((value) => value + 1)
     const keep = ({ item, confirmed }: Observation) => {
       if (confirmed > ticket) return true
       if (!denied) return !!resume && item.id !== resume
@@ -105,6 +111,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       return { recent, list: { ...old.list, rows, deferred, partial } }
     })
     setThread((current) => (current && keep(current) ? current : undefined))
+    if (thread && !keep(thread)) setVisits(initialVisits)
     if (ticket === sequence.current && thread && !keep(thread)) {
       remember()
       setError('inaccessible')
@@ -122,7 +129,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }),
   )
 
-  async function load(request: WorkRequest) {
+  async function load(request: WorkRequest, move?: Move) {
     if (offline) return
     const ticket = invalidate()
     setPending(request)
@@ -143,6 +150,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       if (reason === 'account' || reason === 'unavailable') {
         setResults({ recent: [] })
         setThread(undefined)
+        setVisits(initialVisits)
       }
       if (reason === 'account') reload()
       return
@@ -150,6 +158,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     if (data.kind === 'overview') {
       if (request.kind === 'overview') {
         setThread(undefined)
+        setVisits(initialVisits)
         setDestination(undefined)
         remember()
       }
@@ -180,6 +189,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
         list?.deferred.find(({ item }) => item.id === data.item.id)
       const visit = { item: latestItem(known?.item, data.item), confirmed: ticket }
       setDestination(undefined)
+      setVisits((previous) => arrive(previous, data.item.id, move))
       setThread({ ...data, confirmed: ticket })
       setResults((old) =>
         applyPermissions(
@@ -240,6 +250,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     invalidate()
     setPending(undefined)
     setThread(undefined)
+    setVisits(initialVisits)
     setError(undefined)
     remember()
     if (!list) void load({ kind: 'overview' })
@@ -254,6 +265,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     } else {
       invalidate()
       setThread(undefined)
+      setVisits(initialVisits)
       setDestination(undefined)
       setPending(undefined)
       setResults((old) => ({ recent: old.recent }))
@@ -270,6 +282,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
 
   return {
     open,
+    visits,
+    accessEpoch,
     waits,
     toggleWait,
     observeHead,

@@ -57,7 +57,7 @@ export function RecapSettings() {
   )
 }
 
-function Record({
+export function LinkedRecord({
   view,
   link,
   item,
@@ -199,7 +199,7 @@ export function Recap({
   const second =
     records.find((r) => r.selection === right && r !== first) ?? records.find((r) => r !== first)
   const card = (link: Linked) => (
-    <Record
+    <LinkedRecord
       key={view.viewId + link.recordRef}
       link={link}
       item={item}

@@ -1,10 +1,11 @@
 import type { CollectionView } from '../../shared/bridge'
 import type { Level } from './recap/context'
+import { Related, History, type RelatedControl } from './related'
 import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
 import { Recap } from './recap/Recap'
 import { Dialog } from '@base-ui/react/dialog'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkItem, WorkRole } from '@kiroku/github-sync/work'
 import type { Account } from '../../shared/accounts'
@@ -298,15 +299,48 @@ function Reader({
   reviewing: boolean
   onFocusChange: (full: boolean) => void
 }) {
-  const [selected, selectReply] = useState<{ id: string; level?: Level }>()
+  const { visits } = session
+  const initial = visits.items[visits.index]?.position
+  const reader = useRef<HTMLElement>(null)
+  const links = useRef<RelatedControl>(null)
+  const [selected, selectReply] = useState<{ id: string; level?: Level } | undefined>(
+    initial?.reply,
+  )
+  const [anchor, setAnchor] = useState<string | undefined>(initial?.anchor)
+  const [unavailable, miss] = useState(false)
+  function focusSource(id?: string) {
+    const node = id
+      ? Array.from(reader.current?.querySelectorAll<HTMLElement>('[data-comment]') ?? []).find(
+          (node) => node.dataset.comment === id,
+        )
+      : reader.current?.querySelector<HTMLElement>('[data-description]')
+    if (!node) {
+      miss(true)
+      return
+    }
+    miss(false)
+    setAnchor(id)
+    node.focus({ preventScroll: true })
+    node.scrollIntoView({ block: 'center' })
+  }
+  useLayoutEffect(() => {
+    if (!reader.current || !initial) return
+    if (initial.anchor) focusSource(initial.anchor)
+    else reader.current.scrollTop = initial.top
+  }, [initial])
+  function navigate(to: number | 'link', id: string) {
+    if (session.pending) return
+    const from = { top: reader.current?.scrollTop ?? 0, anchor, reply: selected }
+    void session.load({ kind: 'resume', id }, { to, from })
+  }
   const reply = selected?.id
   const { account } = useGitHub()
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
   const { thread } = session
   useEffect(() => {
-    title.current?.focus({ preventScroll: true })
-  }, [thread?.item.id])
+    if (!initial?.anchor) title.current?.focus({ preventScroll: true })
+  }, [thread?.item.id, initial])
   if (!thread) return null
   const row = session.list?.rows.find((row) => row.item.id === thread.item.id) ?? {
     item: session.recent.find((entry) => entry.id === thread.item.id) ?? thread.item,
@@ -325,12 +359,17 @@ function Reader({
   const stamp = (when: string) =>
     new Date(when).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
   return (
-    <article className="work-reader" key={item.id}>
+    <article className="work-reader" ref={reader} key={item.id}>
       <header>
         <button onClick={session.closeReader}>
           <span className="icon i-lucide-arrow-left" aria-hidden />
           {t('work.overview')}
         </button>
+        <History
+          visits={visits}
+          pending={!!session.pending}
+          move={(index) => navigate(index, visits.items[index].id)}
+        />
         <button
           disabled={!!session.pending}
           onClick={() => void session.load({ kind: 'read', target: item.url })}
@@ -382,7 +421,9 @@ function Reader({
                 observeHead={session.observeHead}
               />
             )}
-            <p>{thread.body || t('work.noBody')}</p>
+            <p tabIndex={-1} data-description="true">
+              {thread.body || t('work.noBody')}
+            </p>
             {missing && <small role="status">{t('recap.lost')}</small>}
             {collection && linked && (!reply || missing) && (
               <Recap key="direct" item={item} view={collection} />
@@ -392,19 +433,39 @@ function Reader({
             {thread.partial && <small>{t('work.preview')}</small>}
             {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
             {thread.comments.map((comment, index) => (
-              <section key={comment.id ?? index}>
+              <section
+                key={comment.id ?? index}
+                data-comment={comment.id}
+                data-selected={!!comment.id && comment.id === anchor}
+                tabIndex={-1}
+              >
                 <strong>{comment.author ? '@' + comment.author : t('work.unknownAuthor')}</strong>{' '}
                 <small>{stamp(comment.createdAt)}</small>
                 <p>{comment.body}</p>
+                {comment.id && (
+                  <button
+                    aria-label={t('workLinks.from')}
+                    title={t('workLinks.from')}
+                    aria-pressed={anchor === comment.id}
+                    onClick={() => {
+                      setAnchor(comment.id)
+                      miss(false)
+                      links.current?.reveal()
+                    }}
+                  >
+                    <span className="icon i-lucide-link-2" aria-hidden />
+                  </button>
+                )}
                 {linked && comment.id && (
                   <button
                     className="recap-anchor"
                     aria-pressed={reply === comment.id}
-                    onClick={() =>
+                    onClick={() => {
+                      setAnchor(comment.id)
                       selectReply(
                         !comment.id || reply === comment.id ? undefined : { id: comment.id },
                       )
-                    }
+                    }}
                   >
                     {t('recap.open')}
                   </button>
@@ -425,6 +486,20 @@ function Reader({
                 )}
               </section>
             ))}
+            {account && (
+              <Related
+                ref={links}
+                key={thread.confirmed + '-' + session.accessEpoch}
+                item={item}
+                version={account.version}
+                collection={collection}
+                busy={!!session.pending}
+                comment={thread.comments.find((row) => !!anchor && row.id === anchor)}
+                follow={(link) => navigate('link', link.id)}
+                source={focusSource}
+              />
+            )}
+            {unavailable && <small role="status">{t('workLinks.missing')}</small>}
           </>
         )}
       </div>
@@ -509,7 +584,7 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
               <Reader
                 reviewing={reviewing}
                 onFocusChange={setReviewing}
-                key={thread?.item.id}
+                key={thread?.item.id + '-' + session.visits.index}
                 session={session}
                 collection={collection}
               />

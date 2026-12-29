@@ -4,6 +4,8 @@ import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
 import { denyChecks, runChecks } from './checks'
 import { denyReview, runReview } from './review'
+import { relatedInput } from '../shared/related'
+import { runRelated } from './related'
 import { reviewInput } from '../shared/review'
 import { checksInput } from '../shared/checks'
 import { workInput } from '../shared/github-work'
@@ -186,6 +188,12 @@ export function registerImports(
     )
     if (!active) return fail('ACCESS_DENIED')
     const data = await runReview(active, request)
+    return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+  })
+  handle('githubRelated', relatedInput, async ({ version, request }, frame) => {
+    const active = await session(frame, version, true)
+    if (!active) return fail('ACCESS_DENIED')
+    const data = await runRelated(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubWork', workInput, async ({ version, request }, frame) => {

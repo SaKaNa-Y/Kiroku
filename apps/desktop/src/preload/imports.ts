@@ -35,6 +35,7 @@ export function importBridge(
     githubAccounts: (...args) => invoke('githubAccounts', ...args),
     githubChecks: (...args) => invoke('githubChecks', ...args),
     githubReview: (...args) => invoke('githubReview', ...args),
+    githubRelated: (...args) => invoke('githubRelated', ...args),
     githubWork: (...args) => invoke('githubWork', ...args),
     onGitHubAccessDenied(listener) {
       const forward = (_event: IpcRendererEvent, ...args: Parameters<typeof listener>) =>
