@@ -22,6 +22,7 @@ export function createBatcher(
   recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined,
   dispatch: Dispatch,
   backoffOnLimit = false,
+  cooldown = { until: 0 },
 ) {
   const gates = new WeakMap<Deliver, () => boolean>()
   const pending = new Map<string, Lookup>()
@@ -34,7 +35,6 @@ export function createBatcher(
       }
     | undefined
   let scheduled = false
-  let blockedUntil = 0
   let consecutiveLimits = 0
 
   function schedule() {
@@ -75,7 +75,7 @@ export function createBatcher(
   function block() {
     for (const [key, job] of pending) {
       const error: SyncError = { code: 'rate_limited', message: 'GitHub rate limit reached.' }
-      if (blockedUntil > Date.now()) error.retryAt = new Date(blockedUntil)
+      if (cooldown.until > Date.now()) error.retryAt = new Date(cooldown.until)
       finish(key, job, { ref: job.ref, ok: false, error })
     }
   }
@@ -91,7 +91,7 @@ export function createBatcher(
 
   async function drain() {
     if (!pending.size) return
-    if (blockedUntil > Date.now()) return block()
+    if (cooldown.until > Date.now()) return block()
     const batch = new Map<string, Lookup>()
     for (const [key, job] of pending) {
       if (![...job.consumers].some(allowed)) {
@@ -117,10 +117,10 @@ export function createBatcher(
       if (controller.signal.aborted) return
       limited = true
       if (retryAt && retryAt.getTime() > Date.now()) {
-        blockedUntil = Math.max(blockedUntil, retryAt.getTime())
+        cooldown.until = Math.max(cooldown.until, retryAt.getTime())
       } else if (backoffOnLimit) {
         fallback ||= Date.now() + 60000 * 2 ** Math.min(consecutiveLimits, 5)
-        blockedUntil = Math.max(blockedUntil, fallback)
+        cooldown.until = Math.max(cooldown.until, fallback)
       }
     }
     const results = await dispatch(
@@ -136,7 +136,7 @@ export function createBatcher(
       const result = results.get(key)
       if (result && !result.ok && result.error.code === 'rate_limited') {
         limit(result.error.retryAt)
-        if (fallback) result.error.retryAt = new Date(blockedUntil)
+        if (fallback) result.error.retryAt = new Date(cooldown.until)
       }
       finish(key, job, result)
     }

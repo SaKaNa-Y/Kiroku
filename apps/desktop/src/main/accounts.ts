@@ -73,7 +73,7 @@ export class Accounts {
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly destinationLimits = new WeakMap<Verified, number>()
-  private readonly workLimits = new WeakMap<Verified, number>()
+  private readonly graphQLLimits = new WeakMap<Verified, { until: number }>()
   private readonly sessionListeners = new Set<(version: string) => void>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
@@ -363,23 +363,36 @@ export class Accounts {
     return check
   }
 
+  private graphQLCooldown(client: Verified) {
+    const cooldown = this.graphQLLimits.get(client) ?? { until: 0 }
+    this.graphQLLimits.set(client, cooldown)
+    return cooldown
+  }
+
   async readWork(version: string, request: WorkRequest): Promise<WorkResult> {
     const stale = { kind: 'error', reason: 'account' } as const
     const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     if (!row || row.info.state !== 'connected') return stale
     const id = row.info.id
     if (!this.clients.has(id)) await this.recheck(version)
-    if (!this.rows.includes(row)) return stale
+    if (!this.rows.includes(row) || row.info.state !== 'connected') return stale
     const client = this.clients.get(id)
-    if (!client || client.isPaused()) return stale
-    const deadline = () => Math.max(row.info.retryAt ?? 0, this.workLimits.get(client) ?? 0)
-    if (deadline() > Date.now()) return { kind: 'error', reason: 'limited' }
+    if (!client)
+      return {
+        kind: 'error',
+        reason: row.info.status === 'rate-limited' ? 'limited' : 'unavailable',
+      }
+    if (client.isPaused()) return stale
+    const cooldown = this.graphQLCooldown(client)
+    if (cooldown.until > Date.now()) return { kind: 'error', reason: 'limited' }
     const controller = this.activity.get(id) ?? new AbortController()
     this.activity.set(id, controller)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
     const result = await readGitHubWork(client.provider, id, request, {
       signal,
-      onLimit: (until) => this.workLimits.set(client, Math.max(deadline(), until)),
+      onLimit: (until) => {
+        cooldown.until = Math.max(cooldown.until, until)
+      },
       onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
     }).catch(() => ({ kind: 'error', reason: 'unavailable' }) as const)
     return this.exclusive(async () => {
@@ -466,6 +479,7 @@ export class Accounts {
         createGitHubSync({
           provider: client.provider,
           backoffOnLimit: true,
+          graphQLCooldown: this.graphQLCooldown(client),
           onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
         })
       if (shared) this.readers.set(client, reader)

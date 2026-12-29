@@ -40,6 +40,8 @@ export type SyncOptions = (
 ) & {
   /** Share fallback backoff across callers and return token rate limits without waiting. */
   backoffOnLimit?: boolean
+  /** Mutable retry deadline in epoch milliseconds. Share only within one verified credential. */
+  graphQLCooldown?: { until: number }
   onBudget?: (budget: { remaining: number; cost: number; resetAt: number }) => void
 }
 

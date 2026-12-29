@@ -82,6 +82,7 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
       }
     },
     options.backoffOnLimit,
+    options.graphQLCooldown,
   )
 
   async function fetch(input: GitHubTarget, options?: FetchOptions): Promise<SyncResult>

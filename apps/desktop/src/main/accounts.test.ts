@@ -302,6 +302,10 @@ it('respects short rate limits even after restart and clears the deadline on rec
     accounts: [{ ...work, status: 'rate-limited', retryAt: Date.now() + 2000 }],
   })
   expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
+  expect(await restart.readWork(work.version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'limited',
+  })
   const preview = { action: 'verify-cli', login: 'work', replacing: work.version } as const
   expect(await restart.run(preview)).toEqual({ kind: 'rate-limited', retryAt: Date.now() + 2000 })
   expect(
@@ -621,5 +625,98 @@ it('stops workspace reads after the last funded response without losing that pag
   expect(await accounts.readWork(version, { kind: 'read', target: 'example/calendar#42' })).toEqual(
     { kind: 'error', reason: 'limited' },
   )
+  expect(
+    await accounts.readStatus(version, 'https://github.com/example/calendar/issues/1'),
+  ).toMatchObject({
+    ok: false,
+    error: { code: 'rate_limited', retryAt: expect.any(Date) },
+  })
   expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('keeps a saved login available for retry when work verification is offline', async () => {
+  const { accounts, verify, dir } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const restart = new Accounts(dir, verify)
+  verify.mockRejectedValueOnce(new Error('offline'))
+  expect(await restart.readWork(version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'unavailable',
+  })
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ version, state: 'connected', status: 'unreachable' }],
+  })
+})
+
+it('shares GitHub limits across work and status reads without blocking REST', async () => {
+  const { accounts } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'))
+  onTestFinished(() => {
+    api.mockRestore()
+    clock.mockRestore()
+  })
+  const target = 'https://github.com/example/calendar/issues/1'
+  const overview = () => accounts.readWork(version, { kind: 'overview' })
+  const resetAt = new Date(Date.now() + 120_000)
+  api.mockResolvedValueOnce(
+    Response.json({
+      data: {
+        rateLimit: { remaining: 0, cost: 1, resetAt: resetAt.toISOString() },
+        t0: {
+          visibility: 'PUBLIC',
+          target: {
+            __typename: 'Issue',
+            number: 1,
+            title: 'Dates',
+            closedAt: null,
+            state: 'OPEN',
+            updatedAt: '2026-01-01T00:00:00Z',
+            url: target,
+          },
+        },
+      },
+    }),
+  )
+  expect(await accounts.readBatch(version, [target])).toMatchObject([{ ok: true }])
+  expect(await overview()).toEqual({ kind: 'error', reason: 'limited' })
+  expect(api).toHaveBeenCalledOnce()
+  api.mockResolvedValueOnce(
+    Response.json({ id: 42, visibility: 'private', private: true, full_name: 'example/other' }),
+  )
+  expect(await accounts.destination(version, 'example/other')).toEqual({
+    id: 42,
+    visibility: 'private',
+  })
+
+  clock.mockReturnValue(resetAt.getTime())
+  api.mockResolvedValueOnce(
+    Response.json(
+      {
+        data: {
+          viewer: { databaseId: 1 },
+          rateLimit: {
+            remaining: 1200,
+            cost: 1,
+            resetAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+          assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+        },
+        errors: [{ type: 'RATE_LIMITED', path: ['reviews'] }],
+      },
+      { headers: { 'retry-after': '90' } },
+    ),
+  )
+  expect(await overview()).toMatchObject({ kind: 'overview', partial: true })
+  const retryAt = new Date(Date.now() + 90_000)
+  for (const shared of [true, false, 'automatic'] as const)
+    expect(await accounts.readBatch(version, [target], shared)).toMatchObject([
+      { ok: false, error: { code: 'rate_limited', retryAt } },
+    ])
+  expect(api).toHaveBeenCalledTimes(3)
+  clock.mockReturnValue(retryAt.getTime())
+  api.mockResolvedValueOnce(Response.json({ data: { t0: null } }))
+  await accounts.readBatch(version, [target])
+  expect(api).toHaveBeenCalledTimes(4)
 })
