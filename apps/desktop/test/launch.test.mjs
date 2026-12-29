@@ -127,7 +127,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   const radio = (name) => page.getByRole('radio', { name, exact: true })
   const settings = page.getByRole('button', { name: /Settings|设置/ })
   await settings.click()
-  const dropdown = page.getByRole('combobox')
+  const dropdown = page.getByRole('combobox', { name: /^(Language|语言)$/ })
   async function choose(name) {
     await dropdown.click()
     await page.locator('[role=option]:focus').waitFor()
@@ -1887,7 +1887,7 @@ for (const language of ['English', '简体中文']) {
       const entries = page.locator('#reading-history button')
       await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
       await button(/Settings|设置/).click()
-      await page.getByRole('combobox').click()
+      await page.getByRole('combobox', { name: /^(Language|语言)$/ }).click()
       await page.getByRole('option', { name: language, exact: true }).click()
       await page.keyboard.press('Escape')
       await button(/Open Existing Collection|打开已有集合/).click()
