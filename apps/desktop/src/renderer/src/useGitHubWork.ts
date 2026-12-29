@@ -130,8 +130,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }
   }
 
-  function toggleWait({ id, updatedAt }: WorkItem) {
-    if (thread?.item.id !== id || thread.item.state !== 'OPEN') return
+  function toggleWait({ id, updatedAt, state }: WorkItem) {
+    if (thread?.item.id !== id || state !== 'OPEN') return
     setWaits((previous) => {
       const next = new Map(previous)
       if (!next.delete(id)) next.set(id, updatedAt)

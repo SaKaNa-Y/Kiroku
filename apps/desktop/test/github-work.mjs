@@ -293,6 +293,30 @@ export function registerWork(fixture) {
       await work.getByRole('button', { name: 'Refresh overview' }).click()
       await row(58).filter({ hasText: 'New activity' }).waitFor()
       assert.match(await row(58).innerText(), /New activity · Checks failed/)
+
+      // A direct link can reopen on GitHub before it appears in the loaded results.
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[7]
+        entry.pullState = 'CLOSED'
+        entry.reviewDecision = null
+      })
+      await link.fill('demo/trips#73')
+      await link.press('Enter')
+      await work
+        .locator('.work-reader')
+        .getByText(/#73 · Closed/)
+        .waitFor()
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[7]
+        entry.pullState = 'OPEN'
+        entry.updatedAt = '2026-06-06T09:00:00Z'
+      })
+      await more.click()
+      await row(73).waitFor()
+      await mark.click()
+      assert.match(await row(73).innerText(), /Waiting for a reply/)
+      await work.getByRole('button', { name: 'Clear wait' }).click()
+      assert.match(await row(73).innerText(), /Checks failed/)
     },
   )
 

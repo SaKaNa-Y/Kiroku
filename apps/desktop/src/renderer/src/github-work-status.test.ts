@@ -135,6 +135,8 @@ it('uses the latest observation when a direct link also turns up on a later page
   const list = mergeWork(page(older), undefined, newer)
   expect(list.rows[0].item).toBe(newer)
   expect(updateListed(list, older).rows[0].item).toBe(newer)
+  expect(updateListed(list, { ...older, state: 'CLOSED' }).rows[0].item).toBe(newer)
+  expect(updateListed(list, { ...newer, state: 'CLOSED' }).rows).toEqual([])
   expect(mergeWork(page(newer), undefined, older).rows[0].item).toBe(newer)
   expect(mergeWork(page(older), undefined, { ...newer, state: 'MERGED' }).rows).toEqual([])
 })

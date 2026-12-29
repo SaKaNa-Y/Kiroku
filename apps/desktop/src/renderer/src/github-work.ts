@@ -44,8 +44,8 @@ export function mergeWork(
 export function updateListed(list: WorkList, item: WorkItem): WorkList {
   const rows = list.rows.flatMap((row) => {
     if (row.item.id !== item.id) return [row]
-    if (item.state !== 'OPEN') return []
     if (row.item.updatedAt > item.updatedAt) return [row]
+    if (item.state !== 'OPEN') return []
     const roles = row.roles.filter((role) => role !== 'reviews' || item.pull?.requested !== 0)
     return roles.length ? [{ item, roles }] : []
   })
