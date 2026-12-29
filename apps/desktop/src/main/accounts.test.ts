@@ -1347,3 +1347,116 @@ it.each(['workspace', 'destination'])(
     expect(api).toHaveBeenCalledTimes(3)
   },
 )
+
+it('revokes log and write access before dispatch when the named CLI token changes', async () => {
+  const { accounts, version, install, api } = await cliFixture()
+  const scope = new AbortController()
+  const off = accounts.onSessionEnded((ended) => {
+    if (ended === version) scope.abort()
+  })
+  const work = await accounts.session(version, scope.signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  await install('replacement')
+  await expect(work.write('DELETE', '/notifications/threads/71')).rejects.toMatchObject({
+    dispatched: false,
+  })
+  expect(scope.signal.aborted).toBe(true)
+  expect(api.mock.calls.map(([url]) => String(url))).toEqual(
+    Array(2).fill('https://api.github.com/user'),
+  )
+  off()
+})
+
+it('follows one trusted log redirect without forwarding the token or accepting another redirect', async () => {
+  const { accounts, version, api } = await cliFixture()
+  const work = await accounts.session(version, new AbortController().signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  const path = '/repos/demo/route/actions/jobs/721/steps/1/logs'
+  const location = 'https://example.blob.core.windows.net/log?sig=fixture'
+  const redirect = (where: string) =>
+    new Response(null, { status: 302, headers: { location: where } })
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location)).mockResolvedValueOnce(new Response('expected log'))
+  expect(await new Response(await work.stream(path)).text()).toBe('expected log')
+  expect(api).toHaveBeenCalledTimes(2)
+  const [authorized, download] = api.mock.calls
+  expect(String(authorized[0])).toBe('https://api.github.com' + path)
+  expect(new Headers(authorized[1]?.headers).has('authorization')).toBe(true)
+  expect(String(download[0])).toBe(location)
+  expect(download[1]?.redirect).toBe('manual')
+  expect(new Headers(download[1]?.headers).has('authorization')).toBe(false)
+  for (const bad of [
+    'http://example.blob.core.windows.net/log',
+    'https://example.blob.core.windows.net.invalid/log',
+    'https://127.0.0.1/',
+    'https://x@host.actions.githubusercontent.com/',
+  ]) {
+    api.mockClear()
+    api.mockResolvedValueOnce(redirect(bad))
+    await expect(work.stream(path)).rejects.toMatchObject({ status: 403 })
+    expect(api).toHaveBeenCalledTimes(1)
+  }
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location)).mockResolvedValueOnce(redirect(location))
+  await expect(work.stream(path)).rejects.toMatchObject({ status: 302 })
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it('rejects ambient URLs, traversal and mutations on read channels before dispatch', async () => {
+  const { accounts, version, api } = await cliFixture()
+  const work = await accounts.session(version, new AbortController().signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  api.mockClear()
+  for (const path of [
+    '//example.com',
+    '/repos/example/../profile',
+    '/repos/example/%2e%2e/profile',
+    '/user',
+    '/notifications#title',
+  ]) {
+    await expect(work.read(path)).rejects.toMatchObject({ dispatched: false })
+  }
+  await expect(work.graphql('mutation Delete{result}', {})).rejects.toMatchObject({
+    dispatched: false,
+  })
+  expect(api).not.toHaveBeenCalled()
+})
+
+it('does not replay an uncertain write or return its error details', async () => {
+  const { accounts, version, api } = await cliFixture()
+  const work = await accounts.session(version, new AbortController().signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  api.mockClear()
+  const path = '/notifications/threads/71'
+  api.mockImplementation(async (url) => {
+    if (String(url).endsWith('/user'))
+      return Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+    throw new Error('private.example/secret')
+  })
+  const failure = await work.write('PATCH', path).catch((err: unknown) => err)
+  expect(failure).toMatchObject({ dispatched: true, status: 0 })
+  expect(String(failure)).not.toContain('secret')
+  expect(api.mock.calls.filter(([url]) => String(url).endsWith(path))).toHaveLength(1)
+})
+
+it('shares REST throttling, keeps GraphQL independent and pauses after rejection', async () => {
+  const { accounts, version, api, limit } = await cliFixture()
+  const controller = new AbortController()
+  accounts.onSessionEnded(() => controller.abort())
+  const work = await accounts.session(version, controller.signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  limit()
+  await expect(work.read('/notifications')).rejects.toMatchObject({ status: 429, dispatched: true })
+  const requests = api.mock.calls.length
+  await expect(work.read('/notifications')).rejects.toMatchObject({
+    status: 429,
+    dispatched: false,
+  })
+  expect(api).toHaveBeenCalledTimes(requests)
+  api.mockResolvedValueOnce(new Response('sensitive error', { status: 401 }))
+  await expect(work.graphql('query Who { viewer { login } }', {})).rejects.toMatchObject({
+    status: 401,
+  })
+  expect(controller.signal.aborted).toBe(true)
+  expect(await accounts.run({ action: 'list' })).toMatchObject({ accounts: [{ state: 'paused' }] })
+})

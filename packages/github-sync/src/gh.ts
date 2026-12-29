@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { ForgeApiError, RateLimitedError, TokenRevokedError } from 'forges'
 import { github, type GitHubProvider } from 'forges/github'
 import type { RequestProvider } from '#src/index'
+import { exchange, type WorkExchange } from '#src/work-transport'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
@@ -267,6 +268,7 @@ export async function verifyCliAccount(
     provider: GitHubProvider
     isPaused: () => boolean
     recheck: (signal?: AbortSignal) => Promise<void>
+    exchange?: (request: WorkExchange) => Promise<Response>
     bindSession?: (session: AccountSession) => void
   }
 > {
@@ -457,6 +459,21 @@ function cliClient(
       const result = {
         ...account,
         provider: forge,
+        async exchange(request: WorkExchange) {
+          if (request.mutation && cached) cached.expires = 0
+          const credential = await acquire(request.signal)
+          if (paused || cached !== credential) throw unauthorized()
+          try {
+            const response = await exchange(credential.token, request)
+            if (response.status === 401 && cached === credential) {
+              paused = true
+              cached = undefined
+            }
+            return response
+          } catch {
+            throw new Error('GitHub transport unavailable.')
+          }
+        },
         bindSession(next: AccountSession) {
           session = next
         },
@@ -509,6 +526,16 @@ export async function verifyTokenAccount(token: string) {
   const result = {
     ...identity,
     provider,
+    async exchange(request: WorkExchange) {
+      if (paused) throw unauthorized()
+      try {
+        const response = await exchange(token, request)
+        if (response.status === 401) paused = true
+        return response
+      } catch {
+        throw new Error('GitHub transport unavailable.')
+      }
+    },
     bindSession(next: AccountSession) {
       session = next
     },
