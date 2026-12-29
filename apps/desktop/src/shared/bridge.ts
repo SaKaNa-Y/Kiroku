@@ -75,6 +75,7 @@ export interface RecordLink {
   archived: boolean
   repo: string
   target: number
+  url: string
   pull: boolean
   roles: { role: string; line: number }[]
 }

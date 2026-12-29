@@ -20,12 +20,7 @@ type Session = ReturnType<typeof useGitHubWork>
 export function OpenGitHubWork({ target }: { target: string }) {
   const { account, offline } = useGitHub()
   const { t } = useTranslation()
-  if (
-    account?.state !== 'connected' ||
-    offline ||
-    !/^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/(?:pull|issues)\/[1-9]\d*\/?$/i.test(target)
-  )
-    return null
+  if (account?.state !== 'connected' || offline) return null
   return (
     <Dialog.Trigger handle={handle} className="open-work-item" data-target={target}>
       <span className="icon i-lucide-github" aria-hidden />

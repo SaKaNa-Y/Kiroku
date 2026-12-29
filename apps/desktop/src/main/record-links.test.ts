@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { parseRecord, resolveInventory } from '@kiroku/records'
+import { projectOutline } from '../shared/records/outline'
 import { recordLinks } from './record-links'
 
 function input(recordRef: string, rows: string[]) {
@@ -41,3 +42,24 @@ it('groups all explicit roles by record identity and keeps each merge requiremen
   ])
   expect(links.find((link) => link.target === 86)?.roles).toEqual([{ role: 'wait', line: 6 }])
 })
+
+it.each(['/files', '/changes', '#issuecomment-71', '/checks?check_run_id=42'])(
+  'resolves the delivery tab %s without turning a second citation into the same action',
+  (suffix) => {
+    const url = 'https://github.com/demo/Transit/pull/81' + suffix
+    const entry = input('planner-8', [
+      '- **Delivery** `fix` `ours` [Change](' +
+        url +
+        ') and [other](https://github.com/demo/transit/issues/82).',
+    ])
+    const links = recordLinks(
+      resolveInventory('sample', [{ projectId: 'planner', records: [entry] }]),
+    )
+    expect(projectOutline(entry, links).connections.map((link) => [link.url, link.target])).toEqual(
+      [
+        [url, 'https://github.com/demo/transit/pull/81'],
+        ['https://github.com/demo/transit/issues/82', undefined],
+      ],
+    )
+  },
+)

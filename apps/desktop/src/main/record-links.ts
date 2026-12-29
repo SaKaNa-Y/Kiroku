@@ -1,4 +1,4 @@
-import { targetResolver } from '@kiroku/github-sync'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import { collectTargets } from '@kiroku/records/targets'
 import type { ActiveCollection } from './collection'
 import type { RecordLink } from '../shared/bridge'
@@ -30,6 +30,7 @@ export function recordLinks(inventory: ActiveCollection['inventory']) {
           archived: record.directory === 'archive',
           repo: ref.repo.owner + '/' + ref.repo.name,
           target: Number(ref.number),
+          url: targetUrl(ref),
           pull: ref.kind === 'pull_request',
           roles: [],
         }

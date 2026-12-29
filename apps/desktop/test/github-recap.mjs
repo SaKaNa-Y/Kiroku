@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { prepareWork } from './github-work.mjs'
 
-async function linkedCollection({ home, app }) {
+async function linkedCollection({ home, app }, suffix = '') {
   const root = join(home, 'Transit')
   const projects = ['planner', 'guide'].map((id) => ({ id, path: id, name: id }))
   for (const { id } of projects) {
@@ -22,7 +22,9 @@ async function linkedCollection({ home, app }) {
         '- **Assessment** `confirmed` Check a transfer.',
         '- **Delivery** `' +
           (fix ? 'fix' : 'reference') +
-          '` `ours` [Transit](https://github.com/demo/transit/pull/81)',
+          '` `ours` [Transit](https://github.com/demo/transit/pull/81' +
+          suffix +
+          ')',
         '- **Next action** `now` `build=preview-b` Check the boundary.',
         '## 2026-02-14',
         '- **Decision** `selected` `id=old` Assume four minutes.',
@@ -60,6 +62,24 @@ async function linkedCollection({ home, app }) {
 }
 
 export function registerRecap(fixture) {
+  test('opens the same linked PR from a file tab delivery', async (t) => {
+    const ctx = await fixture(t)
+    const page = await prepareWork(ctx)
+    await linkedCollection(ctx, '/files#diff-test')
+    await page.getByRole('button', { name: 'Open Existing Collection', exact: true }).click()
+    await page.locator('.project-row').filter({ hasText: 'planner' }).click()
+    await page.locator('.rows button').first().click()
+    const section = page.locator('.record-chapter.implementation')
+    await section.locator('summary').waitFor()
+    if (!(await section.evaluate((node) => node.open))) await section.locator('summary').click()
+    const open = section.getByRole('button', { name: 'Open in Kiroku' })
+    await open.waitFor({ timeout: 3500 })
+    assert.equal(await open.getAttribute('data-target'), 'https://github.com/demo/transit/pull/81')
+    await open.click()
+    await page.locator('.work-reader .recap').waitFor()
+    assert.match(await page.locator('.work-reader').innerText(), /#81/)
+  })
+
   test(
     'keeps the selected reply while comparing linked records and historical checks',
     { timeout: 30000 },
