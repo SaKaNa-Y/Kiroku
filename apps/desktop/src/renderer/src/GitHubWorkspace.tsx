@@ -279,7 +279,7 @@ function Reader({ session }: { session: Session }) {
   }, [thread])
   if (!thread) return null
   const row = session.list?.rows.find((row) => row.item.id === thread.item.id) ?? {
-    item: thread.item,
+    item: session.recent.find((entry) => entry.id === thread.item.id) ?? thread.item,
     roles: [],
   }
   const { item } = row

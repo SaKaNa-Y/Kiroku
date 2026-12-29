@@ -5,13 +5,36 @@ import { useGitHub } from './GitHubProvider'
 import {
   lastGitHubDestination,
   rememberGitHubDestination,
+  latestItem,
   mergeWork,
   updateListed,
+  type Observation,
   type WorkList,
 } from './github-work'
 
 type WorkError = Extract<WorkResult, { kind: 'error' }>['reason']
-type Reader = Extract<WorkResult, { kind: 'thread' }>
+type Reader = Extract<WorkResult, { kind: 'thread' }> & Observation
+type Results = { list?: WorkList; recent: Observation[] }
+
+// A repository downgrade affects other PRs too. It never confirms access to their content.
+function applyPermissions(results: Results, incoming: WorkItem[]): Results {
+  const readOnly = new Set(
+    incoming
+      .filter((item) => item.pull?.permission === 'read')
+      .map((item) => item.repo.toLowerCase()),
+  )
+  if (!readOnly.size) return results
+  function restrict<T extends Observation>(entry: T): T {
+    const { item } = entry
+    if (item.pull?.permission !== 'write' || !readOnly.has(item.repo.toLowerCase())) return entry
+    return { ...entry, item: { ...item, pull: { ...item.pull, permission: 'read' } } }
+  }
+  const { list, recent } = results
+  return {
+    list: list && { ...list, rows: list.rows.map(restrict), deferred: list.deferred.map(restrict) },
+    recent: recent.map(restrict),
+  }
+}
 
 export function useGitHubWork({ version, sessionOnly }: Account) {
   const { reload, offline } = useGitHub()
@@ -19,24 +42,21 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     sessionOnly ? undefined : lastGitHubDestination(version),
   )
   const [open, setOpen] = useState(!!destination)
-  const [list, setList] = useState<WorkList>()
+  const [{ list, recent }, setResults] = useState<Results>({ recent: [] })
   const [thread, setThread] = useState<Reader>()
-  const [recent, setRecent] = useState<WorkItem[]>([])
   const [waits, setWaits] = useState(() => new Map<string, string>())
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
   const sequence = useRef(0)
-  const confirmed = useRef(new WeakMap<WorkItem, number>())
   const invalidate = useCallback(() => ++sequence.current, [])
   useLayoutEffect(() => {
     function lock() {
       invalidate()
       if (open) setDestination((previous) => previous ?? { version, id: thread?.item.id })
-      setList(undefined)
+      setResults({ recent: [] })
       setThread(undefined)
       setPending(undefined)
       setError(undefined)
-      setRecent([])
     }
     window.addEventListener('offline', lock)
     return () => window.removeEventListener('offline', lock)
@@ -48,9 +68,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       invalidate()
       setOpen(false)
       setWaits(new Map())
-      setList(undefined)
+      setResults({ recent: [] })
       setThread(undefined)
-      setRecent([])
       rememberGitHubDestination()
       reload()
     })
@@ -75,24 +94,25 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     // older copies. Keep only items confirmed by a newer request in that scope.
     if (data?.kind === 'error' && data.reason === 'inaccessible') {
       const { denied } = data
-      const verified = confirmed.current
-      const keep = (item: WorkItem) => {
-        if ((verified.get(item) ?? 0) > ticket) return true
+      const keep = ({ item, confirmed }: Observation) => {
+        if (confirmed > ticket) return true
         if (!denied) return request.kind === 'resume' && item.id !== request.id
         return (
           item.repo.toLowerCase() !== denied.repo ||
           (denied.number !== undefined && item.number !== denied.number)
         )
       }
-      setRecent((items) => items.filter(keep))
-      setList((old) => {
-        if (!old) return
-        const rows = old.rows.filter(({ item }) => keep(item))
-        if (!denied && request.kind !== 'resume' && rows.length === 0) return
-        return rows.length === old.rows.length ? old : { ...old, rows, partial: true }
+      // A later page confirms only the row. It cannot renew access to the previous body.
+      setResults((old) => {
+        const recent = old.recent.filter(keep)
+        if (!old.list) return { recent }
+        const rows = old.list.rows.filter(keep)
+        const deferred = old.list.deferred.filter(keep)
+        const partial = old.list.partial || rows.length !== old.list.rows.length
+        return { recent, list: { ...old.list, rows, deferred, partial } }
       })
-      setThread((current) => (current && keep(current.item) ? current : undefined))
-      if (ticket === sequence.current && thread && !keep(thread.item)) remember()
+      setThread((current) => (current && keep(current) ? current : undefined))
+      if (ticket === sequence.current && thread && !keep(thread)) remember()
     }
     if (ticket !== sequence.current) return
     setPending(undefined)
@@ -100,32 +120,58 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       const reason = data?.reason ?? 'unavailable'
       setError(reason)
       if (reason === 'account' || reason === 'unavailable') {
-        setRecent([])
-        setList(undefined)
+        setResults({ recent: [] })
         setThread(undefined)
       }
       if (reason === 'account') reload()
       return
     }
     if (data.kind === 'overview') {
-      for (const page of data.pages)
-        for (const item of page.items) confirmed.current.set(item, ticket)
       if (request.kind === 'overview') {
         setThread(undefined)
         setDestination(undefined)
         remember()
       }
-      setList((previous) =>
-        request.kind === 'more' ? mergeWork(data, previous, thread?.item) : mergeWork(data),
-      )
+      const atStart = list
+      const visits = recent.map(({ item }) => item)
+      setResults((old) => {
+        const list = mergeWork(data, {
+          previous: old.list,
+          atStart,
+          recent: visits,
+          ticket,
+          append: request.kind === 'more',
+        })
+        // Keep the latest summary for recent visits even when the next refresh starts on page one.
+        const recent = old.recent.map(
+          (visit) => list.rows.find(({ item }) => item.id === visit.item.id) ?? visit,
+        )
+        return applyPermissions(
+          { list, recent },
+          data.pages.flatMap((page) => page.items),
+        )
+      })
     } else if (data.kind === 'thread') {
-      confirmed.current.set(data.item, ticket)
+      const atStart = list?.rows.find(({ item }) => item.id === data.item.id)
+      const known =
+        atStart ??
+        recent.find(({ item }) => item.id === data.item.id) ??
+        list?.deferred.find(({ item }) => item.id === data.item.id)
+      const visit = { item: latestItem(known?.item, data.item), confirmed: ticket }
       setDestination(undefined)
-      setThread(data)
-      setRecent((previous) =>
-        [data.item, ...previous.filter((entry) => entry.id !== data.item.id)].slice(0, 8),
+      setThread({ ...data, confirmed: ticket })
+      setResults((old) =>
+        applyPermissions(
+          {
+            recent: [visit, ...old.recent.filter(({ item }) => item.id !== data.item.id)].slice(
+              0,
+              8,
+            ),
+            list: old.list && updateListed(old.list, data.item, ticket, atStart),
+          },
+          [data.item],
+        ),
       )
-      setList((previous) => previous && updateListed(previous, data.item))
       remember(data.item.id)
     }
   }
@@ -158,7 +204,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       setThread(undefined)
       setDestination(undefined)
       setPending(undefined)
-      setList(undefined)
+      setResults((old) => ({ recent: old.recent }))
       setError(undefined)
       rememberGitHubDestination()
     }
@@ -179,7 +225,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     destination,
     list,
     thread,
-    recent,
+    recent: recent.map(({ item }) => item),
     error,
     pending,
     load,
