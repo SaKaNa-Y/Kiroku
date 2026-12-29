@@ -29,6 +29,7 @@ import { SyncQueue, type SavedSession } from './sync-queue'
 
 type Session = SavedSession & {
   joinable?: boolean
+  readNonPublic?: boolean
   remote?: AbortController
   running?: Promise<void>
   controller?: AbortController
@@ -99,7 +100,7 @@ function cacheKey(session: Session) {
 }
 function publicPreview(session: Session) {
   const { preview } = session.state
-  if (!preview) return false
+  if (!preview || session.readNonPublic) return false
   // A save can also install evidence for targets whose snapshot did not change.
   const results = session[cacheKey(session)]?.results
   if (results && Object.values(results).some((value) => value.visibility !== 'public')) return false
@@ -447,6 +448,7 @@ export class RecordsSync {
       controller: ___,
       remote: ____,
       joinable: _____,
+      readNonPublic: _readNonPublic,
       ...saved
     } = session
     const deadline = this.providerDeadline(session)
@@ -952,6 +954,7 @@ export class RecordsSync {
     }
     session.controller = new AbortController()
     session.joinable = manual && !!round
+    session.readNonPublic = false
     const { check, finish } = this.writeGuard(session, generation)
     session.running = this.round(
       session,
@@ -1268,6 +1271,11 @@ export class RecordsSync {
           )
           if (!values) throw new Error('sign-in')
           await authorize()
+          // A replan can reuse earlier responses even after a revision drops their links.
+          // Classify the entire round, including results outside the latest preview.
+          session.readNonPublic ||= values.some(
+            (value) => value.ok && value.data.visibility !== 'public',
+          )
           // A preview can be cancelled or interrupted before complete() installs fresh evidence.
           // Retire only the targets we rechecked, including any that lost access.
           for (const url of targets) {
