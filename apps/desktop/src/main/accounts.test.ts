@@ -1531,3 +1531,14 @@ it('keeps a dispatched write uncertain when its session ends before the response
     work.write('POST', '/graphql', { query: 'mutation Post { addComment { id } }' }),
   ).rejects.toMatchObject({ status: 0, dispatched: true })
 })
+
+it('rechecks the PR guard after the CLI lookup and before dispatch', async () => {
+  const { accounts, api, version } = await cliFixture()
+  const work = (await accounts.session(version, new AbortController().signal, () => true))!
+  const permitted = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
+  await expect(
+    work.write('POST', '/graphql', { query: 'mutation Post { addComment { id } }' }, permitted),
+  ).rejects.toMatchObject({ dispatched: false })
+  expect(permitted.mock.calls.length).toBeGreaterThanOrEqual(2)
+  expect(api.mock.calls.every(([url]) => String(url).endsWith('/user'))).toBe(true)
+})

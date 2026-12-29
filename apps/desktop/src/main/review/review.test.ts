@@ -12,7 +12,7 @@ import {
   type ReviewRequest,
 } from '../../shared/review'
 import { GitHubFailure, type GitHubSession } from '../github-session'
-import { clearReviewDrafts, hasReviewDraft, runReview } from './index'
+import { clearReviewDrafts, denyReview, hasReviewDraft, runReview } from './index'
 
 const open = { kind: 'open', repo: 'acme/trains', number: 81, id: 'PR_81' } as const
 const head = 'b'.repeat(40),
@@ -806,4 +806,83 @@ it('distinguishes a request rejected before execution from a mutation error that
   expect((await load()).uncertain).toEqual(action)
   expect(session.denied).not.toHaveBeenCalled()
   expect(write).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  {
+    errors: [
+      { type: 'NOT_FOUND', path: ['repository', 'pullRequest'] },
+      { extensions: { code: 'RATE_LIMITED' } },
+    ],
+    denied: true,
+  },
+  {
+    errors: [{ extensions: { code: 'FORBIDDEN' }, path: ['repository', 'pullRequest'] }],
+    denied: true,
+  },
+  {
+    errors: [{ type: 'FORBIDDEN', path: ['repository', 'pullRequest', 'reviews'] }],
+    denied: false,
+  },
+  { errors: [{ extensions: { code: 'RATE_LIMITED' } }], denied: false },
+])(
+  'distinguishes PR denial from a nested error or cooldown ($errors)',
+  async ({ errors, denied }) => {
+    const { load, run, session } = await fixture()
+    session.denied = vi.fn()
+    const { snapshot, generation } = await load()
+    session.graphql = async () => ({ data: { repository: { pullRequest: null } }, errors })
+    expect(await run({ kind: 'compare', snapshot, from: prior })).toMatchObject({
+      kind: 'error',
+      reason: denied ? 'denied' : 'unavailable',
+    })
+    expect(session.denied).toHaveBeenCalledTimes(denied ? 1 : 0)
+    expect(
+      await run({
+        kind: 'preview',
+        snapshot,
+        generation,
+        action: { kind: 'submit', verdict: 'APPROVE', selected: [] },
+      }),
+    ).toMatchObject({ kind: denied ? 'error' : 'preview' })
+  },
+)
+
+it.each([81, 82, undefined])(
+  'observes a denial for %s during receipt encryption before dispatch',
+  async (number) => {
+    const { load, save, session, write, preview } = await fixture()
+    const body = 'Check the transfer time'
+    const view = await save(await load(), { comment: { body, revision: { head, base } } })
+    const confirm = await preview(view, { kind: 'comment' })
+    const encrypt = session.storage!.encryptStringAsync
+    session.storage!.encryptStringAsync = async (value) => {
+      denyReview(session.lifetime, { repo: open.repo, number })
+      return encrypt(value)
+    }
+    write.mockResolvedValueOnce({
+      data: {
+        result: {
+          subject: { id: open.id },
+          commentEdge: { node: { body, id: 'C1', viewerDidAuthor: true } },
+        },
+      },
+    })
+    expect(await confirm()).toMatchObject({ kind: number === 82 ? 'sent' : 'error' })
+    expect(write).toHaveBeenCalledTimes(number === 82 ? 1 : 0)
+    const current = await load()
+    expect(current.uncertain).toBeUndefined()
+    expect(current.local.comment?.body).toBe(number === 82 ? undefined : body)
+  },
+)
+
+it('discards a review that finishes loading after another reader lost the PR', async () => {
+  const { graphql, session, run } = await fixture()
+  const read = session.graphql
+  session.graphql = async (...args) => {
+    const result = await read(...args)
+    if (graphql.mock.calls.length === 2) denyReview(session.lifetime, open)
+    return result
+  }
+  expect(await run(open)).toMatchObject({ kind: 'error' })
 })

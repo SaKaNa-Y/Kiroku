@@ -1,4 +1,5 @@
 import * as z from 'zod/mini'
+import { AccessDenied, checkAccess } from '../work-access'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 import type { Discussion, ReviewFailure, ReviewRemote, ReviewTarget } from '../../shared/review'
 
@@ -18,10 +19,6 @@ export class VisibilityError extends ReviewError {
 }
 
 const permission = z.enum(['INSUFFICIENT_SCOPES', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'])
-const absent = z.object({
-  errors: z.optional(z.array(z.object({ type: permission }))),
-  data: z.object({ repository: z.nullable(z.object({ pullRequest: z.null() })) }),
-})
 
 // A GraphQL request error result has errors and no data entry. The presence
 // of data (even null) means execution may already have started.
@@ -177,13 +174,14 @@ async function page(
       ...(!brief && { author: session.account.login, after }),
     }),
   )
-  const denied = absent.safeParse(raw)
-  if (denied.success)
-    throw new VisibilityError(
-      denied.data.data.repository === null
-        ? { repo: target.repo }
-        : { repo: target.repo, number: target.number },
-    )
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    try {
+      checkAccess(raw as Record<string, unknown>, target, session.account.id)
+    } catch (error) {
+      if (error instanceof AccessDenied) throw new VisibilityError(error.scope)
+      throw error
+    }
+  }
   if (requestDenied(raw)) throw new VisibilityError({ repo: target.repo, number: target.number })
   const result = response.parse(raw)
   if (result.errors?.length) throw new ReviewError('unavailable')
