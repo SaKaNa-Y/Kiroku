@@ -61,6 +61,7 @@ export function workQuery(input: WorkRequest) {
   const groups = selected.map((role) => {
     variables[role] = `is:open ${searches[role]} sort:updated-desc`
     return `${role}: search(query: $${role}, type: ISSUE, first: 20${more ? ', after: $cursor' : ''}) {
+      issueCount
       nodes { ${fields()} }
       pageInfo { hasNextPage endCursor }
     }`

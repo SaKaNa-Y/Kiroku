@@ -39,7 +39,7 @@ const issue = {
   issueState: 'OPEN',
 }
 function page(...nodes: unknown[]) {
-  return { nodes, pageInfo: { hasNextPage: false, endCursor: null } }
+  return { nodes, issueCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null } }
 }
 const overview = { authored: page(pull), reviews: page(), assigned: page(issue) }
 const thread = {
@@ -134,7 +134,7 @@ test('does not report old checks, missing approvals, forged links or inaccessibl
       ...overview,
       authored: page(changed, null, { ...pull, url: issue.url }, { ...pull, pullState: 'MERGED' }),
     },
-    [{ path: ['assigned', 'nodes', 0], message: 'secret' }],
+    [{ path: ['assigned'], message: 'secret' }],
   )
   const result = await read()
   assert.equal(result.kind, 'overview')
@@ -224,4 +224,63 @@ test('discards a response after caller cancellation even when a provider ignores
     readGitHubWork(provider, 56, { kind: 'overview' }, { signal: controller.signal }),
     { name: 'AbortError' },
   )
+})
+
+test('keeps siblings and the next page when a node or a nullable field fails', async () => {
+  const authored = {
+    ...page(null, pull, { ...pull, id: 'other', number: 82, url: pull.url.replace('81', '82') }),
+    pageInfo: { hasNextPage: true, endCursor: 'next' },
+  }
+  const errors = [
+    { path: ['authored', 'nodes', 0] },
+    { path: ['authored', 'nodes', 1, 'commits', 'nodes', 0, 'commit', 'statusCheckRollup'] },
+    { path: ['authored', 'nodes', 1, 'reviewDecision'] },
+  ]
+  const { read } = setup({ ...overview, authored }, errors)
+  for (const request of [
+    { kind: 'overview' },
+    { kind: 'more', role: 'authored', cursor: 'start' },
+  ] as const) {
+    const result = await read(request)
+    assert.equal(result.kind, 'overview')
+    assert.equal(result.partial, true)
+    const [group] = result.pages
+    assert.equal(group.next, 'next')
+    assert.deepEqual(
+      group.items.map((i) => [i.number, i.pull?.checks, i.pull?.review]),
+      [
+        [81, 'UNKNOWN', 'UNKNOWN'],
+        [82, 'SUCCESS', 'NONE'],
+      ],
+    )
+  }
+})
+
+test('retains an accessible conversation when one optional fact is unavailable', async () => {
+  const { read } = setup({ repository: { issueOrPullRequest: { ...thread, comments: page() } } }, [
+    { path: ['repository', 'issueOrPullRequest', 'repository', 'viewerPermission'] },
+  ])
+  const result = await read({ kind: 'read', target: pull.url })
+  assert.equal(result.kind, 'thread')
+  assert.equal(result.item.pull?.permission, 'unknown')
+  assert.equal(result.body, thread.bodyText)
+  assert.equal(result.partial, true)
+})
+
+test('marks a role over the search cap incomplete and recognizes throttled HTTP 403', async () => {
+  for (const count of [1000, 1001]) {
+    const result = await setup({
+      ...overview,
+      authored: { ...page(pull), issueCount: count },
+    }).read()
+    assert.equal(result.kind, 'overview')
+    assert.equal(result.partial, count > 1000)
+  }
+  const { read, deadlines } = setup(
+    { rateLimit: { cost: 1, remaining: 0, resetAt: new Date(Date.now() + 60000).toISOString() } },
+    [],
+    403,
+  )
+  assert.deepEqual(await read(), { kind: 'error', reason: 'limited' })
+  assert.equal(deadlines.length, 1)
 })

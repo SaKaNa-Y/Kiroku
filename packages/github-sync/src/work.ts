@@ -116,11 +116,33 @@ function item(node: unknown): WorkItem | undefined {
   }
 }
 
+type ErrorPath = (string | number)[]
+
+// A nullable field can be null by design or because its resolver failed. Only
+// the former establishes e.g. that there is no review decision.
+function readableNode(node: unknown, paths: ErrorPath[]) {
+  if (!object(node) || !paths.length) return node
+  const clean = { ...node }
+  for (const [field, child] of paths) {
+    if (typeof field !== 'string') return
+    if (field === 'repository' && child === 'viewerPermission' && object(clean.repository))
+      clean.repository = { ...clean.repository, viewerPermission: undefined }
+    else delete clean[field]
+  }
+  return clean
+}
+
 function thread(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'thread' }>,
+  errors: ErrorPath[],
 ): WorkResult {
-  const node = object(data.repository) && data.repository.issueOrPullRequest
+  if (errors.some((path) => path[1] !== 'issueOrPullRequest' || path.length < 3))
+    return inaccessible
+  const node = readableNode(
+    object(data.repository) && data.repository.issueOrPullRequest,
+    errors.map((path) => path.slice(2)),
+  )
   if (data.repository === null || node === null) return inaccessible
   const value = item(node)
   const { ref, either } = query
@@ -151,20 +173,27 @@ function thread(
       })
     }
   }
-  return { kind: 'thread', item: value, body: node.bodyText, comments, partial }
+  return {
+    kind: 'thread',
+    item: value,
+    body: node.bodyText,
+    comments,
+    partial: partial || !!errors.length,
+  }
 }
 
 function overview(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'overview' }>,
-  failed: Set<string>,
+  errors: ErrorPath[],
 ): WorkResult {
   const pages: WorkPage[] = []
-  let partial = false
+  let partial = errors.length > 0
   for (const role of query.roles) {
     const group = data[role]
+    const failed = errors.filter((path) => path[0] === role)
     if (
-      failed.has(role) ||
+      failed.some((path) => path[1] !== 'nodes' || !Number.isInteger(path[2])) ||
       !object(group) ||
       !Array.isArray(group.nodes) ||
       !object(group.pageInfo)
@@ -173,8 +202,16 @@ function overview(
       continue
     }
     const items: WorkItem[] = []
-    for (const node of group.nodes) {
-      const value = item(node)
+    // Each GitHub search exposes at most 1,000 matches, even on its last page.
+    if (typeof group.issueCount !== 'number' || group.issueCount > 1000) partial = true
+    for (const [index, node] of group.nodes.entries()) {
+      const affected = failed.filter((path) => path[2] === index)
+      const value = item(
+        readableNode(
+          node,
+          affected.map((path) => path.slice(3)),
+        ),
+      )
       if (
         !value ||
         value.state !== 'OPEN' ||
@@ -247,6 +284,7 @@ export async function readGitHubWork(
     if (!Array.isArray(errors)) return unavailable
     if (
       response.status === 429 ||
+      (response.status === 403 && (exhausted || retryAt)) ||
       secondaryLimit(envelope) ||
       errors.some(
         (e) =>
@@ -263,14 +301,14 @@ export async function readGitHubWork(
     if (response.status === 403 || response.status === 404) return inaccessible
     if (response.status !== 200 || !object(data)) return unavailable
     if (!object(data.viewer) || data.viewer.databaseId !== viewerId) return account
-    const failed = new Set<string>()
+    const failed: ErrorPath[] = []
     for (const e of errors) {
-      const path = object(e) && Array.isArray(e.path) && e.path[0]
-      if (query.kind === 'overview' && query.roles.includes(path)) failed.add(path)
-      else if (path === 'repository') return inaccessible
-      else return unavailable
+      if (!object(e) || !Array.isArray(e.path)) return unavailable
+      if (query.kind === 'overview' ? !query.roles.includes(e.path[0]) : e.path[0] !== 'repository')
+        return unavailable
+      failed.push(e.path)
     }
-    return query.kind === 'thread' ? thread(data, query) : overview(data, query, failed)
+    return query.kind === 'thread' ? thread(data, query, failed) : overview(data, query, failed)
   } catch (error) {
     signal.throwIfAborted()
     const failure = verificationFailure(error)
