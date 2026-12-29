@@ -134,7 +134,12 @@ export function createBatcher(
     joinReplays(deferred)
     for (const [key, job] of batch) {
       const result = results.get(key)
-      if (result && !result.ok && result.error.code === 'rate_limited') {
+      if (
+        result &&
+        !result.ok &&
+        result.error.code === 'rate_limited' &&
+        result.error.rateLimitResource !== 'core'
+      ) {
         limit(result.error.retryAt)
         if (fallback) result.error.retryAt = new Date(cooldown.until)
       }

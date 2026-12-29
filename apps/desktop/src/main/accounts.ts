@@ -73,7 +73,6 @@ export class Accounts {
     { remaining: number; cost: number; resetAt: number; observedAt: number }
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
-  private readonly destinationLimits = new WeakMap<Verified, number>()
   private readonly graphQLLimits = new WeakMap<Binding, { until: number }>()
   private readonly sessionListeners = new Set<(version: string) => void>()
   private readonly clients = new Map<number, Verified>()
@@ -157,6 +156,34 @@ export class Accounts {
     return () => this.sessionListeners.delete(listener)
   }
 
+  private install(row: Binding, client: Verified) {
+    const id = row.info.id
+    this.clients.set(id, client)
+    client.bindSession?.({
+      retryAt: () => row.info.retryAt ?? 0,
+      limited: (until) => this.exclusive(() => this.limitRest(row, until)),
+      rotated: () => {
+        if (this.clients.get(id) !== client || !this.rows.includes(row)) return
+        // The same login and scopes do not grant the new token access to old previews.
+        for (const notify of this.sessionListeners) notify(row.info.version)
+      },
+    })
+  }
+
+  private async limitRest(row: Binding, until: number) {
+    if (
+      !this.rows.includes(row) ||
+      row.info.state !== 'connected' ||
+      until <= (row.info.retryAt ?? 0)
+    )
+      return
+    row.info = { ...row.info, status: 'rate-limited', retryAt: until }
+    if (!row.info.sessionOnly) {
+      // A storage error must not replace a credential rejection during CLI recovery.
+      await this.persist(this.rows).catch(() => {})
+    }
+  }
+
   private retire(id: number) {
     this.plan = undefined
     this.activity.get(id)?.abort()
@@ -210,7 +237,7 @@ export class Accounts {
     this.retire(id)
     this.rows = [next]
     if (client) {
-      this.clients.set(id, client)
+      this.install(next, client)
       this.plan = nextVerification(next.info, false)
     }
     return this.list()
@@ -349,11 +376,7 @@ export class Accounts {
           input.action === 'verify-cli' &&
           row.info.login.toLowerCase() === input.login.toLowerCase()
         ) {
-          await this.exclusive(async () => {
-            if (!this.rows.includes(row) || row.info.state !== 'connected') return
-            row.info = { ...row.info, ...failure }
-            if (!row.info.sessionOnly) await this.persist(this.rows)
-          })
+          await this.exclusive(() => this.limitRest(row, failure.retryAt))
         }
         return { kind: 'rate-limited', retryAt: failure.retryAt }
       }
@@ -446,14 +469,14 @@ export class Accounts {
     const client = this.clients.get(row.info.id)
     if (!client || client.isPaused() || !this.rows.includes(row)) return
     signal?.throwIfAborted()
-    // All push destinations share the account's REST budget, separate from GraphQL.
-    const deadline = () => Math.max(row.info.retryAt ?? 0, this.destinationLimits.get(client) ?? 0)
-    if (deadline() > Date.now()) return
+    if ((row.info.retryAt ?? 0) > Date.now()) return
+    let limit = 0
     const result = await repositoryVisibility(client.provider, repo, signal, (retryAt) => {
-      this.destinationLimits.set(client, Math.max(deadline(), retryAt))
+      limit = Math.max(limit, retryAt)
     }).catch(() => undefined)
     return this.exclusive(async () => {
       if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
+      if (limit) await this.limitRest(row, limit)
       if (!client.isPaused()) return result
       const outcome = await this.pause(row)
       if (outcome.kind === 'deactivation-not-saved')
@@ -538,7 +561,7 @@ export class Accounts {
   private async pause(
     row: Binding,
     status: 'rejected' | 'cli-missing' = 'rejected',
-    retryAt?: number,
+    retryAt = row.info.retryAt,
   ): Promise<AccountResult> {
     this.retire(row.info.id)
     const paused = {
@@ -634,7 +657,7 @@ export class Accounts {
         row.ciphertext = ciphertext
         row.info = info
         this.plan = nextVerification(info, manual, this.plan)
-        this.clients.set(row.info.id, verified)
+        this.install(row, verified)
         return this.list()
       }
       return this.pause(row)

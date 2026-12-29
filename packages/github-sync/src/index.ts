@@ -80,6 +80,8 @@ export type SyncError = ForgeWarning & {
     | 'timeout'
     | 'provider_error'
   retryAt?: Date
+  /** CLI verification can use the REST core budget before a status query starts. */
+  rateLimitResource?: 'core'
 }
 
 export type TargetResult =

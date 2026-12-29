@@ -163,6 +163,58 @@ esac
 
 export function registerWork(fixture) {
   test(
+    'locks an open conversation on CLI rotation even when the login and scopes match',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app, home } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const verify = () =>
+        page.evaluate(async () => {
+          const { accounts } = (await window.kiroku.githubAccounts({ action: 'list' })).data
+          return (
+            await window.kiroku.githubAccounts({ action: 'recheck', version: accounts[0].version })
+          ).data
+        })
+      await page.locator('.work-entry').click()
+      await work.locator('.work-row').filter({ hasText: '#104' }).click()
+      const reader = work.getByText('Please include a case across midnight.')
+      await reader.waitFor()
+      const before = await verify()
+      assert.equal(before.kind, 'accounts')
+      assert.ok(await reader.isVisible())
+      await writeFile(join(home, 'gh'), '#!/bin/sh\necho github_pat_renewed\n', { mode: 0o700 })
+      await app.evaluate(() => {
+        globalThis.fetch = async (url, init) => {
+          if (!new Headers(init?.headers).get('authorization')?.endsWith(' github_pat_renewed'))
+            throw new Error('Unexpected credential')
+          if (String(url).endsWith('/user'))
+            return Response.json(
+              { id: 42, login: 'example-reader' },
+              { headers: { 'x-oauth-scopes': 'repo' } },
+            )
+          const empty = { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } }
+          return Response.json({
+            data: { viewer: { databaseId: 42 }, authored: empty, reviews: empty, assigned: empty },
+          })
+        }
+      })
+      const after = await verify()
+      assert.equal(after.accounts[0].version, before.accounts[0].version)
+      assert.equal(after.accounts[0].state, 'connected')
+      await work.waitFor({ state: 'hidden' })
+      assert.equal(
+        await page.evaluate(() => localStorage.getItem('kiroku.github-destination')),
+        null,
+      )
+      await page.locator('.work-entry').click()
+      await work.locator('.work-empty').waitFor()
+      assert.doesNotMatch(await work.textContent(), /demo\/|Support exceptions|midnight/)
+    },
+  )
+
+  test(
     'hides private work offline until the original account reads it again',
     { timeout: 30000 },
     async (t) => {

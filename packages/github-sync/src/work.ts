@@ -1,5 +1,5 @@
 import { ForgeApiError } from 'forges'
-import { statusProvider, verificationFailure, withRecordsLimits } from '#src/gh'
+import { statusProvider, VerificationLimit, verificationFailure, withRecordsLimits } from '#src/gh'
 import { allowance, object, secondaryLimit, timestamp } from '#src/status'
 import { targetResolver, targetUrl } from '#src/targets'
 import { workQuery } from '#src/work-query'
@@ -348,6 +348,7 @@ export async function readGitHubWork(
     return workThrottled && result.kind === 'error' ? failure : result
   } catch (error) {
     signal.throwIfAborted()
+    if (error instanceof VerificationLimit) return { kind: 'error', reason: 'limited' }
     const failure = verificationFailure(error)
     if (failure.status === 'rate-limited') return limited(failure.retryAt)
     if (failure.status === 'rejected' || failure.status === 'cli-missing') return account

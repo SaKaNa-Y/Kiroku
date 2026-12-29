@@ -42,6 +42,19 @@ class RecoveryLimited extends ForgeApiError {
 
 class MissingCliLogin extends ForgeApiError {}
 
+// A lazy CLI renewal can be the only request made during a GraphQL read.
+export class VerificationLimit extends RateLimitedError {
+  constructor(until: number) {
+    super('GitHub verification rate limit reached.', 429, '', { resetAt: new Date(until) })
+  }
+}
+
+interface CliSession {
+  retryAt(): number
+  limited(until: number): Promise<void>
+  rotated(): void
+}
+
 // Expose only the recovery action and deadline. Never return response bodies or CLI output.
 export function verificationFailure(error: unknown) {
   if (error instanceof RecoveryLimited)
@@ -219,6 +232,7 @@ export async function verifyCliAccount(
     provider: GitHubProvider
     isPaused: () => boolean
     recheck: (signal?: AbortSignal) => Promise<void>
+    bindSession?: (session: CliSession) => void
   }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
@@ -238,6 +252,7 @@ function cliClient(
   let paused = false
   let rejected: Credential | undefined
   let verifyAfter = 0
+  let session: CliSession | undefined
 
   async function resolve(signal?: AbortSignal) {
     const login = account?.login ?? user
@@ -279,6 +294,7 @@ function cliClient(
         (!next.scopes && cached?.token !== token))
     )
       throw unauthorized()
+    if (account && cached?.token !== token) session?.rotated()
     account = next
     if (cached?.token !== token) cached = { token, expires: 0 }
     cached.expires = Date.now() + 120_000
@@ -290,20 +306,23 @@ function cliClient(
     if (paused) throw unauthorized()
     if (pending) return pending
     if (cached && Date.now() < cached.expires) return cached
-    const wait = verifyAfter - Date.now()
-    if (wait > 0) reportLimit({ wait })
+    const until = Math.max(verifyAfter, session?.retryAt() ?? 0)
+    if (until > Date.now()) throw new VerificationLimit(until)
     pending = resolve(signal)
-      .catch((error) => {
-        // An expired CLI credential also needs /user on the next work or status read.
-        if (mode === 'desktop' && error instanceof RateLimitedError) {
-          const failure = verificationFailure(error)
-          if (failure.status === 'rate-limited') verifyAfter = failure.retryAt
-        }
+      .catch(async (error) => {
         // A desktop binding needs explicit recovery after a rejected token fails to renew.
         if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
           paused = true
           rejected = undefined
           cached = undefined
+        }
+        if (mode === 'desktop') {
+          const failure = verificationFailure(error)
+          if ('retryAt' in failure && failure.retryAt) {
+            verifyAfter = failure.retryAt
+            await session?.limited(verifyAfter)
+            if (failure.status === 'rate-limited') throw new VerificationLimit(verifyAfter)
+          }
         }
         throw error
       })
@@ -374,6 +393,9 @@ function cliClient(
       const result = {
         ...account,
         provider: forge,
+        bindSession(next: CliSession) {
+          session = next
+        },
         isPaused: () => paused,
         async recheck(signal?: AbortSignal) {
           if (cached) cached.expires = 0

@@ -814,3 +814,100 @@ it('keeps a session token and its deadline in memory while using a separate REST
   expect(api).toHaveBeenCalledTimes(3)
   await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
 })
+
+async function cliFixture() {
+  const { dir, file } = await setup()
+  const install = (name: string) =>
+    writeFile(join(dir, 'gh'), '#!/bin/sh\necho ' + name + '\n', { mode: 0o700 })
+  await install('original')
+  vi.stubEnv('PATH', dir)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+    String(url).endsWith('/user')
+      ? Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+      : Response.json({
+          data: {
+            viewer: { databaseId: 1 },
+            assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+          },
+        }),
+  )
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+    clock.mockRestore()
+    api.mockRestore()
+  })
+  const accounts = new Accounts(dir)
+  const { version } = await connect(accounts, 'work')
+  const limit = () =>
+    api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  return { accounts, dir, file, version, api, clock, install, limit }
+}
+
+for (const source of ['work', 'status', 'preview', 'destination'] as const) {
+  it('shares the CLI verification deadline after a REST limit in ' + source, async () => {
+    const { accounts, dir, file, version, clock, api, limit } = await cliFixture()
+    clock.mockReturnValue(Date.now() + (source === 'destination' ? 119_000 : 125_000))
+    limit()
+    const preview = { action: 'verify-cli', login: 'work', replacing: version } as const
+    const work = () => accounts.readWork(version, { kind: 'overview' })
+    const retryAt = Date.now() + 90_000
+    const limited = { kind: 'error', reason: 'limited' }
+    if (source === 'work') expect(await work()).toEqual(limited)
+    if (source === 'status')
+      expect(
+        await accounts.readStatus(version, 'https://github.com/demo/map/issues/1'),
+      ).toMatchObject({ ok: false, error: { code: 'rate_limited' } })
+    if (source === 'preview')
+      expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    if (source === 'destination') await accounts.destination(version, 'demo/map')
+    clock.mockReturnValue(Date.now() + 2000)
+    expect(await work()).toEqual(limited)
+    expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    expect(await new Accounts(dir).run({ action: 'recheck', version })).toEqual({
+      kind: 'unavailable',
+    })
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(await readFile(file, 'utf8')).not.toContain('graphQLRetryAt')
+    clock.mockReturnValue(retryAt)
+    expect(await work()).toMatchObject({ kind: 'overview' })
+    expect(api).toHaveBeenCalledTimes(4)
+  })
+}
+
+it('locks prior previews only when the verified CLI credential changes', async () => {
+  const { accounts, version, clock, install } = await cliFixture()
+  const lock = vi.fn()
+  accounts.onSessionEnded(lock)
+  const check = { action: 'recheck', version } as const
+  expect(await accounts.run(check)).toMatchObject({ kind: 'accounts' })
+  expect(lock).not.toHaveBeenCalled()
+  await install('second')
+  expect(await accounts.run(check)).toMatchObject({ kind: 'accounts' })
+  expect(lock).toHaveBeenCalledExactlyOnceWith(version)
+  await install('third')
+  clock.mockReturnValue(Date.now() + 120_001)
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  expect(lock).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the REST deadline if CLI recovery must pause a workspace login', async () => {
+  const { accounts, dir, version, api, limit, install } = await cliFixture()
+  await install('replacement')
+  api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  limit()
+  expect(await accounts.readWork(version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'account',
+  })
+  const retryAt = Date.now() + 90_000
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ state: 'paused', retryAt }],
+  })
+  expect(await restart.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'rate-limited',
+    retryAt,
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+})

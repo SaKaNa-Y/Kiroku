@@ -19,7 +19,7 @@ import type {
   SyncError,
 } from '#src/index'
 import { createBatcher, type Outcome } from '#src/batch'
-import { recheckAccess, recordsLimits, withRecordsLimits } from '#src/gh'
+import { recheckAccess, recordsLimits, VerificationLimit, withRecordsLimits } from '#src/gh'
 import { readStatus } from '#src/status'
 import { targetResolver } from '#src/targets'
 
@@ -139,7 +139,12 @@ export function createGitHubSync(options: SyncOptions, read?: Reader): GitHubSyn
 
 function describeFailure(error: unknown): SyncError {
   if (error instanceof RateLimitedError)
-    return { code: 'rate_limited', message: 'GitHub rate limit reached.', retryAt: error.resetAt }
+    return {
+      code: 'rate_limited',
+      message: 'GitHub rate limit reached.',
+      retryAt: error.resetAt,
+      ...(error instanceof VerificationLimit ? { rateLimitResource: 'core' as const } : {}),
+    }
   if (error instanceof ForgeTimeoutError)
     return { code: 'timeout', message: 'GitHub request timed out.' }
   if (error instanceof ForgeNetworkError)
