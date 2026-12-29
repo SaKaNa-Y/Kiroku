@@ -98,6 +98,7 @@ export interface Discussion {
   originalLine: number | null
   originalStartLine: number | null
   diffSide: Side
+  startDiffSide: Side | null
   isOutdated: boolean
   isResolved: boolean
   viewerCanReply: boolean

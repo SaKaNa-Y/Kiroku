@@ -217,6 +217,54 @@ export async function prepareReview(context, withChecks = false) {
 
 export function registerReview(fixture) {
   test(
+    'distinguishes opposite discussions on the same numbered line before resolving',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareReview(context)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await context.app.evaluate(() => {
+        const threads = globalThis.reviewPR.reviewThreads
+        const right = threads.nodes[0]
+        for (const [id, diffSide, startDiffSide] of [
+          ['left', 'LEFT', null],
+          ['across', 'RIGHT', 'LEFT'],
+        ]) {
+          threads.nodes.push({
+            ...right,
+            id,
+            diffSide,
+            startDiffSide,
+            startLine: startDiffSide ? 40 : null,
+            originalStartLine: startDiffSide ? 40 : null,
+            comments: {
+              totalCount: 1,
+              nodes: [{ ...right.comments.nodes[0], id: 'comment-' + id }],
+            },
+          })
+          threads.totalCount++
+        }
+      })
+      await button('Review changes').click()
+      await page.getByRole('combobox', { name: 'Compare changes' }).selectOption('')
+      await page.getByRole('combobox', { name: 'Diff layout' }).selectOption('split')
+      const inline = page.locator('.rv-inline')
+      await inline.first().waitFor()
+      const positions = ['New 41', 'Old 41', 'Old 40 → New 41']
+      for (const [index, position] of positions.entries()) {
+        assert.ok((await inline.nth(index).innerText()).includes(position), position)
+        await inline.nth(index).click()
+        const selected = page.locator('.rv-code [data-target="true"]')
+        assert.equal(await selected.getAttribute('data-pos'), index === 1 ? 'LEFT41' : 'RIGHT41')
+        await button('Preview resolution').click()
+        const dialog = page.locator('.rv-confirm')
+        await dialog.getByText('src/route.ts · ' + position, { exact: true }).waitFor()
+        await dialog.getByRole('button', { name: 'Cancel' }).click()
+      }
+      assert.deepEqual(await context.app.evaluate(() => globalThis.reviewWrites), [])
+    },
+  )
+  test(
     'pauses hidden checks and reconciles new commits across the review and log readers',
     { timeout: 30000 },
     async (t) => {

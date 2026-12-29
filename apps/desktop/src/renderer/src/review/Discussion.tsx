@@ -1,15 +1,47 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { sameRevision, type Discussion as Thread, type ReviewLocal } from '../../../shared/review'
+import {
+  sameRevision,
+  type Discussion as Thread,
+  type Side,
+  type ReviewLocal,
+} from '../../../shared/review'
 import { range, revision, short, type Editor } from './useReview'
+
+type Location = {
+  diffSide?: Side
+  startDiffSide?: Side | null
+  line: number | null
+  startLine: number | null
+  subjectType?: 'FILE' | 'LINE'
+}
+
+// The same line number can name two different changes in a replacement.
+// Use the same label in the tree, the diff and the final confirmation.
+export function useLineLabel() {
+  const { t } = useTranslation()
+  const side = (value: Side) => (value === 'LEFT' ? t('prReview.old') : t('prReview.new'))
+  return (position: Location | Thread) => {
+    if ('subjectType' in position && position.subjectType === 'FILE') return t('prReview.fileNote')
+    const { diffSide, startDiffSide } = position
+    const original = 'isOutdated' in position && position.isOutdated
+    const line = original ? position.originalLine : position.line
+    const start = original ? position.originalStartLine : position.startLine
+    if (!diffSide || !line) return t('prReview.unverifiedLine')
+    if (start && startDiffSide && startDiffSide !== diffSide)
+      return side(startDiffSide) + ' ' + start + ' → ' + side(diffSide) + ' ' + line
+    return side(diffSide) + ' ' + range(start, line)
+  }
+}
 
 export function ThreadLocation({ thread }: { thread: Thread }) {
   const { t } = useTranslation()
+  const label = useLineLabel()
   const original = range(thread.originalStartLine, thread.originalLine)
   return (
     <>
       <strong>
-        {thread.path} {thread.isOutdated ? original : range(thread.startLine, thread.line)}
+        {thread.path} · {label(thread)}
       </strong>
       {thread.isOutdated && <small>{t('prReview.outdated')}</small>}
       {thread.originalCommit ? (
@@ -18,7 +50,7 @@ export function ThreadLocation({ thread }: { thread: Thread }) {
           {!thread.isOutdated &&
             original &&
             original !== range(thread.startLine, thread.line) &&
-            ' · ' + original}
+            ' · ' + label({ ...thread, isOutdated: true })}
         </small>
       ) : (
         thread.isOutdated && <small>{t('prReview.missingCommit')}</small>

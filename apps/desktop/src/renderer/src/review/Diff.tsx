@@ -10,6 +10,7 @@ import {
   type Side,
 } from '../../../shared/review'
 import { useCodeLines } from '../code/lines'
+import { useLineLabel } from './Discussion'
 import { lineText, rows, suggestion, type CodeLine } from './lines'
 import { range, revision, type Editor } from './useReview'
 
@@ -185,6 +186,7 @@ export function Diff({
   ...editor
 }: Props) {
   const { data } = editor
+  const lineLabel = useLineLabel()
   const { t } = useTranslation()
   const container = useRef<HTMLDivElement>(null)
   const [wide, setWide] = useState(false)
@@ -259,7 +261,11 @@ export function Diff({
       cell.side === 'LEFT'
         ? t('prReview.oldLine', { line: cell.line })
         : t('prReview.newLine', { line: cell.line })
-    const attrs = { 'data-pos': cell.side + cell.line, 'data-hunk': index }
+    const attrs = {
+      'data-pos': cell.side + cell.line,
+      'data-hunk': index,
+      'data-target': !!targeted(cell),
+    }
     return interval || locked || (cell.side === 'LEFT' && !cell.changed) ? (
       <span {...attrs}>{cell.line}</span>
     ) : (
@@ -301,11 +307,7 @@ export function Diff({
             const active = selected && hunk === composing?.hunk && hit(selected.side, selected.line)
             return (
               <div key={rowIndex}>
-                <div
-                  className="rv-code"
-                  data-split={split}
-                  data-target={!!(targeted(left) || targeted(right))}
-                >
+                <div className="rv-code" data-split={split}>
                   {number(left, hunk, index)}
                   {split && code(left)}
                   {number(right, hunk, index)}
@@ -320,7 +322,9 @@ export function Diff({
                       onClick={() => setComposing({ line: note, hunk })}
                     >
                       <strong>
-                        {t('prReview.local')} · {range(note.start, note.line)}
+                        {t('prReview.local')} ·{' '}
+                        {note.side === 'LEFT' ? t('prReview.old') : t('prReview.new')}{' '}
+                        {range(note.start, note.line)}
                       </strong>
                       <span>{note.body}</span>
                     </button>
@@ -328,7 +332,7 @@ export function Diff({
                 {placed.map((thread) => (
                   <button key={thread.id} className="rv-inline" onClick={() => inspect(thread)}>
                     <strong>
-                      @{thread.comments[0].author} · {thread.comments.length}
+                      @{thread.comments[0].author} · {lineLabel(thread)} · {thread.comments.length}
                     </strong>
                     <span>{thread.comments[0].body}</span>
                   </button>

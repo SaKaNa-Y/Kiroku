@@ -6,7 +6,7 @@ import {
   type ReviewAction,
   type ReviewData,
 } from '../../../shared/review'
-import { ThreadLocation } from './Discussion'
+import { ThreadLocation, useLineLabel } from './Discussion'
 import { range, revision, short, type Editor, type ReviewController } from './useReview'
 
 export type Verdict = Extract<ReviewAction, { kind: 'submit' }>['verdict']
@@ -26,10 +26,9 @@ function DraftLabel({ draft }: { draft: LineDraft }) {
 
 function RemoteDraft({ data }: { data: ReviewData }) {
   const { t } = useTranslation()
+  const label = useLineLabel()
   const pending = data.pending
   if (!pending) return null
-  const side = (value: 'LEFT' | 'RIGHT') =>
-    value === 'LEFT' ? t('prReview.old') : t('prReview.new')
   return (
     <div className="rv-pending">
       <strong>{t('prReview.remote', { count: pending.comments.length })}</strong>
@@ -38,21 +37,7 @@ function RemoteDraft({ data }: { data: ReviewData }) {
       {pending.comments.map((comment) => (
         <div className="rv-message" key={comment.id}>
           <strong>
-            {comment.path} ·{' '}
-            {comment.subjectType === 'FILE' ? (
-              t('prReview.fileNote')
-            ) : !comment.diffSide ? (
-              t('prReview.unverifiedLine')
-            ) : comment.startDiffSide && comment.startDiffSide !== comment.diffSide ? (
-              <>
-                {side(comment.startDiffSide)} {comment.startLine} → {side(comment.diffSide)}{' '}
-                {comment.line}
-              </>
-            ) : (
-              <>
-                {side(comment.diffSide)} {range(comment.startLine, comment.line)}
-              </>
-            )}
+            {comment.path} · {label(comment)}
           </strong>
           {comment.outdated && <small>{t('prReview.outdated')}</small>}
           <div>{comment.body}</div>

@@ -3,10 +3,10 @@ import { useTranslation } from 'react-i18next'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
 import type { Discussion, ReviewData, ReviewFile } from '../../../shared/review'
-import { Conversation, ThreadLocation, UnavailableReplies } from './Discussion'
+import { Conversation, ThreadLocation, UnavailableReplies, useLineLabel } from './Discussion'
 import { Diff, type FocusLine, type Layout } from './Diff'
 import { Confirmation, SubmitPanel, type Verdict } from './Submission'
-import { range, short, useReview } from './useReview'
+import { short, useReview } from './useReview'
 import { ReviewFeedback } from './Feedback'
 import './review.css'
 
@@ -15,14 +15,6 @@ interface Props {
   account: Account
   onFocusChange: (full: boolean) => void
   observeHead: () => (sha: string) => void
-}
-
-function label(thread: Discussion) {
-  return (
-    thread.path +
-    ' ' +
-    range(thread.startLine ?? thread.originalStartLine, thread.line ?? thread.originalLine)
-  )
 }
 
 function Tree({
@@ -41,6 +33,7 @@ function Tree({
   interval: boolean
 }) {
   const { t } = useTranslation()
+  const label = useLineLabel()
   const folders = new Map<string, ReviewFile[]>()
   for (const item of files) {
     const folder = item.path.slice(0, item.path.lastIndexOf('/') + 1)
@@ -95,7 +88,9 @@ function Tree({
                   ? t('prReview.resolved')
                   : t('prReview.unresolved')}
             </small>
-            <span>{label(thread)}</span>
+            <span>
+              {thread.path} · {label(thread)}
+            </span>
           </span>
         </button>
       ))}
@@ -110,6 +105,7 @@ export function ReviewPanel(props: Props) {
 
 function Review({ item, account, onFocusChange, observeHead }: Props) {
   const { t } = useTranslation()
+  const label = useLineLabel()
   const controller = useReview(item, account, observeHead)
   const { data, edit, prepare, status, busy, preview, receipt, expired } = controller
   const disabled = busy || !!preview || expired
@@ -239,7 +235,7 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
               {controller.previousPending.comments.map((item) => (
                 <div className="rv-message" key={item.id}>
                   <strong>
-                    {item.path} {range(item.startLine, item.line)}
+                    {item.path} · {label(item)}
                   </strong>
                   <div>{item.body}</div>
                 </div>
@@ -310,7 +306,7 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
               {data.threads.map((row) => (
                 <details key={row.id} data-thread={row.id} open={expanded.includes(row.id)}>
                   <summary>
-                    {label(row)} · @{row.comments[0].author}
+                    {row.path} · {label(row)} · @{row.comments[0].author}
                   </summary>
                   <Conversation {...editor} thread={row} showDiff={() => inspect(row)} />
                 </details>
