@@ -18,6 +18,7 @@ export class AccessDenied extends GitHubFailure {
 export function checkAccess(
   result: Record<string, unknown>,
   target: { repo: string; number: number },
+  viewerId: number,
 ) {
   const errors = Array.isArray(result.errors) ? result.errors : []
   const data = fields(result.data)
@@ -42,6 +43,8 @@ export function checkAccess(
   }
   // Cooldown is already recorded by the transport. A mixed response can
   // independently revoke access to the PR or its entire repository.
+  const viewer = fields(data.viewer).databaseId
+  if (viewer != null && viewer !== viewerId) throw new AccessDenied({ repo })
   if (denied) throw new AccessDenied({ repo, number: target.number })
   if (isWorkThrottled(result)) throw new GitHubFailure(429)
   if (!errors.length && data.repository === null) throw new AccessDenied({ repo })

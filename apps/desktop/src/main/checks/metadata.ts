@@ -256,7 +256,7 @@ async function query(session: GitHubSession, target: Target, document: string, v
   const data = fields(result.data)
   const repository = fields(data.repository)
   const errors = Array.isArray(result.errors) ? result.errors : []
-  checkAccess(result, target)
+  checkAccess(result, target, session.account.id)
   if (!session.current() || fields(data.viewer).databaseId !== session.account.id)
     throw new GitHubFailure(401)
   if (!sameRepo(repository.nameWithOwner, target)) throw new GitHubFailure(403)

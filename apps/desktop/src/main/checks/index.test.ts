@@ -786,3 +786,23 @@ it('rejects a changed viewer before processing any unrelated GraphQL errors', as
     kind: 'error',
   })
 })
+
+it.each([15, 99, undefined])(
+  'keeps only compatible viewer evidence during throttling (%s)',
+  async (id) => {
+    const { list, jobs, call, graphql, session, pullRequest } = await fixture()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    graphql.mockResolvedValueOnce({
+      data: { viewer: id && { databaseId: id }, repository: { nameWithOwner: repo, pullRequest } },
+      errors: [{ extensions: { code: 'RATE_LIMITED' } }],
+    })
+    expect(await list()).toMatchObject({ reason: id === 99 ? 'account' : 'limited' })
+    expect(!!verifiedRun(session, reader, 428, 2)).toBe(id !== 99)
+    expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+      kind: id === 99 ? 'error' : 'rows',
+    })
+  },
+)
