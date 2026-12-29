@@ -1,3 +1,4 @@
+import { ForgeApiError } from 'forges'
 import { statusProvider, verificationFailure, withRecordsLimits } from '#src/gh'
 import { allowance, object, secondaryLimit, timestamp } from '#src/status'
 import { targetResolver, targetUrl } from '#src/targets'
@@ -350,7 +351,8 @@ export async function readGitHubWork(
     const failure = verificationFailure(error)
     if (failure.status === 'rate-limited') return limited(failure.retryAt)
     if (failure.status === 'rejected' || failure.status === 'cli-missing') return account
-    if (failure.status === 'permission') return inaccessible(query)
+    if (failure.status === 'permission' || (error instanceof ForgeApiError && error.status === 404))
+      return inaccessible(query)
     return unavailable
   }
 }

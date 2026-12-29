@@ -277,6 +277,60 @@ export function registerWork(fixture) {
   )
 
   test(
+    'honors a delayed access denial without undoing a newer authorization',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const row = (number) => work.locator('.work-row').filter({ hasText: '#' + number })
+      const delay = async () => {
+        await app.evaluate(() => {
+          const original = globalThis.fetch
+          globalThis.fetch = async (url, init) => {
+            if (init?.body && JSON.parse(init.body).variables.number === 104) {
+              globalThis.fetch = original
+              return new Promise((resolve) => {
+                globalThis.denyAccess = () => resolve(new Response(null, { status: 403 }))
+              })
+            }
+            return original(url, init)
+          }
+        })
+        await row(104).click()
+        await work.locator('.work-loading').waitFor()
+      }
+      await page.locator('.work-entry').click()
+      await row(104).click()
+      await work.locator('.work-reader h2').waitFor()
+      await delay()
+      await row(81).click()
+      await work.locator('.work-reader h2').filter({ hasText: 'night transfers' }).waitFor()
+      await app.evaluate(() => globalThis.denyAccess())
+      await row(104).waitFor({ state: 'detached' })
+      assert.doesNotMatch(await work.textContent(), /demo\/calendar|Support exceptions/)
+      assert.match(await work.locator('.work-reader h2').innerText(), /night transfers/)
+      await work.locator('.work-refresh').click()
+      await row(104).waitFor()
+      await delay()
+      await row(104).click()
+      await work.locator('.work-reader h2').filter({ hasText: 'Support exceptions' }).waitFor()
+      await app.evaluate(() => globalThis.denyAccess())
+      await row(58).waitFor({ state: 'detached' })
+      assert.ok(await row(104).isVisible())
+      assert.match(await work.locator('.work-reader h2').innerText(), /Support exceptions/)
+      await app.evaluate(() => {
+        globalThis.fetch = async () => new Response(null, { status: 404 })
+      })
+      await row(42).click()
+      await work.getByRole('alert').waitFor()
+      assert.doesNotMatch(await work.textContent(), /demo\/maps/)
+      assert.ok(await row(104).isVisible())
+    },
+  )
+
+  test(
     'opens GitHub independently, preserves scoped work, and rechecks a restored destination',
     { timeout: 30000 },
     async (t) => {

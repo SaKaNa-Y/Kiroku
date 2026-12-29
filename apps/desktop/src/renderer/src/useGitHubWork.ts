@@ -25,6 +25,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
   const sequence = useRef(0)
+  const confirmed = useRef(new WeakMap<WorkItem, number>())
   const invalidate = useCallback(() => ++sequence.current, [])
   useLayoutEffect(() => {
     function lock() {
@@ -67,33 +68,35 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     setPending(request)
     setError(undefined)
     const result = await window.kiroku.githubWork({ version, request })
+    const data = result.status === 'ok' ? result.data : undefined
+    // A later selection supersedes navigation, but a denial still applies to
+    // older copies. Keep only items confirmed by a newer request in that scope.
+    if (data?.kind === 'error' && data.reason === 'inaccessible') {
+      const { denied } = data
+      const verified = confirmed.current
+      const keep = (item: WorkItem) => {
+        if ((verified.get(item) ?? 0) > ticket) return true
+        if (!denied) return request.kind === 'resume' && item.id !== request.id
+        return (
+          item.repo.toLowerCase() !== denied.repo ||
+          (denied.number !== undefined && item.number !== denied.number)
+        )
+      }
+      setRecent((items) => items.filter(keep))
+      setList((old) => {
+        if (!old) return
+        const rows = old.rows.filter(({ item }) => keep(item))
+        if (!denied && request.kind !== 'resume' && rows.length === 0) return
+        return rows.length === old.rows.length ? old : { ...old, rows, partial: true }
+      })
+      setThread((current) => (current && keep(current.item) ? current : undefined))
+      if (ticket === sequence.current && thread && !keep(thread.item)) remember()
+    }
     if (ticket !== sequence.current) return
     setPending(undefined)
-    const data = result.status === 'ok' ? result.data : undefined
     if (!data || data.kind === 'error') {
       const reason = data?.reason ?? 'unavailable'
       setError(reason)
-      if (data?.reason === 'inaccessible') {
-        const { denied } = data
-        const keep = (item: WorkItem) => {
-          if (denied)
-            return (
-              item.repo.toLowerCase() !== denied.repo ||
-              (denied.number !== undefined && item.number !== denied.number)
-            )
-          return request.kind === 'resume' && item.id !== request.id
-        }
-        setRecent((items) => items.filter(keep))
-        setList((old) => {
-          if (!old || (!denied && request.kind !== 'resume')) return
-          const rows = old.rows.filter(({ item }) => keep(item))
-          return rows.length === old.rows.length ? old : { ...old, rows, partial: true }
-        })
-        if (thread && !keep(thread.item)) {
-          setThread(undefined)
-          remember()
-        }
-      }
       if (reason === 'account' || reason === 'unavailable') {
         setRecent([])
         setList(undefined)
@@ -103,6 +106,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       return
     }
     if (data.kind === 'overview') {
+      for (const page of data.pages)
+        for (const item of page.items) confirmed.current.set(item, ticket)
       if (request.kind === 'overview') {
         setThread(undefined)
         setDestination(undefined)
@@ -110,6 +115,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       }
       setList((previous) => mergeWork(data, request.kind === 'more' ? previous : undefined))
     } else if (data.kind === 'thread') {
+      confirmed.current.set(data.item, ticket)
       setDestination(undefined)
       setThread(data)
       setRecent((previous) =>
