@@ -55,4 +55,5 @@ export interface WorkComment {
 export type WorkResult =
   | { kind: 'overview'; pages: WorkPage[]; partial: boolean }
   | { kind: 'thread'; item: WorkItem; body: string; comments: WorkComment[]; partial: boolean }
-  | { kind: 'error'; reason: 'invalid' | 'unavailable' | 'limited' | 'account' | 'inaccessible' }
+  | { kind: 'error'; reason: 'invalid' | 'unavailable' | 'limited' | 'account' }
+  | { kind: 'error'; reason: 'inaccessible'; denied?: { repo: string; number?: number } }

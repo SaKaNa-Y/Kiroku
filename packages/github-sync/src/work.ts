@@ -1,4 +1,5 @@
-import { statusProvider, verificationFailure, withRecordsLimits } from '#src/gh'
+import { ForgeApiError } from 'forges'
+import { statusProvider, VerificationLimit, verificationFailure, withRecordsLimits } from '#src/gh'
 import { allowance, object, secondaryLimit, timestamp } from '#src/status'
 import { targetResolver, targetUrl } from '#src/targets'
 import { workQuery } from '#src/work-query'
@@ -16,8 +17,22 @@ import type {
 type Query = NonNullable<ReturnType<typeof workQuery>>
 const resolve = targetResolver()
 const unavailable = { kind: 'error', reason: 'unavailable' } as const
-const inaccessible = { kind: 'error', reason: 'inaccessible' } as const
 const account = { kind: 'error', reason: 'account' } as const
+
+// Scope a denial to the validated input. A readable repository with a missing
+// issue still confirms access to the other conversations in that repository.
+function inaccessible(query: Query, repositoryVisible = false): WorkResult {
+  const error = { kind: 'error', reason: 'inaccessible' } as const
+  if (!('ref' in query)) return error
+  const { repo, number } = query.ref
+  return {
+    ...error,
+    denied: {
+      repo: repo.owner + '/' + repo.name,
+      ...(repositoryVisible ? { number: Number(number) } : {}),
+    },
+  }
+}
 
 function known<const T extends string>(value: unknown, options: T[]): T | 'UNKNOWN' {
   return options.find((option) => option === value) ?? 'UNKNOWN'
@@ -148,7 +163,7 @@ function thread(
     : object(data.repository)
       ? data.repository.issueOrPullRequest
       : null
-  if (node == null) return inaccessible
+  if (node == null) return inaccessible(query, object(data.repository))
   const value = item(node)
   if (!value || !object(node) || typeof node.bodyText !== 'string') return unavailable
   if (resume) {
@@ -308,7 +323,7 @@ export async function readGitHubWork(
     const failure = throttled ? ({ kind: 'error', reason: 'limited' } as const) : unavailable
     if (response.status === 401) return account
     if (response.status === 403 || response.status === 404)
-      return throttled ? failure : inaccessible
+      return throttled ? failure : inaccessible(query)
     if (response.status !== 200 || !object(data)) return failure
     if (!object(data.viewer) || data.viewer.databaseId !== viewerId) return account
 
@@ -333,10 +348,12 @@ export async function readGitHubWork(
     return workThrottled && result.kind === 'error' ? failure : result
   } catch (error) {
     signal.throwIfAborted()
+    if (error instanceof VerificationLimit) return { kind: 'error', reason: 'limited' }
     const failure = verificationFailure(error)
     if (failure.status === 'rate-limited') return limited(failure.retryAt)
     if (failure.status === 'rejected' || failure.status === 'cli-missing') return account
-    if (failure.status === 'permission') return inaccessible
+    if (failure.status === 'permission' || (error instanceof ForgeApiError && error.status === 404))
+      return inaccessible(query)
     return unavailable
   }
 }

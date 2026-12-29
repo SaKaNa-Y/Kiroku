@@ -6,7 +6,7 @@
 
 <p align="center">A desktop workspace for engineering records, GitHub notifications and pull request reviews.</p>
 
-Kiroku is in development. Today you can read local engineering records offline without a GitHub account.
+Kiroku is in development. You can read local engineering records offline without a GitHub account or open GitHub work without a Records collection.
 
 The planned GitHub Inbox and pull request reviews will work without a Records collection. For example, you can open a review request in your Inbox and inspect the diff. If a local record links to that pull request, you can also see why the change matters and what to test next.
 
@@ -18,9 +18,17 @@ In Calendar, choose **Findings** and open **002** to read the record. Choose **A
 
 Kiroku reads Records v1 files offline and leaves them unchanged. If a record changes after import, reopen the collection to read the latest version. Links and images in Markdown appear as text.
 
-Kiroku does not check GitHub status yet. If you cancel an import or the folder fails validation, the previous collection stays open.
+If you cancel an import or the folder fails validation, the previous collection stays open.
 
 Open **Settings** to change the language or appearance. Both follow your system by default. You can select English or Simplified Chinese and use light or dark mode. Kiroku remembers your language and appearance choices across launches.
+
+## Find work on GitHub
+
+Connect a GitHub.com account in **Settings** using GitHub CLI or a personal access token. Choose **GitHub workspace** on the launch screen or **GitHub** in the toolbar. Opening the workspace requests your open PRs, incoming review requests and assigned issues. You can load more for each list. Search and repository filters apply to the items already loaded.
+
+Select a result, paste a GitHub issue or PR link, or enter `owner/repo#123`. Kiroku reads the description and up to ten recent conversation comments. Choose **Open on GitHub** for the full discussion. These reads leave notifications, subscriptions and Records unchanged.
+
+Recent visits last for the session. For a remembered account, Kiroku can reopen the workspace after a restart. It saves the account binding and an optional conversation ID. Choose **Resume conversation** to check access before displaying the content.
 
 ## Run on macOS
 

@@ -76,6 +76,7 @@ async function setup(reference = false, waits = [url]) {
     inventory,
   }
   const files = new Map<string, string | null>([['app', null]])
+  const source = { revision: 'base', inventory }
   const preflight = vi.fn()
   const acquired = vi.fn()
   const released = vi.fn()
@@ -83,9 +84,8 @@ async function setup(reference = false, waits = [url]) {
   vi.mocked(gitSnapshotStore).mockImplementation((host) => ({
     load: async () => ({
       ...view,
-      inventory,
+      ...source,
       files,
-      revision: 'base',
       writable: new Set(['app']),
       ...(await host.access()),
     }),
@@ -139,6 +139,7 @@ async function setup(reference = false, waits = [url]) {
   }))
   const backgroundAt = vi.fn(() => 0)
   let onPaused: ((version: string) => void) | undefined
+  let onRotated: ((version: string) => void) | undefined
   const create = () =>
     new RecordsSync(
       profile,
@@ -151,6 +152,9 @@ async function setup(reference = false, waits = [url]) {
       {
         set onPaused(handler: typeof onPaused) {
           onPaused = handler
+        },
+        set onRotated(handler: typeof onRotated) {
+          onRotated = handler
         },
         run: async () => ({
           kind: 'accounts',
@@ -253,6 +257,7 @@ async function setup(reference = false, waits = [url]) {
     id,
     root,
     inventory,
+    source,
     files,
     preflight,
     acquired,
@@ -267,6 +272,7 @@ async function setup(reference = false, waits = [url]) {
     readBatch,
     save,
     merged,
+    renew: () => onRotated?.(version),
     pause: () => {
       const rejected = version
       version = crypto.randomUUID()
@@ -1647,3 +1653,130 @@ it('withdraws an open private preview when a background check pauses its account
   expect(test.save).not.toHaveBeenCalled()
   unsubscribe()
 })
+
+it('discards a late local-only result after the CLI credential changes during a read', async () => {
+  const test = await setup()
+  let finish!: (results: SyncResult[]) => void
+  test.readBatch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  test.renew()
+  expect(test.readBatch.mock.calls[0][3]?.aborted).toBe(true)
+  finish([{ ...test.merged, data: { ...test.merged.data, visibility: 'private' } }])
+  await vi.advanceTimersByTimeAsync(0)
+  const response = await test.status()
+  expect(response.stage).toBe('blocked')
+  expect(response.reminders).toBeUndefined()
+  expect(test.queue.all()[0].observations).toEqual({})
+  expect(response.grants.read).toBe(true)
+  expect(test.save).not.toHaveBeenCalled()
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  expect((await test.status()).reminders).toHaveLength(1)
+})
+
+it.each([false, true])(
+  'retires local-only evidence on CLI renewal after a replan: %s',
+  async (replan) => {
+    const other = 'https://github.com/example/trips/pull/33'
+    const ref = targetResolver()(other)
+    if (ref?.kind !== 'pull_request') throw new Error('Invalid fixture')
+    const test = await setup(false, [url, other])
+    const privateResult: SyncResult = {
+      ...test.merged,
+      input: other,
+      ref: { ...ref, kind: ref.kind },
+      data: { ...test.merged.data, url: other, visibility: 'private' },
+    }
+    test.readBatch.mockImplementationOnce(async () => {
+      if (replan) {
+        // The next revision removes the private reference without changing the snapshot.
+        const current = structuredClone(test.inventory)
+        current.projects[0].records[0].nextActions.pop()
+        test.source.inventory = current
+        test.source.revision = 'public-only'
+      }
+      return [test.merged, privateResult]
+    })
+    await test.start()
+    await vi.advanceTimersByTimeAsync(0)
+    const initial = await test.status()
+    expect(initial.grants.privateSources).toEqual([])
+    const local = expect.objectContaining({ reason: 'local-only', url: other })
+    if (replan) expect(initial.problems).not.toContainEqual(local)
+    else expect(initial.problems).toContainEqual(local)
+    const id = initial.preview!.id
+    expect((await test.status(id)).preview?.changes[0].targets).toEqual([url])
+    test.renew()
+    if (replan) {
+      test.source.inventory = test.inventory
+      test.source.revision = 'reference-restored'
+    }
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(test.status(id)).rejects.toThrow('invalid-preview')
+    expect(test.save).not.toHaveBeenCalled()
+    test.readBatch.mockResolvedValueOnce([
+      test.merged,
+      { ok: false, ref: null, input: other, error: { code: 'forbidden', message: 'Denied' } },
+    ])
+    await test.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await test.decide('confirm')
+    expect(test.readBatch).toHaveBeenCalledTimes(2)
+    expect((await test.status()).reminders).toHaveLength(1)
+    expect(Object.keys(test.queue.all()[0].observations)).toEqual([url])
+    expect(test.files.get('app')).not.toContain(other)
+  },
+)
+
+it('withdraws a private preview on CLI rotation and checks the new credential before showing it again', async () => {
+  const test = await privatePreview()
+  const id = (await test.status()).preview!.id
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  test.renew()
+  await vi.advanceTimersByTimeAsync(0)
+  await expect(test.status(id)).rejects.toThrow('invalid-preview')
+  expect(listener).toHaveBeenCalledWith(test.id)
+  expect((await test.status()).grants).toMatchObject(test.grants)
+  expect(test.save).not.toHaveBeenCalled()
+  test.readBatch.mockClear()
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  const next = (await test.status()).preview
+  expect(next).toBeDefined()
+  expect(next?.id).not.toBe(id)
+  await test.decide('cancel')
+  unsubscribe()
+})
+
+it.each(
+  [[], ['https://github.com/example/unrelated'], ['https://github.com/example/calendar']].map(
+    (privateSources) => ({ privateSources }),
+  ),
+)(
+  'keeps a public preview through CLI renewal with grants $privateSources',
+  async ({ privateSources }) => {
+    const { start, renew, status, configure, decide, save } = await setup()
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('cancel')
+    await configure('15', undefined, { privateSources })
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    const id = (await status()).preview!.id
+    renew()
+    expect((await status(id)).preview?.changes.length).toBeGreaterThan(0)
+    await decide('confirm')
+    expect(save).toHaveBeenCalledOnce()
+    expect((await status()).grants.privateSources).toEqual(privateSources)
+  },
+)

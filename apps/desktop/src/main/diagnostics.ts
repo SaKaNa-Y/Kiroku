@@ -8,7 +8,10 @@ import { events, historyChannel, historyChanged } from '../shared/diagnostics'
 
 const historyRequest = z.strictObject({ action: z.enum(['read', 'clear']) })
 const failures: Record<
-  Exclude<keyof Requests, 'cancelImport' | 'getGitHubCliHint' | 'githubAccounts' | 'sync'>,
+  Exclude<
+    keyof Requests,
+    'cancelImport' | 'getGitHubCliHint' | 'githubAccounts' | 'githubWork' | 'sync'
+  >,
   SessionCode
 > = {
   listConnections: 'CONNECTION_FAILED',
@@ -85,6 +88,7 @@ export class Diagnostics {
       operation === 'cancelImport' ||
       operation === 'getGitHubCliHint' ||
       operation === 'githubAccounts' ||
+      operation === 'githubWork' ||
       operation === 'sync' ||
       result.status === 'canceled'
     )

@@ -5,6 +5,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   createGitHubSync,
+  readGitHubWork,
   repositoryVisibility,
   type SyncResult,
   verifyCliAccount,
@@ -12,6 +13,7 @@ import {
   isCredentialRejected,
   verificationFailure,
 } from '@kiroku/github-sync'
+import type { WorkRequest, WorkResult } from '@kiroku/github-sync/work'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
 import { account, type Account, type AccountRequest, type AccountResult } from '../shared/accounts'
@@ -22,6 +24,7 @@ const binding = z.strictObject({
   info: account,
   ciphertext: z.optional(z.base64()),
   scopes: z.optional(z.string()),
+  graphQLRetryAt: z.optional(z.int().check(z.positive())),
 })
 type Binding = z.infer<typeof binding>
 type Verified = Awaited<ReturnType<typeof verifyCliAccount>>
@@ -46,7 +49,11 @@ function describe(identity: Verified, method: Account['method']): Binding {
       version: randomUUID(),
       method,
       state: 'connected',
-      status: 'connected',
+      status:
+        identity.restRetryAt && identity.restRetryAt > Date.now() ? 'rate-limited' : 'connected',
+      ...(identity.restRetryAt && identity.restRetryAt > Date.now()
+        ? { retryAt: identity.restRetryAt }
+        : {}),
       verifiedAt: Date.now(),
       notifications,
     },
@@ -56,8 +63,20 @@ function describe(identity: Verified, method: Account['method']): Binding {
 
 const manualReserve = 10
 
+// A response already in flight cannot shorten a later restriction for this user.
+function withRestLimit(info: Account, previous = 0): Account {
+  const retryAt = Math.max(previous, info.retryAt ?? 0)
+  if (retryAt <= Date.now()) return info
+  return {
+    ...info,
+    status: info.state === 'connected' ? 'rate-limited' : info.status,
+    retryAt,
+  }
+}
+
 export class Accounts {
   onPaused?: (version: string) => void
+  onRotated?: (version: string) => void
   private readonly avatars: AvatarCache
   private readonly path: string
   private rows: Binding[] = []
@@ -70,7 +89,8 @@ export class Accounts {
     { remaining: number; cost: number; resetAt: number; observedAt: number }
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
-  private readonly destinationLimits = new WeakMap<Verified, number>()
+  private readonly graphQLLimits = new WeakMap<Binding, { until: number }>()
+  private readonly sessionListeners = new Set<(version: string) => void>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -135,10 +155,54 @@ export class Accounts {
   }
 
   private async persist(rows: Binding[]) {
-    await writeFileAtomic(this.path, JSON.stringify(rows.filter((r) => !r.info.sessionOnly)), {
+    const saved = rows
+      .filter((r) => !r.info.sessionOnly)
+      .map((row) => {
+        const until = this.graphQLCooldown(row).until
+        return { ...row, graphQLRetryAt: until > Date.now() ? until : undefined }
+      })
+    await writeFileAtomic(this.path, JSON.stringify(saved), {
       mode: 0o600,
     })
     this.unsavedDeactivations.clear()
+  }
+
+  onSessionEnded(listener: (version: string) => void) {
+    this.sessionListeners.add(listener)
+    return () => this.sessionListeners.delete(listener)
+  }
+
+  private install(row: Binding, client: Verified) {
+    const id = row.info.id
+    this.clients.set(id, client)
+    const current = () => this.clients.get(id) === client && this.rows.includes(row)
+    client.bindSession?.({
+      retryAt: (resource) =>
+        resource === 'graphql' ? this.graphQLCooldown(row).until : (row.info.retryAt ?? 0),
+      limited: (until) => this.exclusive(() => this.limitRest(row, until)),
+      rejected: () =>
+        this.exclusive(async () => {
+          if (current()) await this.pause(row)
+        }),
+      rotated: () => {
+        if (!current()) return
+        // The same login and scopes do not grant the new token access to old previews.
+        for (const notify of this.sessionListeners) notify(row.info.version)
+        this.onRotated?.(row.info.version)
+      },
+    })
+  }
+
+  // A limit can arrive while a replacement is being saved. Only the deadline
+  // follows the GitHub user across credentials, never the response content.
+  private async limitRest(source: Binding, until: number) {
+    const row = this.rows.find((r) => r.info.id === source.info.id)
+    if (!row || row.info.state === 'removing' || until <= (row.info.retryAt ?? 0)) return
+    row.info = withRestLimit(row.info, until)
+    if (!row.info.sessionOnly) {
+      // A storage error must not replace a credential rejection during CLI recovery.
+      await this.persist(this.rows).catch(() => {})
+    }
   }
 
   private retire(id: number) {
@@ -146,6 +210,10 @@ export class Accounts {
     this.activity.get(id)?.abort()
     this.activity.delete(id)
     this.clients.delete(id)
+    const current = this.rows.find((r) => r.info.id === id)?.info
+    if (current?.state === 'connected') {
+      for (const notify of this.sessionListeners) notify(current.version)
+    }
   }
 
   private async remove(version: string): Promise<AccountResult> {
@@ -181,13 +249,17 @@ export class Accounts {
     const id = next.info.id
     const current = this.rows[0]
     if (current && current.info.id !== id) return { kind: 'wrong-account' }
+    // A replacement for the same GitHub.com account inherits only its deadlines.
+    next.info = withRestLimit(next.info, current?.info.retryAt)
+    const until = current && this.graphQLCooldown(current).until
+    next.graphQLRetryAt = until && until > Date.now() ? until : undefined
     if (current && current.info.sessionOnly !== next.info.sessionOnly) await this.avatars.clear()
     // Switching to session access must still erase a remembered binding.
     if (!next.info.sessionOnly || (current && !current.info.sessionOnly)) await this.persist([next])
-    this.rows = [next]
     this.retire(id)
+    this.rows = [next]
     if (client) {
-      this.clients.set(id, client)
+      this.install(next, client)
       this.plan = nextVerification(next.info, false)
     }
     return this.list()
@@ -258,16 +330,24 @@ export class Accounts {
   ): Promise<AccountResult> {
     const selection = { expires: Date.now() + 120_000 }
     this.selection = selection
-    const rows = await this.exclusive(async () => this.rows)
+    const row = await this.exclusive(async () => this.rows[0])
     if (this.selection !== selection) return { kind: 'stale' }
     // Replacement previews must verify the same GitHub user, who shares the API budget.
-    const retryAt = rows[0]?.info.retryAt
+    const retryAt = row?.info.retryAt
     if (retryAt && retryAt > Date.now()) return { kind: 'rate-limited', retryAt }
     try {
       const identity =
         input.action === 'verify-cli'
-          ? await this.verify(input.login)
+          ? await this.verify(input.login, false, undefined, () => ({
+              id: row?.info.id,
+              retryAt: this.rows.find((r) => r.info.id === row?.info.id)?.info.retryAt,
+              cancelled: this.selection !== selection || Date.now() >= selection.expires,
+            }))
           : await verifyTokenAccount(input.token)
+      // Canceling a preview discards its credentials, but cannot refund a request.
+      const until = identity.restRetryAt
+      if (row && row.info.id === identity.id && until && until > Date.now())
+        await this.exclusive(() => this.limitRest(row, until))
       if (this.selection !== selection || Date.now() >= selection.expires) return { kind: 'stale' }
       const method =
         input.action === 'verify-cli'
@@ -276,7 +356,7 @@ export class Accounts {
             ? 'fine-grained'
             : 'classic'
       const next = describe(identity, method)
-      const previous = rows[0]?.info
+      const previous = row?.info
       if (
         (previous && previous.id !== identity.id) ||
         (input.replacing && previous?.version !== input.replacing)
@@ -316,24 +396,25 @@ export class Accounts {
         repositories: 'unknown',
       }
     } catch (error) {
-      if (this.selection !== selection) return { kind: 'stale' }
       const failure = verificationFailure(error)
-      if (failure.status === 'rate-limited') {
-        const row = rows[0]
-        // Only attribute a failed preview to the saved login when its identity is known.
-        if (
-          row?.info.method === 'cli' &&
-          input.action === 'verify-cli' &&
-          row.info.login.toLowerCase() === input.login.toLowerCase()
-        ) {
-          await this.exclusive(async () => {
-            if (!this.rows.includes(row) || row.info.state !== 'connected') return
-            row.info = { ...row.info, ...failure }
-            if (!row.info.sessionOnly) await this.persist(this.rows)
-          })
+      const sameLogin =
+        row?.info.method === 'cli' &&
+        input.action === 'verify-cli' &&
+        row.info.login.toLowerCase() === input.login.toLowerCase()
+      // A 429 lacks a user ID. Only a matching saved CLI login can share it.
+      if (
+        row &&
+        'retryAt' in failure &&
+        failure.retryAt &&
+        (sameLogin || failure.status === 'rejected')
+      )
+        await this.exclusive(() => this.limitRest(row, failure.retryAt))
+      if (this.selection !== selection || Date.now() >= selection.expires) return { kind: 'stale' }
+      if (failure.status === 'rate-limited')
+        return {
+          kind: 'rate-limited',
+          retryAt: Math.max(sameLogin ? (row.info.retryAt ?? 0) : 0, failure.retryAt),
         }
-        return { kind: 'rate-limited', retryAt: failure.retryAt }
-      }
       return { kind: isCredentialRejected(error) ? 'rejected' : 'unavailable' }
     }
   }
@@ -348,6 +429,65 @@ export class Accounts {
     const check = this.refresh(version, manual).finally(() => this.pending.delete(version))
     this.pending.set(version, check)
     return check
+  }
+
+  private graphQLCooldown(row: Binding) {
+    const cooldown = this.graphQLLimits.get(row) ?? { until: row.graphQLRetryAt ?? 0 }
+    this.graphQLLimits.set(row, cooldown)
+    return cooldown
+  }
+
+  private async rememberCooldown(source: Binding) {
+    const row = this.rows.find((r) => r.info.id === source.info.id)
+    if (!row || row.info.state === 'removing') return
+    const cooldown = this.graphQLCooldown(row)
+    cooldown.until = Math.max(cooldown.until, this.graphQLCooldown(source).until)
+    const { until } = cooldown
+    if (row.info.sessionOnly || until <= Date.now() || until <= (row.graphQLRetryAt ?? 0)) return
+    row.graphQLRetryAt = until
+    try {
+      await this.persist(this.rows)
+    } catch {
+      // Keep the in-memory delay and the funded response. Retry on the next save.
+      row.graphQLRetryAt = undefined
+    }
+  }
+
+  async readWork(version: string, request: WorkRequest): Promise<WorkResult> {
+    const stale = { kind: 'error', reason: 'account' } as const
+    const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
+    if (!row || row.info.state !== 'connected') return stale
+    const id = row.info.id
+    if (!this.clients.has(id)) await this.recheck(version)
+    if (!this.rows.includes(row) || row.info.state !== 'connected') return stale
+    const client = this.clients.get(id)
+    if (!client)
+      return {
+        kind: 'error',
+        reason: row.info.status === 'rate-limited' ? 'limited' : 'unavailable',
+      }
+    if (client.isPaused()) return stale
+    const cooldown = this.graphQLCooldown(row)
+    if (cooldown.until > Date.now()) return { kind: 'error', reason: 'limited' }
+    const controller = this.activity.get(id) ?? new AbortController()
+    this.activity.set(id, controller)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+    const current = () => this.rows.includes(row) && this.clients.get(id) === client
+    const result = await readGitHubWork(client.provider, id, request, {
+      signal,
+      onLimit: (until) => {
+        cooldown.until = Math.max(cooldown.until, until)
+      },
+      onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
+    }).catch(() => ({ kind: 'error', reason: 'unavailable' }) as const)
+    return this.exclusive(async () => {
+      if (current() && client.isPaused()) {
+        await this.pause(row)
+        return stale
+      }
+      await this.rememberCooldown(row)
+      return current() ? result : stale
+    })
   }
 
   // Main process only. A caller must authorize the repository before requesting a status.
@@ -367,13 +507,13 @@ export class Accounts {
     const client = this.clients.get(row.info.id)
     if (!client || client.isPaused() || !this.rows.includes(row)) return
     signal?.throwIfAborted()
-    // All push destinations share the account's REST budget, separate from GraphQL.
-    const deadline = () => Math.max(row.info.retryAt ?? 0, this.destinationLimits.get(client) ?? 0)
-    if (deadline() > Date.now()) return
+    if ((row.info.retryAt ?? 0) > Date.now()) return
+    let limit = 0
     const result = await repositoryVisibility(client.provider, repo, signal, (retryAt) => {
-      this.destinationLimits.set(client, Math.max(deadline(), retryAt))
+      limit = Math.max(limit, retryAt)
     }).catch(() => undefined)
     return this.exclusive(async () => {
+      if (limit) await this.limitRest(row, limit)
       if (!this.rows.includes(row) || this.clients.get(row.info.id) !== client) return
       if (!client.isPaused()) return result
       const outcome = await this.pause(row)
@@ -423,6 +563,7 @@ export class Accounts {
         createGitHubSync({
           provider: client.provider,
           backoffOnLimit: true,
+          graphQLCooldown: this.graphQLCooldown(row),
           onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
         })
       if (shared) this.readers.set(client, reader)
@@ -445,12 +586,16 @@ export class Accounts {
       throw error
     }
     return this.exclusive(async () => {
-      if (!row || !this.rows.includes(row) || this.clients.get(id) !== client) return
+      if (!row) return
+      if (!this.rows.includes(row) || this.clients.get(id) !== client) {
+        await this.rememberCooldown(row)
+        return
+      }
       if (result.some((item) => !item.ok) && client.isPaused()) {
         const outcome = await this.pause(row)
         if (outcome.kind === 'deactivation-not-saved')
           throw new Error('Account paused only until restart.')
-      }
+      } else await this.rememberCooldown(row)
       return result
     })
   }
@@ -458,7 +603,7 @@ export class Accounts {
   private async pause(
     row: Binding,
     status: 'rejected' | 'cli-missing' = 'rejected',
-    retryAt?: number,
+    retryAt = row.info.retryAt,
   ): Promise<AccountResult> {
     this.retire(row.info.id)
     const paused = {
@@ -467,7 +612,7 @@ export class Accounts {
         ...row.info,
         state: 'paused' as const,
         status,
-        retryAt,
+        retryAt: Math.max(row.info.retryAt ?? 0, retryAt ?? 0) || undefined,
         version: randomUUID(),
       },
     }
@@ -518,19 +663,26 @@ export class Accounts {
           })
         }
         if (!this.rows.includes(row)) return { kind: 'stale' }
+        if ((row.info.retryAt ?? 0) > Date.now()) return { kind: 'unavailable' }
         verified = await verifyTokenAccount(unlocked.token)
         ciphertext = unlocked.ciphertext
       } else if (row.info.method === 'cli' && row.scopes) {
-        verified = await this.verify(row.info.login, true, controller.signal)
+        verified = await this.verify(row.info.login, true, controller.signal, () => row.info)
       }
     } catch (error) {
       const failure = verificationFailure(error)
       return this.exclusive(async () => {
-        if (!this.rows.includes(row)) return { kind: 'stale' }
+        if (!this.rows.includes(row)) {
+          if ('retryAt' in failure && failure.retryAt) await this.limitRest(row, failure.retryAt)
+          return { kind: 'stale' }
+        }
         if (failure.status === 'rejected' || failure.status === 'cli-missing')
           return this.pause(row, failure.status, 'retryAt' in failure ? failure.retryAt : undefined)
         // No change of credential. Keep any authorized reads and the last verified identity.
-        row.info = { ...row.info, state: 'connected', retryAt: undefined, ...failure }
+        row.info = withRestLimit(
+          { ...row.info, state: 'connected', retryAt: undefined, ...failure },
+          row.info.retryAt,
+        )
         this.plan = nextVerification(row.info, manual, this.plan)
         if (failure.status === 'rate-limited' && !row.info.sessionOnly)
           await this.persist(this.rows)
@@ -538,26 +690,37 @@ export class Accounts {
       })
     }
     return this.exclusive(async () => {
-      if (!this.rows.includes(row)) return { kind: 'stale' }
+      if (!this.rows.includes(row)) {
+        if (verified?.id === row.info.id && verified.restRetryAt)
+          await this.limitRest(row, verified.restRetryAt)
+        return { kind: 'stale' }
+      }
       if (verified && verified.id === row.info.id && verified.scopes === row.scopes) {
-        const info: Account = {
-          ...row.info,
-          state: 'connected',
-          status: 'connected',
-          verifiedAt: Date.now(),
-          login: verified.login,
-          name: verified.name,
-          avatarUrl: verified.avatarUrl,
-          retryAt: undefined,
-        }
+        const info = withRestLimit(
+          {
+            ...row.info,
+            state: 'connected',
+            status: 'connected',
+            verifiedAt: Date.now(),
+            login: verified.login,
+            name: verified.name,
+            avatarUrl: verified.avatarUrl,
+            retryAt: verified.restRetryAt,
+          },
+          row.info.retryAt,
+        )
         if (!info.sessionOnly) await this.persist([{ ...row, ciphertext, info }])
         row.ciphertext = ciphertext
         row.info = info
         this.plan = nextVerification(info, manual, this.plan)
-        this.clients.set(row.info.id, verified)
+        this.install(row, verified)
         return this.list()
       }
-      return this.pause(row)
+      return this.pause(
+        row,
+        'rejected',
+        verified?.id === row.info.id ? verified.restRetryAt : undefined,
+      )
     })
   }
 }

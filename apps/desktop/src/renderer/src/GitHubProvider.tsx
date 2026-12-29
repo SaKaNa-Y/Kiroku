@@ -1,5 +1,13 @@
 import { VerificationSchedule } from './github-verification'
-import { createContext, useContext, useEffect, useState, useRef, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useRef,
+  type ReactNode,
+} from 'react'
 import type { Account } from '../../shared/accounts'
 import { requestAccount } from './GitHubSignIn'
 
@@ -47,6 +55,7 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
     }
   }, [owner, avatarMode])
   const [attempt, reload] = useState(0)
+  const reloadAccount = useCallback(() => reload((n) => n + 1), [])
   const revision = useRef(0)
   const [offline, setOffline] = useState(!navigator.onLine)
   const [exhausted, setExhausted] = useState(false)
@@ -155,7 +164,7 @@ export function GitHubProvider({ children }: { children: ReactNode }) {
         exhausted,
         verify: () => void schedule.current?.manual(),
         setAccount,
-        reload: () => reload((n) => n + 1),
+        reload: reloadAccount,
       }}
     >
       {children}

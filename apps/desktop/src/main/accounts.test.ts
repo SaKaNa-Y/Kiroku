@@ -2,8 +2,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { createGitHubSync, type verifyCliAccount } from '@kiroku/github-sync'
+import { createGitHubSync, verifyCliAccount } from '@kiroku/github-sync'
+import writeFileAtomic from 'write-file-atomic'
 import { Accounts } from './accounts'
+
+vi.mock('write-file-atomic', { spy: true })
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -66,7 +69,12 @@ it('pins the confirmed identity across restart and pauses a reassigned login', a
     kind: 'stale',
   })
   expect(verify).toHaveBeenCalledTimes(4)
-  expect(verify).toHaveBeenLastCalledWith('work', true, expect.any(AbortSignal))
+  expect(verify).toHaveBeenLastCalledWith(
+    'work',
+    true,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  )
   expect(await new Accounts(dir, verify).run({ action: 'list' })).toMatchObject({
     accounts: [{ id: 1, state: 'paused' }],
   })
@@ -297,11 +305,20 @@ it('respects short rate limits even after restart and clears the deadline on rec
   const check = { action: 'recheck', version: work.version } as const
   api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '2' } }))
   expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
+  expect(await accounts.readWork(work.version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'limited',
+  })
+  expect(api).toHaveBeenCalledTimes(2)
   const restart = new Accounts(dir)
   expect(await restart.run({ action: 'list' })).toMatchObject({
     accounts: [{ ...work, status: 'rate-limited', retryAt: Date.now() + 2000 }],
   })
   expect(await restart.run(check)).toEqual({ kind: 'unavailable' })
+  expect(await restart.readWork(work.version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'limited',
+  })
   const preview = { action: 'verify-cli', login: 'work', replacing: work.version } as const
   expect(await restart.run(preview)).toEqual({ kind: 'rate-limited', retryAt: Date.now() + 2000 })
   expect(
@@ -561,4 +578,772 @@ it('defers other destinations on a REST limit without borrowing GraphQL allowanc
     visibility: 'private',
   })
   expect(api).toHaveBeenCalledTimes(3)
+  api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  expect(await accounts.run({ action: 'recheck', version })).toEqual({ kind: 'unavailable' })
+  // A verified PAT does not need another /user read to send the GraphQL query.
+  api.mockResolvedValueOnce(
+    Response.json({
+      data: {
+        viewer: { databaseId: 7 },
+        assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+      },
+    }),
+  )
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  expect(String(api.mock.calls.at(-1)?.[0])).toBe('https://api.github.com/graphql')
 })
+
+it('withdraws an in-flight work page when its account is removed and reconnected', async () => {
+  const { accounts } = await setup()
+  const original = await connect(accounts, 'work')
+  const ended = vi.fn()
+  const unsubscribe = accounts.onSessionEnded(ended)
+  const pending = deferred<void>()
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    await pending.promise
+    const empty = { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } }
+    return Response.json({
+      data: { viewer: { databaseId: 1 }, authored: empty, assigned: empty, reviews: empty },
+    })
+  })
+  onTestFinished(() => {
+    fetch.mockRestore()
+  })
+  const request = { kind: 'overview' } as const
+  const first = accounts.readWork(original.version, request)
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  await accounts.run({ action: 'remove', version: original.version, confirmed: true })
+  expect(ended).toHaveBeenCalledExactlyOnceWith(original.version)
+  const next = await connect(accounts, 'work')
+  expect(next.version).not.toBe(original.version)
+  pending.resolve()
+  const stale = { kind: 'error', reason: 'account' }
+  expect(await first).toEqual(stale)
+  expect(await accounts.readWork(original.version, request)).toEqual(stale)
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(await accounts.readWork(next.version, request)).toMatchObject({
+    kind: 'overview',
+    partial: false,
+  })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  unsubscribe()
+})
+
+it('stops workspace reads after the last funded response without losing that page', async () => {
+  const { accounts } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json({
+      data: {
+        viewer: { databaseId: 1 },
+        rateLimit: { remaining: 0, cost: 1, resetAt: new Date(Date.now() + 120000).toISOString() },
+        assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+      },
+    }),
+  )
+  onTestFinished(() => {
+    fetch.mockRestore()
+  })
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+    kind: 'overview',
+    partial: true,
+  })
+  expect(await accounts.readWork(version, { kind: 'read', target: 'example/calendar#42' })).toEqual(
+    { kind: 'error', reason: 'limited' },
+  )
+  expect(
+    await accounts.readStatus(version, 'https://github.com/example/calendar/issues/1'),
+  ).toMatchObject({
+    ok: false,
+    error: { code: 'rate_limited', retryAt: expect.any(Date) },
+  })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('keeps a saved login available for retry when work verification is offline', async () => {
+  const { accounts, verify, dir } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const restart = new Accounts(dir, verify)
+  verify.mockRejectedValueOnce(new Error('offline'))
+  expect(await restart.readWork(version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'unavailable',
+  })
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ version, state: 'connected', status: 'unreachable' }],
+  })
+})
+
+it('shares GitHub limits across work and status reads without blocking REST', async () => {
+  const { accounts } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'))
+  onTestFinished(() => {
+    api.mockRestore()
+    clock.mockRestore()
+  })
+  const target = 'https://github.com/example/calendar/issues/1'
+  const overview = () => accounts.readWork(version, { kind: 'overview' })
+  const resetAt = new Date(Date.now() + 120_000)
+  api.mockResolvedValueOnce(
+    Response.json({
+      data: {
+        rateLimit: { remaining: 0, cost: 1, resetAt: resetAt.toISOString() },
+        t0: {
+          visibility: 'PUBLIC',
+          target: {
+            __typename: 'Issue',
+            number: 1,
+            title: 'Dates',
+            closedAt: null,
+            state: 'OPEN',
+            updatedAt: '2026-01-01T00:00:00Z',
+            url: target,
+          },
+        },
+      },
+    }),
+  )
+  expect(await accounts.readBatch(version, [target])).toMatchObject([{ ok: true }])
+  expect(await overview()).toEqual({ kind: 'error', reason: 'limited' })
+  expect(api).toHaveBeenCalledOnce()
+  api.mockResolvedValueOnce(
+    Response.json({ id: 42, visibility: 'private', private: true, full_name: 'example/other' }),
+  )
+  expect(await accounts.destination(version, 'example/other')).toEqual({
+    id: 42,
+    visibility: 'private',
+  })
+
+  clock.mockReturnValue(resetAt.getTime())
+  api.mockResolvedValueOnce(
+    Response.json(
+      {
+        data: {
+          viewer: { databaseId: 1 },
+          rateLimit: {
+            remaining: 1200,
+            cost: 1,
+            resetAt: new Date(Date.now() + 3600_000).toISOString(),
+          },
+          assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+        },
+        errors: [{ type: 'RATE_LIMITED', path: ['reviews'] }],
+      },
+      { headers: { 'retry-after': '90' } },
+    ),
+  )
+  expect(await overview()).toMatchObject({ kind: 'overview', partial: true })
+  const retryAt = new Date(Date.now() + 90_000)
+  for (const shared of [true, false, 'automatic'] as const)
+    expect(await accounts.readBatch(version, [target], shared)).toMatchObject([
+      { ok: false, error: { code: 'rate_limited', retryAt } },
+    ])
+  expect(api).toHaveBeenCalledTimes(3)
+  clock.mockReturnValue(retryAt.getTime())
+  api.mockResolvedValueOnce(Response.json({ data: { t0: null } }))
+  await accounts.readBatch(version, [target])
+  expect(api).toHaveBeenCalledTimes(4)
+})
+
+it('retains a GitHub deadline across a restart and same-account replacement', async () => {
+  const { accounts, dir, verify } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () => new Response(null, { status: 429, headers: { 'retry-after': '90' } }),
+    )
+  onTestFinished(() => {
+    api.mockRestore()
+    clock.mockRestore()
+  })
+  const request = { kind: 'overview' } as const
+  const limited = { kind: 'error', reason: 'limited' }
+  const retryAt = new Date(Date.now() + 90_000)
+  expect(await accounts.readWork(version, request)).toEqual(limited)
+  const restart = new Accounts(dir, verify)
+  const target = 'https://github.com/example/calendar/issues/1'
+  expect(await restart.readStatus(version, target)).toMatchObject({
+    ok: false,
+    error: { code: 'rate_limited', retryAt },
+  })
+  expect(await restart.readWork(version, request)).toEqual(limited)
+  const replacement = await connect(restart, 'work')
+  expect(await restart.readWork(replacement.version, request)).toEqual(limited)
+  expect(api).toHaveBeenCalledOnce()
+  clock.mockReturnValue(retryAt.getTime())
+  expect(await restart.readStatus(replacement.version, target)).toMatchObject({
+    ok: false,
+    error: { code: 'rate_limited' },
+  })
+  expect(await new Accounts(dir, verify).readWork(replacement.version, request)).toEqual(limited)
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a session token and its deadline in memory while using a separate REST budget', async () => {
+  const { accounts, file } = await setup()
+  const api = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+    String(url).endsWith('/user')
+      ? Response.json({ id: 7, login: 'work' })
+      : Response.json({
+          data: {
+            viewer: { databaseId: 7 },
+            rateLimit: { remaining: 0, resetAt: new Date(Date.now() + 120_000).toISOString() },
+            assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+          },
+        }),
+  )
+  onTestFinished(() => {
+    api.mockRestore()
+  })
+  const login = async () => {
+    const preview = await accounts.run({
+      action: 'verify-token',
+      token: 'ghp_fixture',
+      remember: false,
+    })
+    if (preview.kind !== 'preview') throw new Error(preview.kind)
+    const version = preview.next.version
+    expect(await accounts.run({ action: 'confirm', preview: version })).toMatchObject({
+      kind: 'accounts',
+    })
+    return version
+  }
+  const version = await login()
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  const next = await login()
+  expect(await accounts.readWork(next, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'limited',
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+async function cliFixture() {
+  const { dir, file } = await setup()
+  const install = (name: string) =>
+    writeFile(join(dir, 'gh'), '#!/bin/sh\necho ' + name + '\n', { mode: 0o700 })
+  await install('original')
+  vi.stubEnv('PATH', dir)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+    String(url).endsWith('/user')
+      ? Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+      : Response.json({
+          data: {
+            viewer: { databaseId: 1 },
+            assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+          },
+        }),
+  )
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+    clock.mockRestore()
+    api.mockRestore()
+  })
+  const accounts = new Accounts(dir)
+  const { version } = await connect(accounts, 'work')
+  const limit = () =>
+    api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  return { accounts, dir, file, version, api, clock, install, limit }
+}
+
+it.each([
+  'rejected',
+  'late GraphQL rejection',
+  'cancelled batch',
+  'limited recovery',
+  'renewed',
+  'replaced',
+])('handles CLI verification after a read stops waiting: %s', async (outcome) => {
+  const { accounts, dir, version, api, clock, install } = await cliFixture()
+  const ended = vi.fn()
+  accounts.onSessionEnded(ended)
+  accounts.onPaused = vi.fn()
+  const timeout = new AbortController()
+  const batch = outcome === 'cancelled batch'
+  const timer = vi.spyOn(AbortSignal, 'timeout')
+  if (!batch) timer.mockReturnValueOnce(timeout.signal)
+  onTestFinished(() => timer.mockRestore())
+  const identity = deferred<Response>()
+  const started = deferred<void>()
+  if (outcome === 'limited recovery') {
+    await install('second')
+    api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  } else if (outcome !== 'late GraphQL rejection') clock.mockReturnValue(Date.now() + 125_000)
+  api.mockImplementationOnce(async () => {
+    started.resolve()
+    return identity.promise
+  })
+  const read = batch
+    ? accounts.readBatch(version, ['https://github.com/demo/map/issues/1'], true, timeout.signal)
+    : accounts.readWork(version, { kind: 'overview' })
+  await started.promise
+  expect(new URL(String(api.mock.calls.at(-1)?.[0])).pathname).toBe(
+    outcome === 'late GraphQL rejection' ? '/graphql' : '/user',
+  )
+  if (!batch) expect(timer).toHaveBeenCalledWith(20_000)
+  timeout.abort()
+  expect(await read).toEqual(batch ? undefined : { kind: 'error', reason: 'unavailable' })
+  expect(ended).not.toHaveBeenCalled()
+
+  const replacement = outcome === 'replaced' ? await connect(accounts, 'work') : undefined
+  if (outcome === 'limited recovery')
+    identity.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  else if (batch || outcome === 'rejected' || outcome === 'late GraphQL rejection')
+    identity.resolve(new Response(null, { status: 401 }))
+  else
+    identity.resolve(
+      Response.json(
+        { id: replacement ? 2 : 1, login: 'work' },
+        { headers: { 'x-oauth-scopes': 'repo' } },
+      ),
+    )
+
+  if (replacement || outcome === 'renewed') {
+    const active = replacement?.version ?? version
+    expect(await accounts.readWork(active, { kind: 'overview' })).toMatchObject({
+      kind: 'overview',
+    })
+    expect(accounts.onPaused).not.toHaveBeenCalled()
+    expect(ended).toHaveBeenCalledTimes(replacement ? 1 : 0)
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ version: active, state: 'connected' }],
+    })
+    return
+  }
+  await vi.waitFor(() => expect(accounts.onPaused).toHaveBeenCalledExactlyOnceWith(version))
+  expect(ended).toHaveBeenCalledExactlyOnceWith(version)
+  const paused = {
+    state: 'paused',
+    status: 'rejected',
+    ...(outcome === 'limited recovery' ? { retryAt: Date.now() + 90_000 } : {}),
+  }
+  for (const client of [accounts, new Accounts(dir)])
+    expect(await client.run({ action: 'list' })).toMatchObject({ accounts: [paused] })
+  expect(await accounts.readWork(version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'account',
+  })
+})
+
+function delayAccountSave() {
+  const write = vi.mocked(writeFileAtomic)
+  const started = deferred<void>()
+  const release = deferred<void>()
+  write.mockImplementationOnce(async (file, data, options) => {
+    started.resolve()
+    await release.promise
+    await writeFileAtomic(file, data, options)
+  })
+  return { started: started.promise, release: () => release.resolve() }
+}
+
+function restLimitResponse(status: number, retryAt: number, id = 1, login = 'work') {
+  if (status === 429) return new Response(null, { status, headers: { 'retry-after': '90' } })
+  return Response.json(
+    { id, login },
+    {
+      headers: {
+        'x-oauth-scopes': 'repo',
+        'x-ratelimit-resource': 'core',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(retryAt / 1000),
+        'x-ratelimit-limit': '5000',
+      },
+    },
+  )
+}
+
+it('checks the current REST deadline when restoring a saved CLI login', async () => {
+  const { dir, api, version } = await cliFixture()
+  const started = deferred<void>()
+  const release = deferred<void>()
+  const restored = new Accounts(dir, async (...args) => {
+    if (args[1]) {
+      started.resolve()
+      await release.promise
+    }
+    return verifyCliAccount(...args)
+  })
+  const check = restored.run({ action: 'recheck', version })
+  await started.promise
+  const retryAt = Date.now() + 90_000
+  api.mockResolvedValueOnce(restLimitResponse(429, retryAt))
+  expect(await restored.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'rate-limited',
+    retryAt,
+  })
+  release.resolve()
+  expect(await check).toEqual({ kind: 'unavailable' })
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it.each(['pause', 'sign out'])(
+  'stops a cancelled CLI preview before sending a request after %s',
+  async (action) => {
+    const { dir, api, version } = await cliFixture()
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const restored = new Accounts(dir, async (...args) => {
+      if (!args[1]) {
+        started.resolve()
+        await release.promise
+      }
+      return verifyCliAccount(...args)
+    })
+    const preview = restored.run({ action: 'verify-cli', login: 'work', replacing: version })
+    await started.promise
+    await restored.run({ action: 'cancel' })
+    const retryAt = Date.now() + 90_000
+    if (action === 'pause') {
+      api.mockResolvedValueOnce(restLimitResponse(200, retryAt, 1, 'new-login'))
+      expect(await restored.run({ action: 'recheck', version })).toMatchObject({
+        accounts: [{ state: 'paused', retryAt }],
+      })
+    } else {
+      api.mockResolvedValueOnce(restLimitResponse(429, retryAt))
+      expect(await restored.run({ action: 'recheck', version })).toEqual({ kind: 'unavailable' })
+      expect(await restored.run({ action: 'remove', version, confirmed: true })).toMatchObject({
+        accounts: [],
+      })
+    }
+    release.resolve()
+    expect(await preview).toEqual({ kind: 'stale' })
+    expect(api).toHaveBeenCalledTimes(2)
+  },
+)
+
+it.each(['cli', 'restored', 'token', 'different user', 'renamed', 'renamed on restart'])(
+  'keeps the final REST deadline only for the same user after losing access: %s',
+  async (source) => {
+    const { accounts, dir, api, version } = await cliFixture()
+    let active = version
+    if (source === 'token') {
+      const token = await accounts.run({
+        action: 'verify-token',
+        token: 'ghp_fixture',
+        remember: false,
+      })
+      if (token.kind !== 'preview') throw new Error(token.kind)
+      active = token.next.version
+      await accounts.run({ action: 'confirm', preview: active })
+    }
+    const client =
+      source === 'restored' || source === 'renamed on restart' ? new Accounts(dir) : accounts
+    const retryAt = Date.now() + 90_000
+    const other = source === 'different user'
+    const renamed = source.startsWith('renamed')
+    const response = restLimitResponse(200, retryAt, other ? 2 : 1, renamed ? 'new-login' : 'work')
+    if (!renamed) response.headers.set('x-oauth-scopes', 'notifications')
+    api.mockResolvedValueOnce(response)
+    await client.run({ action: 'recheck', version: active })
+    const saved = source === 'token' ? client : new Accounts(dir)
+    expect(await saved.run({ action: 'list' })).toMatchObject({ accounts: [{ state: 'paused' }] })
+    const reconnect = await saved.run({
+      action: 'verify-token',
+      token: 'ghp_fixture',
+      remember: false,
+    })
+    if (other) expect(reconnect.kind).toBe('preview')
+    else expect(reconnect).toEqual({ kind: 'rate-limited', retryAt })
+  },
+)
+
+it.each([200, 429])(
+  'discards a cancelled preview but keeps the account deadline from HTTP %i',
+  async (status) => {
+    const { accounts, dir, api, version } = await cliFixture()
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const preview = accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    await accounts.run({ action: 'cancel' })
+    const retryAt = Date.now() + 90_000
+    response.resolve(restLimitResponse(status, retryAt))
+    expect(await preview).toEqual({ kind: 'stale' })
+    expect(await accounts.run({ action: 'recheck', version })).toEqual({ kind: 'unavailable' })
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ version, state: 'connected', retryAt }],
+    })
+  },
+)
+
+it.each([200, 429])(
+  'honors a concurrent 401 while saving a REST deadline from HTTP %i',
+  async (status) => {
+    const { accounts, dir, version, api } = await cliFixture()
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const read = accounts.readWork(version, { kind: 'overview' })
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    const retryAt = Date.now() + 90_000
+    api.mockResolvedValueOnce(restLimitResponse(status, retryAt))
+    const save = delayAccountSave()
+    const check = accounts.run({ action: 'recheck', version })
+    await save.started
+    response.resolve(new Response(null, { status: 401 }))
+    await new Promise((resolve) => setImmediate(resolve))
+    save.release()
+    await check
+    expect(await read).toEqual({ kind: 'error', reason: 'account' })
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ state: 'paused', retryAt }],
+    })
+  },
+)
+
+it.each([200, 429])(
+  'keeps a REST deadline from a replaced token recheck (HTTP %i)',
+  async (status) => {
+    const { accounts, api, dir } = await cliFixture()
+    const token = await accounts.run({
+      action: 'verify-token',
+      token: 'ghp_fixture',
+      remember: false,
+    })
+    if (token.kind !== 'preview') throw new Error(token.kind)
+    const version = token.next.version
+    await accounts.run({ action: 'confirm', preview: version })
+    const preview = await accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+    if (preview.kind !== 'preview') throw new Error(preview.kind)
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const check = accounts.run({ action: 'recheck', version })
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(4))
+    const next = preview.next.version
+    expect(await accounts.run({ action: 'confirm', preview: next })).toMatchObject({
+      accounts: [{ version: next }],
+    })
+    const retryAt = Date.now() + 90_000
+    response.resolve(restLimitResponse(status, retryAt))
+    expect(await check).toEqual({ kind: 'stale' })
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ version: next, state: 'connected', retryAt }],
+    })
+  },
+)
+
+it('checks the GraphQL deadline again after a shared CLI renewal', async () => {
+  const { accounts, clock, api, version } = await cliFixture()
+  const response = deferred<Response>()
+  api.mockReturnValueOnce(response.promise)
+  const first = accounts.readWork(version, { kind: 'overview' })
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+  clock.mockReturnValue(Date.now() + 125_000)
+  const identity = deferred<Response>()
+  api.mockReturnValueOnce(identity.promise)
+  const second = accounts.readWork(version, { kind: 'overview' })
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+  response.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  const limited = { kind: 'error', reason: 'limited' }
+  expect(await first).toEqual(limited)
+  identity.resolve(
+    Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } }),
+  )
+  expect(await second).toEqual(limited)
+  expect(api).toHaveBeenCalledTimes(3)
+})
+
+it.each(['REST', 'GraphQL'])(
+  'keeps a %s limit received during a replacement save',
+  async (resource) => {
+    const { accounts, version, api, dir } = await cliFixture()
+    const preview = await accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+    if (preview.kind !== 'preview') throw new Error(preview.kind)
+    const next = preview.next.version
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const lookup = (account: Accounts, id: string) =>
+      resource === 'REST'
+        ? account.destination(id, 'demo/map')
+        : account.readWork(id, { kind: 'overview' })
+    const pending = lookup(accounts, version)
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+    const save = delayAccountSave()
+    const confirm = accounts.run({ action: 'confirm', preview: next })
+    await save.started
+    response.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+    await new Promise((resolve) => setImmediate(resolve))
+    save.release()
+    expect(await confirm).toMatchObject({ accounts: [{ version: next }] })
+    await pending
+    await lookup(accounts, next)
+    expect(api).toHaveBeenCalledTimes(3)
+    await lookup(new Accounts(dir), next)
+    expect(api.mock.calls.slice(3).map(([url]) => new URL(String(url)).pathname)).toEqual(
+      resource === 'REST' ? [] : ['/user'],
+    )
+  },
+)
+
+for (const source of ['work', 'status', 'preview', 'destination'] as const) {
+  it('shares the CLI verification deadline after a REST limit in ' + source, async () => {
+    const { accounts, dir, file, version, clock, api, limit } = await cliFixture()
+    clock.mockReturnValue(Date.now() + (source === 'destination' ? 119_000 : 125_000))
+    limit()
+    const preview = { action: 'verify-cli', login: 'work', replacing: version } as const
+    const work = () => accounts.readWork(version, { kind: 'overview' })
+    const retryAt = Date.now() + 90_000
+    const limited = { kind: 'error', reason: 'limited' }
+    if (source === 'work') expect(await work()).toEqual(limited)
+    if (source === 'status')
+      expect(
+        await accounts.readStatus(version, 'https://github.com/demo/map/issues/1'),
+      ).toMatchObject({ ok: false, error: { code: 'rate_limited' } })
+    if (source === 'preview')
+      expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    if (source === 'destination') await accounts.destination(version, 'demo/map')
+    clock.mockReturnValue(Date.now() + 2000)
+    expect(await work()).toEqual(limited)
+    expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    expect(await new Accounts(dir).run({ action: 'recheck', version })).toEqual({
+      kind: 'unavailable',
+    })
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(await readFile(file, 'utf8')).not.toContain('graphQLRetryAt')
+    clock.mockReturnValue(retryAt)
+    expect(await work()).toMatchObject({ kind: 'overview' })
+    expect(api).toHaveBeenCalledTimes(4)
+  })
+}
+
+it('locks prior previews only when the verified CLI credential changes', async () => {
+  const { accounts, version, clock, install } = await cliFixture()
+  accounts.onRotated = vi.fn()
+  const lock = vi.fn()
+  accounts.onSessionEnded(lock)
+  const check = { action: 'recheck', version } as const
+  expect(await accounts.run(check)).toMatchObject({ kind: 'accounts' })
+  expect(lock).not.toHaveBeenCalled()
+  expect(accounts.onRotated).not.toHaveBeenCalled()
+  await install('second')
+  expect(await accounts.run(check)).toMatchObject({ kind: 'accounts' })
+  expect(lock).toHaveBeenCalledExactlyOnceWith(version)
+  expect(accounts.onRotated).toHaveBeenCalledExactlyOnceWith(version)
+  await install('third')
+  clock.mockReturnValue(Date.now() + 120_001)
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  expect(lock).toHaveBeenCalledTimes(2)
+  expect(accounts.onRotated).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the REST deadline if CLI recovery must pause a workspace login', async () => {
+  const { accounts, dir, version, api, limit, install } = await cliFixture()
+  await install('replacement')
+  api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  limit()
+  expect(await accounts.readWork(version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'account',
+  })
+  const retryAt = Date.now() + 90_000
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ state: 'paused', retryAt }],
+  })
+  expect(await restart.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'rate-limited',
+    retryAt,
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+})
+
+it('pauses a rejected CLI credential when a prior REST limit prevents recovery', async () => {
+  const { accounts, dir, version, api, limit } = await cliFixture()
+  const ended = vi.fn()
+  accounts.onSessionEnded(ended)
+  limit()
+  await accounts.destination(version, 'demo/map')
+  const retryAt = Date.now() + 90_000
+  const read = () => accounts.readWork(version, { kind: 'overview' })
+  expect(await read()).toMatchObject({ kind: 'overview' })
+  expect(ended).not.toHaveBeenCalled()
+  api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  expect(await read()).toEqual({ kind: 'error', reason: 'account' })
+  expect(ended).toHaveBeenCalledExactlyOnceWith(version)
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ state: 'paused', retryAt }],
+  })
+  expect(await restart.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'rate-limited',
+    retryAt,
+  })
+  expect(api).toHaveBeenCalledTimes(4)
+})
+
+it('keeps the longest server delay across a late recheck and a pending replacement', async () => {
+  const { accounts, dir, version, api } = await cliFixture()
+  const preview = await accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+  if (preview.kind !== 'preview') throw new Error(preview.kind)
+  const repo = deferred<Response>()
+  api.mockReturnValueOnce(repo.promise)
+  const lookup = accounts.destination(version, 'demo/map')
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+  const pending = deferred<Response>()
+  api.mockReturnValueOnce(pending.promise)
+  const check = accounts.run({ action: 'recheck', version })
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(4))
+  repo.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  await lookup
+  const retryAt = Date.now() + 90_000
+  pending.resolve(
+    Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } }),
+  )
+  expect(await check).toMatchObject({ accounts: [{ status: 'rate-limited', retryAt }] })
+  expect(await accounts.run({ action: 'confirm', preview: preview.next.version })).toMatchObject({
+    accounts: [{ version: preview.next.version, retryAt }],
+  })
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'recheck', version: preview.next.version })).toEqual({
+    kind: 'unavailable',
+  })
+  expect(api).toHaveBeenCalledTimes(4)
+})
+
+it('extends the rate limit when reconnecting a paused login', async () => {
+  const { accounts, dir, api, version, limit, clock } = await cliFixture()
+  api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+    reason: 'account',
+  })
+  const preview = { action: 'verify-cli', login: 'work' } as const
+  for (let attempt = 0; attempt < 2; attempt++) {
+    limit()
+    const limited = { kind: 'rate-limited', retryAt: Date.now() + 90_000 }
+    expect(await accounts.run(preview)).toEqual(limited)
+    expect(await new Accounts(dir).run(preview)).toEqual(limited)
+    expect(api).toHaveBeenCalledTimes(attempt + 3)
+    clock.mockReturnValue(limited.retryAt)
+  }
+})
+
+it.each(['workspace', 'destination'])(
+  'honors the final REST point on CLI renewal from %s',
+  async (source) => {
+    const { accounts, dir, api, version, clock } = await cliFixture()
+    clock.mockReturnValue(Date.now() + 125_000)
+    const retryAt = Date.now() + 360_000
+    api.mockResolvedValueOnce(restLimitResponse(200, retryAt))
+    if (source === 'destination') {
+      expect(await accounts.destination(version, 'demo/map')).toBeUndefined()
+      expect(api.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+        '/user',
+        '/user',
+      ])
+    }
+    expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+      kind: 'overview',
+    })
+    const preview = { action: 'verify-cli', login: 'work', replacing: version } as const
+    expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    expect(await new Accounts(dir).run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    expect(api).toHaveBeenCalledTimes(3)
+  },
+)

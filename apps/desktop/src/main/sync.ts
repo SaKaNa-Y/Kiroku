@@ -29,6 +29,7 @@ import { SyncQueue, type SavedSession } from './sync-queue'
 
 type Session = SavedSession & {
   joinable?: boolean
+  readNonPublic?: boolean
   remote?: AbortController
   running?: Promise<void>
   controller?: AbortController
@@ -76,9 +77,38 @@ function clearCache(session: Session) {
   session.manualRetry = undefined
   session.pollUnsaved = undefined
 }
+// Cached results cannot establish private access for a different credential.
+function discardPrivate(session: SavedSession) {
+  let changed = false
+  for (const cache of [
+    session.observations,
+    session.unsaved?.results,
+    session.pollUnsaved?.results,
+  ]) {
+    if (!cache) continue
+    for (const [url, value] of Object.entries(cache)) {
+      if (value.visibility === 'public') continue
+      delete cache[url]
+      changed = true
+    }
+  }
+  return changed
+}
 function cacheKey(session: Session) {
   // Polls cover waits only. A blocked full save can also contain manual references.
   return !session.manual && session.manualRetry ? 'pollUnsaved' : 'unsaved'
+}
+function publicPreview(session: Session) {
+  const { preview } = session.state
+  if (!preview || session.readNonPublic) return false
+  // A save can also install evidence for targets whose snapshot did not change.
+  const results = session[cacheKey(session)]?.results
+  if (results && Object.values(results).some((value) => value.visibility !== 'public')) return false
+  return preview.changes.every((change) =>
+    change.targets.every(
+      (url) => (results?.[url] ?? session.observations[url])?.visibility === 'public',
+    ),
+  )
 }
 function scheduleBusy(state: SyncState) {
   return state.stage === 'blocked' && state.problems?.[0]?.reason === 'schedule-busy'
@@ -119,7 +149,7 @@ export class RecordsSync {
     private readonly connections: Pick<Connections, 'find'>,
     private readonly accounts: Pick<
       Accounts,
-      'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused'
+      'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused' | 'onRotated'
     >,
   ) {
     this.queue = new SyncQueue(profile)
@@ -127,6 +157,21 @@ export class RecordsSync {
     accounts.onPaused = (version) => {
       for (const session of this.sessions.values())
         if (session.account === version) this.revoke(session.connection)
+    }
+    accounts.onRotated = (version) => {
+      for (const session of this.sessions.values()) {
+        if (session.account !== version) continue
+        try {
+          // A round can hold private reminders even without a grant to write them.
+          // Let only a confirmed public preview continue across the token change.
+          if ((session.running || session.state.preview) && !publicPreview(session))
+            this.invalidate(session, session.state.destination, 'credential')
+          else if (discardPrivate(session)) this.save(session)
+        } catch {
+          // The preview has already been withdrawn even if its queue could not be saved.
+          this.changed(session.connection)
+        }
+      }
     }
     this.scheduler = new SyncScheduler({
       acquire: (id) => acquireSyncLock(this.sessions.get(id)!.path, 'schedule'),
@@ -241,16 +286,7 @@ export class RecordsSync {
         if (session.pending || ['checking', 'saving', 'preview'].includes(session.state.stage))
           blocked(session.state, 'conflict')
         if (session.pending) session.pending.id ??= randomUUID()
-        // Recovery can restore unsaved results. Cached results never grant private access.
-        for (const cache of [
-          session.observations,
-          session.unsaved?.results,
-          session.pollUnsaved?.results,
-        ]) {
-          if (!cache) continue
-          for (const [url, value] of Object.entries(cache))
-            if (value.visibility !== 'public') delete cache[url]
-        }
+        discardPrivate(session)
         if (session.archivePlan || session.archiveDue) archiveBlocked(session.state, undefined)
         this.sessions.set(session.connection, session)
         this.deadlines.set(
@@ -412,6 +448,7 @@ export class RecordsSync {
       controller: ___,
       remote: ____,
       joinable: _____,
+      readNonPublic: _readNonPublic,
       ...saved
     } = session
     const deadline = this.providerDeadline(session)
@@ -917,6 +954,7 @@ export class RecordsSync {
     }
     session.controller = new AbortController()
     session.joinable = manual && !!round
+    session.readNonPublic = false
     const { check, finish } = this.writeGuard(session, generation)
     session.running = this.round(
       session,
@@ -947,7 +985,11 @@ export class RecordsSync {
         this.finish(session)
       })
   }
-  private invalidate(session: Session, destination: SyncState['destination']) {
+  private invalidate(
+    session: Session,
+    destination: SyncState['destination'],
+    change: 'destination' | 'credential' = 'destination',
+  ) {
     void this.scheduler.stop(session.connection)
     session.controller?.abort()
     session.remote?.abort()
@@ -955,8 +997,8 @@ export class RecordsSync {
     session.generation = randomUUID()
     session.decide?.(false)
     session.state.preview = undefined
-    // Keep the last confirmed identity for interrupted plans, never the grant.
-    session.state.grants.privateSources = []
+    // Consent belongs to the account and destination. Only the token changed on renewal.
+    if (change === 'destination') session.state.grants.privateSources = []
     session.state.destination = destination
     session.observations = {}
     clearCache(session)
@@ -1229,6 +1271,11 @@ export class RecordsSync {
           )
           if (!values) throw new Error('sign-in')
           await authorize()
+          // A replan can reuse earlier responses even after a revision drops their links.
+          // Classify the entire round, including results outside the latest preview.
+          session.readNonPublic ||= values.some(
+            (value) => value.ok && value.data.visibility !== 'public',
+          )
           // A preview can be cancelled or interrupted before complete() installs fresh evidence.
           // Retire only the targets we rechecked, including any that lost access.
           for (const url of targets) {

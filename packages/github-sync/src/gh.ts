@@ -7,10 +7,34 @@ import type { RequestProvider } from '#src/index'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
-const readers = new WeakMap<
-  RequestProvider,
-  RequestProvider & { recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined }
->()
+interface Reader extends RequestProvider {
+  recheck(signal: AbortSignal): Promise<() => boolean> | undefined
+}
+const readers = new WeakMap<RequestProvider, Reader>()
+
+// The workspace can time out and Records can cancel a batch before a shared
+// credential check finishes. A terminal rejection still ends the bound session.
+function registerReader(
+  provider: RequestProvider,
+  reader: Reader,
+  onRejected: () => Promise<void> | undefined,
+) {
+  function observe<T>(request: Promise<T>, signal?: AbortSignal) {
+    return request.catch(async (error) => {
+      if (signal?.aborted) await onRejected()
+      throw error
+    })
+  }
+  readers.set(provider, {
+    instance: reader.instance,
+    request: (method, path, options) =>
+      observe(reader.request(method, path, options), options?.signal),
+    recheck(signal) {
+      const check = reader.recheck(signal)
+      return check && observe(check, signal)
+    },
+  })
+}
 
 // Joining an active request bypasses the token callback. Recheck an expired binding first.
 export function recheckAccess(provider: RequestProvider, signal: AbortSignal) {
@@ -22,7 +46,8 @@ export function statusProvider(provider: RequestProvider) {
   return readers.get(provider) ?? provider
 }
 
-function unauthorized() {
+function unauthorized(retryAt?: number) {
+  if (retryAt && retryAt > Date.now()) return new RecoveryLimited(retryAt)
   return new ForgeApiError('Could not verify the GitHub CLI account.', 401, '')
 }
 
@@ -35,12 +60,26 @@ export function isCredentialRejected(error: unknown) {
 class RecoveryLimited extends ForgeApiError {
   readonly retryAt: number
   constructor(retryAt: number) {
-    super('CLI recovery rate limited.', 401, '')
+    super('GitHub account recovery rate limited.', 401, '')
     this.retryAt = retryAt
   }
 }
 
 class MissingCliLogin extends ForgeApiError {}
+
+// A lazy CLI renewal can be the only request made during a GraphQL read.
+export class VerificationLimit extends RateLimitedError {
+  constructor(until: number) {
+    super('GitHub verification rate limit reached.', 429, '', { resetAt: new Date(until) })
+  }
+}
+
+interface AccountSession {
+  retryAt(resource: 'core' | 'graphql'): number
+  limited(until: number): Promise<void>
+  rejected(): Promise<void>
+  rotated(): void
+}
 
 // Expose only the recovery action and deadline. Never return response bodies or CLI output.
 export function verificationFailure(error: unknown) {
@@ -99,6 +138,7 @@ async function cliToken(
 interface Account {
   id: number
   login: string
+  restRetryAt?: number
   name?: string
   avatarUrl?: string
   scopes: string | undefined
@@ -107,6 +147,12 @@ interface Account {
 interface Credential {
   token: string
   expires: number
+}
+
+function checkBinding(previous: Account, next: Account, rotated = false) {
+  if (previous.id !== next.id) throw unauthorized()
+  if (previous.scopes !== next.scopes || (!next.scopes && rotated))
+    throw unauthorized(next.restRetryAt)
 }
 
 // forges normally sleeps and replays short Retry-After responses. Records
@@ -146,7 +192,6 @@ export async function withRecordsLimits<T>(request: () => Promise<T>): Promise<T
 async function verify(
   baseUrl: string,
   token: string,
-  user?: string,
   desktop = true,
   signal?: AbortSignal,
 ): Promise<Account> {
@@ -164,7 +209,7 @@ async function verify(
         : undefined,
     })
   // Keep the REST budget of a lazy identity check separate from the status query.
-  const { data, headers } =
+  const { data, headers, rateLimit } =
     desktop || budget.getStore() ? await withRecordsLimits(request) : await request()
   if (!data || typeof data !== 'object' || !('id' in data) || !('login' in data))
     throw unauthorized()
@@ -174,8 +219,7 @@ async function verify(
     !Number.isSafeInteger(id) ||
     id < 1 ||
     typeof login !== 'string' ||
-    !validLogin(login) ||
-    (user && login.toLowerCase() !== user.toLowerCase())
+    !validLogin(login)
   )
     throw unauthorized()
   const scopes = headers
@@ -193,7 +237,8 @@ async function verify(
     'avatar_url' in data && typeof data.avatar_url === 'string' && data.avatar_url.length <= 2048
       ? data.avatar_url
       : undefined
-  return { id, login, scopes, name, avatarUrl }
+  const restRetryAt = rateLimit?.remaining === 0 ? rateLimit.resetAt?.getTime() : undefined
+  return { id, login, scopes, name, avatarUrl, restRetryAt }
 }
 
 function validLogin(user: string) {
@@ -209,20 +254,24 @@ export function gh({
   return cliClient(instance, user, 'standalone').provider
 }
 
+type VerificationContext = () => { id?: number; retryAt?: number; cancelled?: boolean }
+
 /** Verify the selected GitHub.com login before returning a client pinned to that identity. */
 export async function verifyCliAccount(
   login: string,
   restoring = false,
   signal?: AbortSignal,
+  context?: VerificationContext,
 ): Promise<
   Account & {
     provider: GitHubProvider
     isPaused: () => boolean
     recheck: (signal?: AbortSignal) => Promise<void>
+    bindSession?: (session: AccountSession) => void
   }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, 'desktop', restoring).verifyAccount(signal)
+  return cliClient('github.com', login, 'desktop', restoring, context).verifyAccount(signal)
 }
 
 function cliClient(
@@ -230,6 +279,7 @@ function cliClient(
   user: string | undefined,
   mode: 'desktop' | 'standalone',
   restoring = false,
+  context?: VerificationContext,
 ) {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
@@ -237,8 +287,21 @@ function cliClient(
   let pending: Promise<Credential> | undefined
   let paused = false
   let rejected: Credential | undefined
+  let verifyAfter = 0
+  let session: AccountSession | undefined
 
+  function checkRestLimit() {
+    const verification = session ? undefined : context?.()
+    if (verification?.cancelled) throw new Error('GitHub sign-in cancelled.')
+    const until = Math.max(verifyAfter, session?.retryAt('core') ?? verification?.retryAt ?? 0)
+    if (until > Date.now()) {
+      // A rejected CLI token must be paused even if we cannot probe its replacement.
+      if (rejected) throw new RecoveryLimited(until)
+      throw new VerificationLimit(until)
+    }
+  }
   async function resolve(signal?: AbortSignal) {
+    checkRestLimit()
     const login = account?.login ?? user
     const env =
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
@@ -247,7 +310,8 @@ function cliClient(
     if (rejected?.token === token) throw unauthorized()
     let next: Account
     try {
-      next = await verify(baseUrl, token, login, mode === 'desktop', signal)
+      checkRestLimit()
+      next = await verify(baseUrl, token, mode === 'desktop', signal)
     } catch (error) {
       // Only a real 401 on the bound login can spend the single recovery attempt.
       if (
@@ -262,7 +326,8 @@ function cliClient(
         const replacement = await cliToken(host, login, env, true)
         if (token === replacement) throw error
         token = replacement
-        next = await verify(baseUrl, token, login, true, signal)
+        checkRestLimit()
+        next = await verify(baseUrl, token, true, signal)
       } catch (failure) {
         signal?.throwIfAborted()
         const reason = verificationFailure(failure)
@@ -270,14 +335,19 @@ function cliClient(
         throw unauthorized()
       }
     }
+    // A rename invalidates the selected CLI login. Only the same user keeps the deadline.
+    if (login && next.login.toLowerCase() !== login.toLowerCase()) {
+      const id = account?.id ?? context?.().id
+      throw unauthorized(next.id === id ? next.restRetryAt : undefined)
+    }
+    if (account) checkBinding(account, next, cached?.token !== token)
+    if (mode === 'desktop' && next.restRetryAt && next.restRetryAt > Date.now()) {
+      verifyAfter = next.restRetryAt
+      await session?.limited(verifyAfter)
+    }
+    // Another request can reject this token while the desktop saves the deadline.
     if (paused || rejected?.token === token) throw unauthorized()
-    if (
-      account &&
-      (account.id !== next.id ||
-        account.scopes !== next.scopes ||
-        (!next.scopes && cached?.token !== token))
-    )
-      throw unauthorized()
+    if (account && cached?.token !== token) session?.rotated()
     account = next
     if (cached?.token !== token) cached = { token, expires: 0 }
     cached.expires = Date.now() + 120_000
@@ -290,12 +360,21 @@ function cliClient(
     if (pending) return pending
     if (cached && Date.now() < cached.expires) return cached
     pending = resolve(signal)
-      .catch((error) => {
-        // A desktop binding needs explicit recovery after a rejected token fails to renew.
+      .catch(async (error) => {
+        const failure = verificationFailure(error)
+        if (mode === 'desktop' && 'retryAt' in failure && failure.retryAt) {
+          verifyAfter = failure.retryAt
+          await session?.limited(verifyAfter)
+        }
+        // Check after saving on both paths. A concurrent 401 takes precedence over a limit.
         if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
           paused = true
           rejected = undefined
           cached = undefined
+        }
+        if (mode === 'desktop' && failure.status === 'rate-limited') {
+          if (paused) throw new RecoveryLimited(verifyAfter)
+          throw new VerificationLimit(verifyAfter)
         }
         throw error
       })
@@ -323,7 +402,7 @@ function cliClient(
     },
   })
   const credentials = new WeakMap<AbortSignal, Credential>()
-  readers.set(forge, {
+  const reader: Reader = {
     instance: forge.instance,
     recheck(signal) {
       const pinned = credentials.get(signal)
@@ -335,6 +414,15 @@ function cliClient(
       for (let attempt = 0; ; attempt++) {
         const credential = await acquire()
         options?.signal?.throwIfAborted()
+        // Either budget can change while this request waits for the CLI.
+        if (method === 'GET') checkRestLimit()
+        else {
+          const until = session?.retryAt('graphql') ?? 0
+          if (until > Date.now())
+            throw new RateLimitedError('GitHub rate limit reached.', 429, '', {
+              resetAt: new Date(until),
+            })
+        }
         if (credential.token === denied) throw unauthorized()
         if (options?.signal) credentials.set(options.signal, credential)
         let response
@@ -345,10 +433,12 @@ function cliClient(
           denied = credential.token
           if (credential === cached) {
             cached = undefined
-            if (attempt) paused = true
+            if (attempt || (mode === 'desktop' && options?.signal?.aborted && !pending))
+              paused = true
             else rejected = credential
           }
           if (attempt || paused) throw unauthorized()
+          if (options?.signal?.aborted && pending) await pending
           options?.signal?.throwIfAborted()
           continue
         }
@@ -357,7 +447,8 @@ function cliClient(
         return response
       }
     },
-  })
+  }
+  registerReader(forge, reader, () => (paused ? session?.rejected() : undefined))
   return {
     provider: forge,
     async verifyAccount(signal?: AbortSignal) {
@@ -366,6 +457,9 @@ function cliClient(
       const result = {
         ...account,
         provider: forge,
+        bindSession(next: AccountSession) {
+          session = next
+        },
         isPaused: () => paused,
         async recheck(signal?: AbortSignal) {
           if (cached) cached.expires = 0
@@ -391,7 +485,8 @@ export async function verifyTokenAccount(token: string) {
     auth: { type: 'token', token },
   })
   let paused = false
-  readers.set(provider, {
+  let session: AccountSession | undefined
+  const reader: Reader = {
     instance: provider.instance,
     // A personal token cannot rotate within this provider.
     recheck() {
@@ -409,15 +504,19 @@ export async function verifyTokenAccount(token: string) {
         throw error
       }
     },
-  })
+  }
+  registerReader(provider, reader, () => (paused ? session?.rejected() : undefined))
   const result = {
     ...identity,
     provider,
+    bindSession(next: AccountSession) {
+      session = next
+    },
     isPaused: () => paused,
     async recheck() {
       if (paused) throw unauthorized()
       const next = await verify(baseUrl, token)
-      if (next.id !== identity.id || next.scopes !== identity.scopes) throw unauthorized()
+      checkBinding(identity, next)
       Object.assign(result, next)
     },
   }
