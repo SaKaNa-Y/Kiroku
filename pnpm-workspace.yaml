@@ -43,7 +43,7 @@ catalogs:
     unified: 11.0.5
   testing:
     '@vitest/coverage-v8': 5.1.2
-    playwright-core: 1.66.1
+    playwright: 1.66.1
     vitest: 5.1.2
   tools:
     '@x18n/cli': 0.3.1
