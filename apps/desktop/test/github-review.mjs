@@ -56,6 +56,7 @@ export async function prepareReview(context) {
             originalLine: 41,
             originalStartLine: null,
             diffSide: 'RIGHT',
+            startDiffSide: null,
             isResolved: false,
             isOutdated: false,
             viewerCanReply: true,
@@ -77,6 +78,22 @@ export async function prepareReview(context) {
         ],
       },
     })
+    globalThis.addPendingThread = (note, side) => {
+      const thread = pr.reviewThreads.nodes[0]
+      pr.reviewThreads.totalCount++
+      pr.reviewThreads.nodes.push({
+        ...thread,
+        id: 'thread-' + note.id,
+        diffSide: side,
+        startDiffSide: note.startLine ? side : null,
+        line: note.line,
+        startLine: note.startLine,
+        comments: {
+          totalCount: 1,
+          nodes: [{ ...thread.comments.nodes[0], id: note.id, state: 'PENDING', body: note.body }],
+        },
+      })
+    }
     globalThis.fetch = async (url, init) => {
       const path = String(url)
       const { query, variables } = init?.body ? JSON.parse(init.body) : {}
@@ -128,6 +145,7 @@ export async function prepareReview(context) {
         ) {
           const line = {
             id: 'new-thread',
+            subjectType: 'LINE',
             path: input.path,
             line: input.line,
             startLine: input.startLine ?? null,
@@ -135,11 +153,14 @@ export async function prepareReview(context) {
             body: input.body,
           }
           pending.comments.nodes.push(line)
+          globalThis.addPendingThread(line, input.side)
           pending.comments.totalCount++
           return Response.json({
             data: {
               result: {
                 thread: {
+                  diffSide: input.side,
+                  startDiffSide: input.startSide ?? null,
                   comments: {
                     nodes: [
                       {
@@ -303,9 +324,10 @@ export function registerReview(fixture) {
                 nodes: [
                   {
                     id: 'prior-1',
+                    subjectType: 'LINE',
                     path: 'src/route.ts',
                     body: 'Check the platform.',
-                    line: 40,
+                    line: 41,
                     startLine: null,
                     outdated: false,
                   },
@@ -314,6 +336,7 @@ export function registerReview(fixture) {
             },
           ],
         }
+        globalThis.addPendingThread(pr.pending.nodes[0].comments.nodes[0], 'LEFT')
       })
       await button('Save selected comments to GitHub').click()
       await page.getByText(/pending review changed/).waitFor()
@@ -334,6 +357,8 @@ export function registerReview(fixture) {
       await button('Preview review').click()
       const confirmation = page.locator('.rv-confirm')
       await confirmation.getByText('Check the platform.').waitFor()
+      await confirmation.getByText('src/route.ts · Old 41', { exact: true }).waitFor()
+      await confirmation.getByText('src/route.ts · New 42', { exact: true }).waitFor()
       await confirmation.getByText(body).waitFor()
       await button('Submit comment review').click()
       await page.getByText('GitHub confirmed the action.').waitFor()

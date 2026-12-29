@@ -42,6 +42,8 @@
     "missing": "Refresh to find this discussion.",
     "needsBody": "Add a summary before submitting.",
     "new": "New",
+    "fileNote": "Whole file",
+    "unverifiedLine": "Line position unverified",
     "noNewline": "No newline at end of file",
     "newLine": "Comment on new line {{line}}",
     "noCompare": "GitHub could not verify the comparison. Showing the pull request.",

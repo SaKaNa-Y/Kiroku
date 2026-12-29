@@ -117,6 +117,9 @@ interface PendingReview {
     line: number | null
     startLine: number | null
     outdated: boolean
+    subjectType: 'LINE' | 'FILE'
+    diffSide?: Side
+    startDiffSide?: Side
   }[]
 }
 export interface ReviewRemote extends Revision {

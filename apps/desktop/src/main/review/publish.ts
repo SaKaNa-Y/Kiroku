@@ -189,11 +189,13 @@ async function send(
     const result = await mutate(
       'addPullRequestReviewThread',
       { pullRequestReviewId: remote.pending.id, ...anchor(line) },
-      'thread{comments(first:1){nodes{id body viewerDidAuthor state pullRequestReview{id} path line startLine outdated}}}',
+      'thread{diffSide startDiffSide comments(first:1){nodes{id body viewerDidAuthor state pullRequestReview{id} path line startLine outdated subjectType}}}',
     )
     const receipt = z
       .object({
         thread: z.object({
+          diffSide: z.literal(line.side),
+          startDiffSide: z.nullable(z.literal(line.side)),
           comments: z.object({
             nodes: z
               .array(
@@ -204,6 +206,7 @@ async function send(
                   line: z.literal(line.line),
                   startLine: z.nullable(z.int()),
                   outdated: z.literal(false),
+                  subjectType: z.literal('LINE'),
                 }),
               )
               .check(z.length(1)),
@@ -214,7 +217,19 @@ async function send(
     const { id, body, path, startLine } = receipt.thread.comments.nodes[0]
     if (body !== line.body || startLine !== (line.start === line.line ? null : line.start))
       throw new ReviewError('uncertain')
-    return { id, body, path, line: line.line, startLine, outdated: false }
+    const { diffSide, startDiffSide } = receipt.thread
+    if (startLine && !startDiffSide) throw new ReviewError('uncertain')
+    return {
+      id,
+      body,
+      path,
+      line: line.line,
+      startLine,
+      outdated: false,
+      subjectType: 'LINE' as const,
+      diffSide,
+      ...(startLine && startDiffSide ? { startDiffSide } : {}),
+    }
   }
   const event = action.kind === 'submit' ? action.verdict : undefined
   const message = local.summary?.body

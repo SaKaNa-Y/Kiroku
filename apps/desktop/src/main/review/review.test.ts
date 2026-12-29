@@ -28,6 +28,7 @@ const file = {
 }
 const pendingComment = {
   id: 'P1',
+  subjectType: 'LINE' as const,
   path: file.filename,
   body: 'Prior note',
   line: 40,
@@ -50,10 +51,11 @@ function reviewFixture() {
     id: 'T1',
     path: file.filename,
     line: 41,
-    startLine: null,
+    startLine: null as number | null,
     originalLine: 41,
     originalStartLine: null,
     diffSide: 'RIGHT',
+    startDiffSide: null as string | null,
     isResolved: false,
     isOutdated: false,
     viewerCanReply: true,
@@ -113,6 +115,30 @@ function reviewFixture() {
   const viewer = { databaseId: 72, login: 'mika' }
   const repo = { nameWithOwner: open.repo, viewerPermission: 'READ', pullRequest: pr }
   return { pr, thread, viewer, repo, pending }
+}
+
+function pendingThread(
+  pr: ReturnType<typeof reviewFixture>['pr'],
+  note: typeof pendingComment,
+  side = 'RIGHT',
+) {
+  const first = pr.reviewThreads.nodes[0]
+  const thread = {
+    ...first,
+    id: 'thread-' + note.id,
+    path: note.path,
+    line: note.line,
+    startLine: note.startLine,
+    diffSide: side,
+    startDiffSide: note.startLine ? side : null,
+    comments: {
+      totalCount: 1,
+      nodes: [{ ...first.comments.nodes[0], id: note.id, state: 'PENDING', body: note.body }],
+    },
+  }
+  pr.reviewThreads.nodes.push(thread)
+  pr.reviewThreads.totalCount++
+  return thread
 }
 
 async function fixture() {
@@ -333,9 +359,43 @@ it.each(['identity', 'head', 'base', 'target', 'lifetime', 'permission', 'thread
   },
 )
 
+it('matches pending notes to their old and new sides by id before filtering unpublished threads', async () => {
+  const { pr, pending, load, preview, write } = await fixture()
+  pr.pending = { totalCount: 1, nodes: [pending] }
+  const old = { ...pendingComment, id: 'left', line: 41 }
+  const current = { ...old, id: 'right' }
+  pending.comments = { totalCount: 2, nodes: [old, current] }
+  pendingThread(pr, current)
+  const first = pendingThread(pr, old, 'LEFT')
+  const view = await load()
+  expect(view.pending?.comments.map((c) => c.diffSide)).toEqual(['LEFT', 'RIGHT'])
+  expect(view.threads.map((t) => t.id)).toEqual(['T1'])
+  const confirm = await preview(view, { kind: 'submit', verdict: 'COMMENT', selected: [] })
+  first.diffSide = 'RIGHT'
+  expect(await confirm()).toMatchObject({ kind: 'error', reason: 'stale' })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('does not publish a line comment when its pending thread is unavailable', async () => {
+  const { pr, pending, load, run, write } = await fixture()
+  pr.pending = { totalCount: 1, nodes: [pending] }
+  const view = await load()
+  expect(view.partial).toBe(true)
+  expect(
+    await run({
+      kind: 'preview',
+      snapshot: view.snapshot,
+      generation: view.generation,
+      action: { kind: 'submit', verdict: 'COMMENT', selected: [] },
+    }),
+  ).toMatchObject({ kind: 'error', reason: 'incomplete' })
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('rechecks the complete pending review and never silently combines it with the local selection', async () => {
   const { pr, pending, preview, load, save, write, run } = await fixture()
   pr.pending = { totalCount: 1, nodes: [pending] }
+  pendingThread(pr, pending.comments.nodes[0])
   const line = draft()
   const view = await save(await load(), { lines: [line] })
   const action = { kind: 'submit', verdict: 'APPROVE', selected: [] } as const
@@ -379,12 +439,14 @@ it('rechecks the complete pending review and never silently combines it with the
 it('persists each successful append before a later one fails and never submits implicitly', async () => {
   const { pr, pending, load, save, preview, write } = await fixture()
   pr.pending = { totalCount: 1, nodes: [pending] }
+  pendingThread(pr, pending.comments.nodes[0])
   const first = draft(),
     second = draft(41)
   const view = await save(await load(), { lines: [first, second] })
   const confirm = await preview(view, { kind: 'pending', selected: [first.id, second.id] })
   const added = {
     id: 'P2',
+    subjectType: 'LINE' as const,
     body: first.body,
     path: first.path,
     line: first.line,
@@ -395,10 +457,13 @@ it('persists each successful append before a later one fails and never submits i
     .mockImplementationOnce(async () => {
       pending.comments.totalCount++
       pending.comments.nodes.push(added)
+      pendingThread(pr, added)
       return {
         data: {
           result: {
             thread: {
+              diffSide: 'RIGHT',
+              startDiffSide: 'RIGHT',
               comments: {
                 nodes: [
                   {

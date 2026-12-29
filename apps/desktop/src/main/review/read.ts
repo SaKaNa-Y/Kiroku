@@ -68,9 +68,9 @@ const query =
   'changes:timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,BASE_REF_FORCE_PUSHED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]){ nodes {' +
   '...on BaseRefChangedEvent {createdAt} ...on BaseRefForcePushedEvent {createdAt} ...on HeadRefForcePushedEvent {createdAt} } } ' +
   'pending:reviews(first:2,author:$author,states:[PENDING]) { totalCount nodes { id state body viewerDidAuthor commit { oid } ' +
-  'comments(first:100){ totalCount nodes { id body path line startLine outdated } } } } ' +
+  'comments(first:100){ totalCount nodes { id body path line startLine outdated subjectType } } } } ' +
   'reviewThreads(first:20,after:$after){ totalCount pageInfo { hasNextPage endCursor } ' +
-  'nodes { id path line startLine originalLine originalStartLine diffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve ' +
+  'nodes { id path line startLine originalLine originalStartLine diffSide startDiffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve ' +
   'comments(first:100){ totalCount nodes { id author { login } state body diffHunk originalCommit { oid } } } } } } } }'
 
 const metadata =
@@ -94,7 +94,15 @@ const pending = connection(
     viewerDidAuthor: flag,
     commit,
     comments: connection(
-      z.object({ id, body: text, path: text, line, startLine: line, outdated: flag }),
+      z.object({
+        id,
+        body: text,
+        path: text,
+        line,
+        startLine: line,
+        outdated: flag,
+        subjectType: z.enum(['LINE', 'FILE']),
+      }),
     ),
   }),
 )
@@ -106,6 +114,7 @@ const thread = z.object({
   originalLine: line,
   originalStartLine: line,
   diffSide: z.enum(['LEFT', 'RIGHT']),
+  startDiffSide: z.nullable(z.enum(['LEFT', 'RIGHT'])),
   isResolved: flag,
   isOutdated: flag,
   viewerCanReply: flag,
@@ -267,6 +276,7 @@ export async function readRemote(
   const seen = new Set<string>()
   let read: RemoteRead | undefined
   const threads: Discussion[] = []
+  const pendingThreads = new Map<string, z.infer<typeof thread>>()
   let partialThreads = false
   let count: number | undefined
   for (let i = 0; i < 25; i++) {
@@ -282,6 +292,11 @@ export async function readRemote(
       if (seen.has(row.id)) throw new ReviewError('stale')
       seen.add(row.id)
       const { comments, ...details } = row
+      for (const comment of comments.nodes) {
+        if (comment.state !== 'PENDING') continue
+        if (pendingThreads.has(comment.id)) throw new ReviewError('stale')
+        pendingThreads.set(comment.id, row)
+      }
       const published = comments.nodes.filter((comment) => comment.state === 'SUBMITTED')
       if (comments.totalCount !== comments.nodes.length || comments.totalCount === 0)
         partialThreads = true
@@ -300,6 +315,25 @@ export async function readRemote(
     }
     if (!pageInfo.hasNextPage || !pageInfo.endCursor || pageInfo.endCursor === cursor || i === 24) {
       read.remote.partial ||= partialThreads || seen.size !== totalCount || pageInfo.hasNextPage
+      // GitHub exposes the side on the thread, including threads with no
+      // published comments. A path and line alone cannot distinguish a replacement.
+      for (const note of read.remote.pending?.comments ?? []) {
+        if (note.subjectType === 'FILE') continue
+        const owner = pendingThreads.get(note.id)
+        if (
+          !owner ||
+          owner.path !== note.path ||
+          owner.line !== note.line ||
+          !note.line ||
+          owner.startLine !== note.startLine ||
+          (note.startLine && !owner.startDiffSide)
+        ) {
+          read.remote.partial = true
+          continue
+        }
+        note.diffSide = owner.diffSide
+        if (note.startLine && owner.startDiffSide) note.startDiffSide = owner.startDiffSide
+      }
       read.remote.threads = threads
       return read
     }
