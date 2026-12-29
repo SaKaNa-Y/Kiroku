@@ -22,6 +22,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   const [list, setList] = useState<WorkList>()
   const [thread, setThread] = useState<Reader>()
   const [recent, setRecent] = useState<WorkItem[]>([])
+  const [waits, setWaits] = useState(() => new Map<string, string>())
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
   const sequence = useRef(0)
@@ -46,6 +47,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       if (ended !== version) return
       invalidate()
       setOpen(false)
+      setWaits(new Map())
       setList(undefined)
       setThread(undefined)
       setRecent([])
@@ -126,6 +128,16 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }
   }
 
+  function toggleWait() {
+    if (!thread || thread.item.state !== 'OPEN') return
+    const { id, updatedAt } = thread.item
+    setWaits((previous) => {
+      const next = new Map(previous)
+      if (!next.delete(id)) next.set(id, updatedAt)
+      return next
+    })
+  }
+
   function closeReader() {
     invalidate()
     setPending(undefined)
@@ -159,6 +171,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
 
   return {
     open,
+    waits,
+    toggleWait,
     offline,
     toggle,
     destination,

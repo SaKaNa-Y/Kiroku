@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next'
 import type { WorkItem, WorkRole } from '@kiroku/github-sync/work'
 import type { Account } from '../../shared/accounts'
 import { useGitHub } from './GitHubProvider'
-import { filterWork, type WorkRow } from './github-work'
+import { filterWork } from './github-work'
+import { groupWork, type ClassifiedRow } from './github-work-status'
+import { useWorkLabels, WorkDetails } from './GitHubWorkStatus'
 import { useGitHubWork } from './useGitHubWork'
 import './github-work.css'
 
@@ -128,33 +130,52 @@ function Lifecycle({ item }: { item: WorkItem }) {
   )
 }
 
-function Rows({ rows, session }: { rows: WorkRow[]; session: Session }) {
+function Rows({
+  rows,
+  session,
+  title,
+}: {
+  rows: ClassifiedRow[]
+  session: Session
+  title: string
+}) {
   const labels = useRoleLabels()
+  const statuses = useWorkLabels()
+  if (!rows.length) return null
   return (
-    <div className="work-rows">
-      {rows.map(({ item, roles }) => (
-        <button
-          key={item.id}
-          className="work-row"
-          aria-current={session.thread?.item.id === item.id}
-          onClick={() => void session.load({ kind: 'read', target: item.url })}
-        >
-          <span
-            aria-hidden
-            className={item.pull ? 'icon i-lucide-git-pull-request' : 'icon i-lucide-circle-dot'}
-          />
-          <span className="work-summary">
-            <strong>{item.title}</strong>
-            <small>
-              {item.repo} #{item.number} · {roles.map((role) => labels[role]).join(' · ')}
-            </small>
-          </span>
-          <span className="work-label">
-            <Lifecycle item={item} />
-          </span>
-        </button>
-      ))}
-    </div>
+    <section className="work-group" aria-label={title}>
+      <h2>
+        {title} <small>{rows.length}</small>
+      </h2>
+      <div className="work-rows">
+        {rows.map(({ item, roles, status }) => (
+          <button
+            key={item.id}
+            className="work-row"
+            aria-current={session.thread?.item.id === item.id}
+            onClick={() => void session.load({ kind: 'read', target: item.url })}
+          >
+            <span
+              aria-hidden
+              className={item.pull ? 'icon i-lucide-git-pull-request' : 'icon i-lucide-circle-dot'}
+            />
+            <span className="work-summary">
+              <strong>{item.title}</strong>
+              <small>
+                {item.repo} #{item.number} · {roles.map((role) => labels[role]).join(' · ')}
+              </small>
+            </span>
+            <span className="work-label" data-status={status}>
+              {statuses[status]}
+              {status !== 'failed' &&
+                (item.pull?.checks === 'FAILURE' || item.pull?.checks === 'ERROR') && (
+                  <span data-status="failed"> · {statuses.failed}</span>
+                )}
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
   )
 }
 
@@ -169,6 +190,7 @@ function Overview({ session }: { session: Session }) {
   const repositories = [...new Set(loaded.map((row) => row.item.repo))].sort()
   const repo = repositories.includes(selectedRepo) ? selectedRepo : ''
   const rows = filterWork(loaded, role, repo, query)
+  const grouped = groupWork(rows, session.waits)
   const scopes = role === 'all' ? roles : [role]
   return (
     <section className="work-list" aria-label={t('work.title')}>
@@ -223,7 +245,9 @@ function Overview({ session }: { session: Session }) {
         {list && !rows.length && (
           <p className="work-empty">{loaded.length ? t('work.noMatch') : t('work.empty')}</p>
         )}
-        <Rows rows={rows} session={session} />
+        <Rows rows={grouped.mine} session={session} title={t('workState.mine')} />
+        <Rows rows={grouped.waiting} session={session} title={t('workState.waiting')} />
+        <Rows rows={grouped.other} session={session} title={t('workState.other')} />
         <div className="work-pages">
           {scopes.map((key) => {
             const cursor = list?.next[key]
@@ -255,6 +279,7 @@ function Reader({ session }: { session: Session }) {
   }, [thread])
   if (!thread) return null
   const { item } = thread
+  const roles = session.list?.rows.find((row) => row.item.id === item.id)?.roles ?? []
   const stamp = (when: string) =>
     new Date(when).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
   return (
@@ -280,6 +305,11 @@ function Reader({ session }: { session: Session }) {
           {item.author && '@' + item.author + ' · '}
           {t('work.updated', { date: stamp(item.updatedAt) })}
         </small>
+        <WorkDetails
+          row={{ item, roles }}
+          since={session.waits.get(item.id)}
+          toggleWait={session.toggleWait}
+        />
         <p>{thread.body || t('work.noBody')}</p>
         <h3>{t('work.comments')}</h3>
         {thread.partial && <small>{t('work.preview')}</small>}

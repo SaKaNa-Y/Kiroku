@@ -1,0 +1,116 @@
+.github-work {
+  --work-failure: light-dark(#ac3729, #ff9889);
+  --work-success: light-dark(#176f44, #73d79f);
+}
+.work-group {
+  margin-top: 20px;
+}
+.work-group h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 14px;
+  padding: 0 0 7px;
+  letter-spacing: -0.01em;
+}
+.work-group h2 small {
+  font-variant-numeric: tabular-nums;
+}
+.work-label {
+  line-height: 1.45;
+  text-align: right;
+  max-width: 40%;
+}
+.github-work
+  :is(
+    [data-status='changes'],
+    [data-status='failed'],
+    [data-status='conflicts'],
+    [data-checks='FAILURE'],
+    [data-checks='ERROR']
+  ) {
+  color: var(--work-failure);
+}
+.github-work :is([data-status='ready'], [data-checks='SUCCESS']) {
+  color: var(--work-success);
+}
+.github-work .work-group .work-row {
+  padding: 7px 9px;
+}
+.work-group .work-summary {
+  gap: 2px;
+}
+.work-details {
+  margin: 19px 0;
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+  line-height: 1.5;
+}
+.work-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.work-action strong {
+  font-weight: 600;
+}
+.work-action button {
+  font-size: 12px;
+  padding: 4px 7px;
+  gap: 5px;
+  border: 1px solid var(--line);
+}
+.work-action .icon {
+  width: 14px;
+  height: 14px;
+}
+.work-article .work-details p {
+  margin: 5px 0 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.work-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+.work-facts dt {
+  color: var(--sub);
+  font-size: 12px;
+  text-wrap: balance;
+}
+.work-facts code {
+  font-size: 11px;
+  user-select: text;
+}
+.work-facts dd {
+  margin: 2px 0 0;
+}
+.work-facts dd + dd {
+  font-size: 12px;
+  color: var(--sub);
+}
+@container (width < 570px) {
+  .work-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width < 540px) {
+  .work-label {
+    max-width: none;
+    text-align: left;
+  }
+  .work-group h2 {
+    font-size: 13px;
+  }
+  .github-work .work-group .work-row {
+    gap: 3px 7px;
+  }
+  .work-group {
+    margin-top: 14px;
+  }
+}

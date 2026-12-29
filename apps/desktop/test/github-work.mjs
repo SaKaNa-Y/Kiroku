@@ -163,6 +163,80 @@ esac
 
 export function registerWork(fixture) {
   test(
+    'groups open work by the next action and explains changes without writing to GitHub',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const row = (number) => work.locator('.work-row').filter({ hasText: '#' + number })
+      const button = (name) => work.getByRole('button', { name, exact: true })
+      const details = work.locator('.work-details')
+      const requests = () => app.evaluate(() => globalThis.lookups.length)
+      const groups = () => work.locator('.work-group h2').allTextContents()
+      await page.locator('.work-entry').click()
+      await row(104).waitFor()
+      assert.deepEqual(await groups(), ['My turn 3', 'Waiting on others 2', 'Other work 2'])
+      assert.equal(await row(104).count(), 1)
+      assert.match(await row(104).innerText(), /Changes requested · Checks failed/)
+      assert.match(await row(37).innerText(), /Draft/)
+      assert.match(await row(42).innerText(), /Waiting for a maintainer/)
+      await row(104).click()
+      await details.getByText('Failed', { exact: true }).waitFor()
+      assert.equal(await details.locator('code').innerText(), 'aaaaaaa')
+      assert.equal(await button('Wait for a reply').count(), 0)
+      await row(58).click()
+      await button('Wait for a reply').waitFor()
+      const reads = await requests()
+      const stored = await page.evaluate(() => JSON.stringify(localStorage))
+      await button('Wait for a reply').click()
+      await row(58).filter({ hasText: 'Waiting for a reply' }).waitFor()
+      assert.deepEqual(await groups(), ['My turn 3', 'Waiting on others 3', 'Other work 1'])
+      assert.equal(await requests(), reads)
+      assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), stored)
+      await page.keyboard.press('Escape')
+      await work.waitFor({ state: 'hidden' })
+      await page.locator('.work-entry').click()
+      await row(58).filter({ hasText: 'Waiting for a reply' }).waitFor()
+      await app.evaluate(() => {
+        const [change, waiting, external] = globalThis.workNodes
+        waiting.updatedAt = '2026-06-04T10:20:00Z'
+        external.repository.viewerPermission = 'WRITE'
+        Object.assign(change, {
+          reviewDecision: 'APPROVED',
+          mergeStateStatus: 'CLEAN',
+          headRefOid: 'b'.repeat(40),
+        })
+        change.commits.nodes[0].commit.statusCheckRollup.state = 'SUCCESS'
+      })
+      await button('Refresh overview').click()
+      await row(58).filter({ hasText: 'New activity' }).waitFor()
+      assert.match(await row(104).innerText(), /Merge status unknown/)
+      assert.match(await row(42).innerText(), /Ready to merge/)
+      await row(58).click()
+      await details.getByText(/a label change or a comment/).waitFor()
+      await button('Clear wait').click()
+      await row(58).filter({ hasText: 'Merge blocked' }).waitFor()
+      await app.evaluate(() => {
+        const change = globalThis.workNodes[0]
+        change.commits.nodes[0].commit.oid = change.headRefOid
+      })
+      await row(104).click()
+      await details.getByText('Ready to merge', { exact: true }).waitFor()
+      assert.equal(await details.locator('code').innerText(), 'bbbbbbb')
+      assert.match(await details.innerText(), /Confirm the final merge conditions on GitHub/)
+      assert.equal(await work.getByRole('button', { name: 'Merge', exact: true }).count(), 0)
+      await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'zh-Hans' }))
+      await details.getByText('可以合并', { exact: true }).waitFor()
+      await button('待我审查').click()
+      assert.deepEqual(await groups(), ['我来处理 1'])
+      assert.match(await row(81).innerText(), /待我审查/)
+      assert.deepEqual(await app.evaluate(() => globalThis.opened), [])
+    },
+  )
+
+  test(
     'locks an open conversation on CLI rotation even when the login and scopes match',
     { timeout: 30000 },
     async (t) => {

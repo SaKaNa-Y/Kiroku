@@ -28,7 +28,11 @@ Connect a GitHub.com account in **Settings** using GitHub CLI or a personal acce
 
 Select a result, paste a GitHub issue or PR link, or enter `owner/repo#123`. Kiroku reads the description and up to ten recent conversation comments. Choose **Open on GitHub** for the full discussion. These reads leave notifications, subscriptions and Records unchanged.
 
-Recent visits last for the session. For a remembered account, Kiroku can reopen the workspace after a restart. It saves the account binding and an optional conversation ID. Choose **Resume conversation** to check access before displaying the content.
+The overview groups each item once under **My turn**, **Waiting on others** or **Other work**. Use the role buttons to narrow the list. Open a PR to see its review decision, checks for the current commit, merge status and your access. **Ready to merge** is a guide. Confirm the final conditions on GitHub.
+
+Choose **Wait for a reply** in a conversation to mark it for this session. After you refresh, a later update appears as **New activity**. It may be a comment or a label change. Choose **Clear wait** to return to the current GitHub status. Review requests and required changes take priority.
+
+Recent visits and wait markers last for the session. For a remembered account, Kiroku can reopen the workspace after a restart. It saves the account binding and an optional conversation ID. Choose **Resume conversation** to check access before displaying the content.
 
 ## Run on macOS
 
