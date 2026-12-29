@@ -297,6 +297,11 @@ it('respects short rate limits even after restart and clears the deadline on rec
   const check = { action: 'recheck', version: work.version } as const
   api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '2' } }))
   expect(await accounts.run(check)).toEqual({ kind: 'unavailable' })
+  expect(await accounts.readWork(work.version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'limited',
+  })
+  expect(api).toHaveBeenCalledTimes(2)
   const restart = new Accounts(dir)
   expect(await restart.run({ action: 'list' })).toMatchObject({
     accounts: [{ ...work, status: 'rate-limited', retryAt: Date.now() + 2000 }],
@@ -565,6 +570,19 @@ it('defers other destinations on a REST limit without borrowing GraphQL allowanc
     visibility: 'private',
   })
   expect(api).toHaveBeenCalledTimes(3)
+  api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  expect(await accounts.run({ action: 'recheck', version })).toEqual({ kind: 'unavailable' })
+  // A verified PAT does not need another /user read to send the GraphQL query.
+  api.mockResolvedValueOnce(
+    Response.json({
+      data: {
+        viewer: { databaseId: 7 },
+        assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+      },
+    }),
+  )
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  expect(String(api.mock.calls.at(-1)?.[0])).toBe('https://api.github.com/graphql')
 })
 
 it('withdraws an in-flight work page when its account is removed and reconnected', async () => {
@@ -719,4 +737,80 @@ it('shares GitHub limits across work and status reads without blocking REST', as
   api.mockResolvedValueOnce(Response.json({ data: { t0: null } }))
   await accounts.readBatch(version, [target])
   expect(api).toHaveBeenCalledTimes(4)
+})
+
+it('retains a GitHub deadline across a restart and same-account replacement', async () => {
+  const { accounts, dir, verify } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000)
+  const api = vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(
+      async () => new Response(null, { status: 429, headers: { 'retry-after': '90' } }),
+    )
+  onTestFinished(() => {
+    api.mockRestore()
+    clock.mockRestore()
+  })
+  const request = { kind: 'overview' } as const
+  const limited = { kind: 'error', reason: 'limited' }
+  const retryAt = new Date(Date.now() + 90_000)
+  expect(await accounts.readWork(version, request)).toEqual(limited)
+  const restart = new Accounts(dir, verify)
+  const target = 'https://github.com/example/calendar/issues/1'
+  expect(await restart.readStatus(version, target)).toMatchObject({
+    ok: false,
+    error: { code: 'rate_limited', retryAt },
+  })
+  expect(await restart.readWork(version, request)).toEqual(limited)
+  const replacement = await connect(restart, 'work')
+  expect(await restart.readWork(replacement.version, request)).toEqual(limited)
+  expect(api).toHaveBeenCalledOnce()
+  clock.mockReturnValue(retryAt.getTime())
+  expect(await restart.readStatus(replacement.version, target)).toMatchObject({
+    ok: false,
+    error: { code: 'rate_limited' },
+  })
+  expect(await new Accounts(dir, verify).readWork(replacement.version, request)).toEqual(limited)
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it('keeps a session token and its deadline in memory while using a separate REST budget', async () => {
+  const { accounts, file } = await setup()
+  const api = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) =>
+    String(url).endsWith('/user')
+      ? Response.json({ id: 7, login: 'work' })
+      : Response.json({
+          data: {
+            viewer: { databaseId: 7 },
+            rateLimit: { remaining: 0, resetAt: new Date(Date.now() + 120_000).toISOString() },
+            assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+          },
+        }),
+  )
+  onTestFinished(() => {
+    api.mockRestore()
+  })
+  const login = async () => {
+    const preview = await accounts.run({
+      action: 'verify-token',
+      token: 'ghp_fixture',
+      remember: false,
+    })
+    if (preview.kind !== 'preview') throw new Error(preview.kind)
+    const version = preview.next.version
+    expect(await accounts.run({ action: 'confirm', preview: version })).toMatchObject({
+      kind: 'accounts',
+    })
+    return version
+  }
+  const version = await login()
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  const next = await login()
+  expect(await accounts.readWork(next, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'limited',
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
 })

@@ -24,6 +24,7 @@ const binding = z.strictObject({
   info: account,
   ciphertext: z.optional(z.base64()),
   scopes: z.optional(z.string()),
+  graphQLRetryAt: z.optional(z.int().check(z.positive())),
 })
 type Binding = z.infer<typeof binding>
 type Verified = Awaited<ReturnType<typeof verifyCliAccount>>
@@ -73,7 +74,7 @@ export class Accounts {
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly destinationLimits = new WeakMap<Verified, number>()
-  private readonly graphQLLimits = new WeakMap<Verified, { until: number }>()
+  private readonly graphQLLimits = new WeakMap<Binding, { until: number }>()
   private readonly sessionListeners = new Set<(version: string) => void>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
@@ -139,7 +140,13 @@ export class Accounts {
   }
 
   private async persist(rows: Binding[]) {
-    await writeFileAtomic(this.path, JSON.stringify(rows.filter((r) => !r.info.sessionOnly)), {
+    const saved = rows
+      .filter((r) => !r.info.sessionOnly)
+      .map((row) => {
+        const until = this.graphQLCooldown(row).until
+        return { ...row, graphQLRetryAt: until > Date.now() ? until : undefined }
+      })
+    await writeFileAtomic(this.path, JSON.stringify(saved), {
       mode: 0o600,
     })
     this.unsavedDeactivations.clear()
@@ -194,6 +201,9 @@ export class Accounts {
     const id = next.info.id
     const current = this.rows[0]
     if (current && current.info.id !== id) return { kind: 'wrong-account' }
+    // A replacement for the same GitHub.com account inherits only its deadline.
+    const until = current && this.graphQLCooldown(current).until
+    next.graphQLRetryAt = until && until > Date.now() ? until : undefined
     if (current && current.info.sessionOnly !== next.info.sessionOnly) await this.avatars.clear()
     // Switching to session access must still erase a remembered binding.
     if (!next.info.sessionOnly || (current && !current.info.sessionOnly)) await this.persist([next])
@@ -363,10 +373,22 @@ export class Accounts {
     return check
   }
 
-  private graphQLCooldown(client: Verified) {
-    const cooldown = this.graphQLLimits.get(client) ?? { until: 0 }
-    this.graphQLLimits.set(client, cooldown)
+  private graphQLCooldown(row: Binding) {
+    const cooldown = this.graphQLLimits.get(row) ?? { until: row.graphQLRetryAt ?? 0 }
+    this.graphQLLimits.set(row, cooldown)
     return cooldown
+  }
+
+  private async rememberCooldown(row: Binding) {
+    const { until } = this.graphQLCooldown(row)
+    if (row.info.sessionOnly || until <= Date.now() || until <= (row.graphQLRetryAt ?? 0)) return
+    row.graphQLRetryAt = until
+    try {
+      await this.persist(this.rows)
+    } catch {
+      // Keep the in-memory delay and the funded response. Retry on the next save.
+      row.graphQLRetryAt = undefined
+    }
   }
 
   async readWork(version: string, request: WorkRequest): Promise<WorkResult> {
@@ -383,7 +405,7 @@ export class Accounts {
         reason: row.info.status === 'rate-limited' ? 'limited' : 'unavailable',
       }
     if (client.isPaused()) return stale
-    const cooldown = this.graphQLCooldown(client)
+    const cooldown = this.graphQLCooldown(row)
     if (cooldown.until > Date.now()) return { kind: 'error', reason: 'limited' }
     const controller = this.activity.get(id) ?? new AbortController()
     this.activity.set(id, controller)
@@ -402,6 +424,7 @@ export class Accounts {
         await this.pause(row)
         return stale
       }
+      await this.rememberCooldown(row)
       return result
     })
   }
@@ -479,7 +502,7 @@ export class Accounts {
         createGitHubSync({
           provider: client.provider,
           backoffOnLimit: true,
-          graphQLCooldown: this.graphQLCooldown(client),
+          graphQLCooldown: this.graphQLCooldown(row),
           onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
         })
       if (shared) this.readers.set(client, reader)
@@ -507,7 +530,7 @@ export class Accounts {
         const outcome = await this.pause(row)
         if (outcome.kind === 'deactivation-not-saved')
           throw new Error('Account paused only until restart.')
-      }
+      } else await this.rememberCooldown(row)
       return result
     })
   }

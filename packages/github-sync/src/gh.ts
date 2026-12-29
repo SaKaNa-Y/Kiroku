@@ -237,6 +237,7 @@ function cliClient(
   let pending: Promise<Credential> | undefined
   let paused = false
   let rejected: Credential | undefined
+  let verifyAfter = 0
 
   async function resolve(signal?: AbortSignal) {
     const login = account?.login ?? user
@@ -289,8 +290,15 @@ function cliClient(
     if (paused) throw unauthorized()
     if (pending) return pending
     if (cached && Date.now() < cached.expires) return cached
+    const wait = verifyAfter - Date.now()
+    if (wait > 0) reportLimit({ wait })
     pending = resolve(signal)
       .catch((error) => {
+        // An expired CLI credential also needs /user on the next work or status read.
+        if (mode === 'desktop' && error instanceof RateLimitedError) {
+          const failure = verificationFailure(error)
+          if (failure.status === 'rate-limited') verifyAfter = failure.retryAt
+        }
         // A desktop binding needs explicit recovery after a rejected token fails to renew.
         if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
           paused = true
