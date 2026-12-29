@@ -3,34 +3,17 @@ import { useTranslation } from 'react-i18next'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
 import type { Discussion, ReviewData, ReviewFile } from '../../../shared/review'
-import { Conversation } from './Discussion'
+import { Conversation, ThreadLocation, UnavailableReplies } from './Discussion'
 import { Diff, type FocusLine, type Layout } from './Diff'
 import { Confirmation, SubmitPanel, type Verdict } from './Submission'
-import { range, short, useReview, type Status } from './useReview'
+import { range, short, useReview } from './useReview'
+import { ReviewFeedback } from './Feedback'
 import './review.css'
 
 interface Props {
   item: WorkItem
   account: Account
   onFocusChange: (full: boolean) => void
-}
-
-function Message({ status }: { status: Status }) {
-  const { t } = useTranslation()
-  return (
-    {
-      stale: t('prReview.stale'),
-      denied: t('prReview.denied'),
-      unavailable: t('prReview.unavailable'),
-      storage: t('prReview.storage'),
-      invalid: t('prReview.invalid'),
-      uncertain: t('prReview.uncertain'),
-      partial: t('prReview.partial'),
-      sent: t('prReview.sent'),
-      pendingSaved: t('prReview.pendingSaved'),
-      saveFailed: t('prReview.saveFailed'),
-    } satisfies Record<Status, string>
-  )[status]
 }
 
 function label(thread: Discussion) {
@@ -127,7 +110,8 @@ export function ReviewPanel(props: Props) {
 function Review({ item, account, onFocusChange }: Props) {
   const { t } = useTranslation()
   const controller = useReview(item, account)
-  const { data, edit, prepare, status, busy, preview } = controller
+  const { data, edit, prepare, status, busy, preview, receipt, expired } = controller
+  const disabled = busy || !!preview || expired
   const [full, setFull] = useState(false)
   const [excerpt, setExcerpt] = useState(false)
   const [layout, setLayout] = useState<Layout>('auto')
@@ -142,7 +126,8 @@ function Review({ item, account, onFocusChange }: Props) {
   const [tree, setTree] = useState(true)
   const root = useRef<HTMLDivElement>(null)
   const scrollTop = useRef<number | undefined>(undefined)
-  const returnFocus = useRef<HTMLElement | undefined>(undefined)
+  const [expanded, setExpanded] = useState<string[]>([])
+  const returnFocus = useRef<{ thread?: string } | undefined>(undefined)
   const onFocus = useRef(onFocusChange)
   useLayoutEffect(() => {
     onFocus.current = onFocusChange
@@ -152,7 +137,11 @@ function Review({ item, account, onFocusChange }: Props) {
   const relocating = data?.local.lines.find((line) => line.id === moving)
   const interval = useInterval && data?.interval?.kind === 'changes' ? data.interval : undefined
   const files = interval?.files ?? data?.files ?? []
-  const file = files.find((entry) => entry.path === path) ?? files[0]
+  const file = path ? files.find((entry) => entry.path === path) : files[0]
+  const original =
+    sidebar === 'discussion' && thread?.isOutdated && focus?.path === thread.path
+      ? thread
+      : undefined
   const showSide = !!preview || !!sidebar
   const editable = !!data?.storage && !data.uncertain
 
@@ -163,7 +152,6 @@ function Review({ item, account, onFocusChange }: Props) {
       root.current?.querySelector('button')?.focus({ preventScroll: true })
     } else if (scrollTop.current !== undefined) {
       if (reader) reader.scrollTop = scrollTop.current
-      returnFocus.current?.focus({ preventScroll: true })
       scrollTop.current = undefined
     }
     return () => {
@@ -171,16 +159,34 @@ function Review({ item, account, onFocusChange }: Props) {
     }
   }, [full])
 
-  function enter() {
+  useLayoutEffect(() => {
+    if (full || busy || !returnFocus.current || !root.current) return
+    const opener = Array.from(
+      root.current.querySelectorAll<HTMLButtonElement>('[data-review-source]'),
+    ).find(
+      (button) =>
+        button.dataset.reviewSource === returnFocus.current?.thread && !button.matches(':disabled'),
+    )
+    const target = opener ?? root.current.querySelector<HTMLButtonElement>('[data-review-launch]')
+    target?.focus({ preventScroll: true })
+    returnFocus.current = undefined
+  }, [full, busy])
+
+  function enter(source?: string) {
     if (!full) {
       const reader = root.current?.closest('.work-reader')
       scrollTop.current = reader?.scrollTop ?? 0
-      returnFocus.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+      // The compact conversation unmounts while the reviewer browses the tree.
+      // Remember its expanded discussions and opener independently of the diff selection.
+      const opened = root.current?.querySelectorAll<HTMLDetailsElement>(
+        'details[open][data-thread]',
+      )
+      setExpanded(Array.from(opened ?? [], (element) => element.dataset.thread!))
+      returnFocus.current = { thread: source }
       onFocusChange(true)
       setFull(true)
     }
-    if (!data && !busy) void controller.refresh()
+    if ((!data || expired) && !busy) void controller.refresh()
   }
   function inspect(row: Discussion) {
     setUseInterval(false)
@@ -189,7 +195,12 @@ function Review({ item, account, onFocusChange }: Props) {
     setDiscussion(row.id)
     setFocus({ path: row.path, line: row.isOutdated ? null : row.line, side: row.diffSide })
     setSidebar('discussion')
-    enter()
+    enter(row.id)
+  }
+  function currentFile(filePath: string) {
+    setPath(filePath)
+    setUseInterval(false)
+    setFocus(undefined)
   }
   function chooseInterval(value: string) {
     setPath('')
@@ -205,14 +216,14 @@ function Review({ item, account, onFocusChange }: Props) {
           {t('prReview.loading')}
         </div>
       )}
-      {status && (
-        <div role="status" className="rv-note">
-          <Message status={status} />
-          {status === 'saveFailed' && (
-            <button onClick={() => edit({})}>{t('prReview.retrySave')}</button>
-          )}
-        </div>
-      )}
+      <ReviewFeedback
+        receipt={receipt}
+        status={status}
+        busy={busy}
+        expired={expired}
+        refresh={controller.refresh}
+        retrySave={() => edit({})}
+      />
       {data && controller.previousPending !== undefined && (
         <div className="rv-note">
           {controller.previousPending === null
@@ -222,7 +233,7 @@ function Review({ item, account, onFocusChange }: Props) {
               : t('prReview.pendingGone')}
           {controller.previousPending && (
             <details>
-              <summary>{t('prReview.previous')}</summary>
+              <summary>{t('prReview.previousPending')}</summary>
               <div className="rv-text">{controller.previousPending.body}</div>
               {controller.previousPending.comments.map((item) => (
                 <div className="rv-message" key={item.id}>
@@ -237,12 +248,27 @@ function Review({ item, account, onFocusChange }: Props) {
         </div>
       )}
       {data && !data.storage && <div className="rv-note">{t('prReview.storage')}</div>}
-      {data?.partial && <div className="rv-note">{t('prReview.incomplete')}</div>}
+      {data?.partial && receipt?.status !== 'incomplete' && status !== 'incomplete' && (
+        <div className="rv-note">{t('prReview.incomplete')}</div>
+      )}
+      {data && !expired && (
+        <UnavailableReplies
+          replies={data.local.replies.filter(
+            (reply) => !data.threads.some((thread) => thread.id === reply.thread),
+          )}
+          discard={
+            disabled || data.uncertain || !data.storage
+              ? undefined
+              : (thread) =>
+                  edit({ replies: data.local.replies.filter((reply) => reply.thread !== thread) })
+          }
+        />
+      )}
       {data && !data.write && <div className="rv-note">{t('prReview.readOnly')}</div>}
       {data?.uncertain && (
         <div className="rv-note">
           {t('prReview.check')}
-          <button disabled={busy || data.partial} onClick={controller.checked}>
+          <button disabled={disabled || data.partial} onClick={controller.checked}>
             {t('prReview.checked')}
           </button>
         </div>
@@ -257,7 +283,7 @@ function Review({ item, account, onFocusChange }: Props) {
     return (
       <div className="rv rv-launch" ref={root}>
         <div className="rv-row">
-          <button disabled={busy || !!preview} onClick={enter}>
+          <button data-review-launch="" disabled={busy || !!preview} onClick={() => enter()}>
             <span className="icon i-lucide-git-compare" aria-hidden />
             {t('prReview.open')}
           </button>
@@ -279,9 +305,9 @@ function Review({ item, account, onFocusChange }: Props) {
               {pr} · {short(data.head)}
             </small>
             {!data.threads.length && <div>{t('prReview.noThreads')}</div>}
-            <fieldset disabled={busy || !!preview}>
+            <fieldset disabled={disabled}>
               {data.threads.map((row) => (
-                <details key={row.id} open={row.id === discussion}>
+                <details key={row.id} data-thread={row.id} open={expanded.includes(row.id)}>
                   <summary>
                     {label(row)} · @{row.comments[0].author}
                   </summary>
@@ -343,7 +369,7 @@ function Review({ item, account, onFocusChange }: Props) {
       {notices}
       {data && editor && (
         <>
-          <fieldset className="rv-row rv-toolbar" disabled={busy || !!preview}>
+          <fieldset className="rv-row rv-toolbar" disabled={disabled}>
             <button
               aria-label={t('prReview.tree')}
               title={t('prReview.tree')}
@@ -414,7 +440,7 @@ function Review({ item, account, onFocusChange }: Props) {
           )}
           <div className="rv-body" data-side={showSide} data-tree={tree}>
             {tree && (
-              <fieldset disabled={busy || !!preview} className="rv-files">
+              <fieldset disabled={disabled} className="rv-files">
                 <Tree
                   data={data}
                   file={file}
@@ -429,9 +455,21 @@ function Review({ item, account, onFocusChange }: Props) {
                 />
               </fieldset>
             )}
-            <fieldset className="rv-main" disabled={busy || !!preview}>
-              {!file ? (
-                <div className="rv-note">{t('prReview.empty')}</div>
+            <fieldset className="rv-main" disabled={disabled}>
+              {original ? (
+                <>
+                  <div className="rv-row rv-file">
+                    <ThreadLocation thread={original} />
+                    <button onClick={() => currentFile(original.path)}>
+                      {t('prReview.openCurrent')}
+                    </button>
+                  </div>
+                  <pre className="rv-excerpt">{original.excerpt}</pre>
+                </>
+              ) : !file ? (
+                <div className="rv-note">
+                  {path ? t('prReview.pathMissing', { path }) : t('prReview.empty')}
+                </div>
               ) : (
                 <>
                   <div className="rv-row rv-file">
@@ -479,7 +517,7 @@ function Review({ item, account, onFocusChange }: Props) {
                       setChosen(chosen.filter((id) => id !== moving))
                     }}
                     locked={!editable || !data.open}
-                    fullFile={() => setUseInterval(false)}
+                    fullFile={() => currentFile(file.path)}
                   />
                 </>
               )}
@@ -487,7 +525,7 @@ function Review({ item, account, onFocusChange }: Props) {
             {showSide && (
               <aside className="rv-aside">
                 {confirm || (
-                  <fieldset disabled={busy}>
+                  <fieldset disabled={disabled}>
                     <div className="rv-row">
                       <strong>
                         {sidebar === 'review'
@@ -535,7 +573,9 @@ function Review({ item, account, onFocusChange }: Props) {
                       <Conversation
                         {...editor}
                         thread={thread}
-                        showDiff={thread.isOutdated ? () => inspect(thread) : undefined}
+                        showDiff={
+                          thread.isOutdated && !original ? () => inspect(thread) : undefined
+                        }
                       />
                     ) : (
                       <div>{t('prReview.missing')}</div>

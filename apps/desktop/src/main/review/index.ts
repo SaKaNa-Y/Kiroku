@@ -10,7 +10,7 @@ import {
   type ReviewTarget,
 } from '../../shared/review'
 import { compare, loadFiles, validAnchor } from './files'
-import { checkRevision, checkSession, readRemote, ReviewError } from './read'
+import { checkRevision, checkSession, readRemote, ReviewError, VisibilityError } from './read'
 import { publish, validate, type ReviewSource } from './publish'
 import { keyFor, loadState, persist, serialized } from './store'
 export { hasReviewDraft, clearReviewDrafts } from './store'
@@ -107,6 +107,17 @@ function validateLocal(view: View, state: ReviewState, local: ReviewLocal) {
     throw new ReviewError('invalid')
 }
 
+export function denyReview(lifetime: AbortSignal, scope: { repo: string; number?: number }) {
+  const active = views.get(lifetime)
+  for (const [id, view] of active ?? []) {
+    if (
+      view.target.repo.toLowerCase() === scope.repo.toLowerCase() &&
+      (scope.number === undefined || view.target.number === scope.number)
+    )
+      active?.delete(id)
+  }
+}
+
 export async function runReview(
   session: GitHubSession,
   request: ReviewInput['request'],
@@ -182,6 +193,12 @@ export async function runReview(
       return await publish(session, view, state, ticket.action)
     })
   } catch (error) {
+    if (error instanceof VisibilityError) {
+      const { scope, completed } = error
+      denyReview(session.lifetime, scope)
+      if (session.current()) session.denied?.(scope)
+      return { kind: 'error', reason: 'denied', revoked: true, ...(completed && { completed }) }
+    }
     if (error instanceof ReviewError) return { kind: 'error', reason: error.reason }
     if (error instanceof GitHubFailure && [401, 403, 404].includes(error.status))
       return { kind: 'error', reason: 'denied' }

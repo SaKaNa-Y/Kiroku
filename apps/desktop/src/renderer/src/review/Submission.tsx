@@ -6,6 +6,7 @@ import {
   type ReviewAction,
   type ReviewData,
 } from '../../../shared/review'
+import { ThreadLocation } from './Discussion'
 import { range, revision, short, type Editor, type ReviewController } from './useReview'
 
 export type Verdict = Extract<ReviewAction, { kind: 'submit' }>['verdict']
@@ -244,13 +245,9 @@ export function Confirmation({
       <small>{action.kind === 'pending' ? t('prReview.private') : t('prReview.public')}</small>
       {thread && (
         <div className="rv-message">
-          <strong>
-            {thread.path}{' '}
-            {range(
-              thread.startLine ?? thread.originalStartLine,
-              thread.line ?? thread.originalLine,
-            )}
-          </strong>
+          <div className="rv-row">
+            <ThreadLocation thread={thread} />
+          </div>
           <div>
             @{thread.comments[0].author} · {thread.comments[0].body}
           </div>

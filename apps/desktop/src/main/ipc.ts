@@ -3,7 +3,7 @@ import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
 import { denyChecks, runChecks } from './checks'
-import { runReview } from './review'
+import { denyReview, runReview } from './review'
 import { reviewInput } from '../shared/review'
 import { checksInput } from '../shared/checks'
 import { workInput } from '../shared/github-work'
@@ -146,6 +146,8 @@ export function registerImports(
     if (!result && githubFrame === active) endSession()
     if (result)
       result.denied = (scope) => {
+        denyReview(result.lifetime, scope)
+        void denyChecks(result.lifetime, scope)
         if (result.current()) frame.send(channels.githubAccessDenied, version, scope)
       }
     return result
@@ -210,8 +212,10 @@ export function registerImports(
       data.reason === 'inaccessible' &&
       data.denied &&
       githubFrame?.version === version
-    )
+    ) {
+      denyReview(githubFrame.controller.signal, data.denied)
       await denyChecks(githubFrame.controller.signal, data.denied)
+    }
     return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {

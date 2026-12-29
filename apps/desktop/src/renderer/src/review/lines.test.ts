@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { rows, lineText, suggestion } from './lines'
+import { validRange } from '../../../shared/review'
 
 const hunk = {
   oldStart: 8,
@@ -42,4 +43,20 @@ it('starts a suggestion with the selected new lines and protects embedded fences
   expect(suggestion(code + 'ts\n' + text + '\n' + code)).toBe(
     fence + 'suggestion\n' + code + 'ts\nfirst\nsecond\n' + code + '\n' + fence,
   )
+})
+
+it('permits context on the new side only and checks both old-side range endpoints', () => {
+  const patch = {
+    oldStart: 40,
+    newStart: 50,
+    header: '@@ -40,4 +50,3 @@',
+    lines: [' before', '-removed', '-deleted', '+added', ' after'],
+  }
+  expect(validRange(patch, { side: 'LEFT', start: 40, line: 41 })).toBe(false)
+  expect(validRange(patch, { side: 'LEFT', start: 41, line: 41 })).toBe(true)
+  expect(validRange(patch, { side: 'LEFT', start: 41, line: 42 })).toBe(true)
+  expect(validRange(patch, { side: 'LEFT', start: 41, line: 43 })).toBe(false)
+  expect(validRange(patch, { side: 'RIGHT', start: 50, line: 52 })).toBe(true)
+  expect(validRange(patch, { side: 'RIGHT', start: 49, line: 52 })).toBe(false)
+  expect(validRange(patch, { side: 'RIGHT', start: 52, line: 51 })).toBe(false)
 })

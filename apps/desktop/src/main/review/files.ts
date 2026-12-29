@@ -1,4 +1,6 @@
 import { parsePatch } from 'diff'
+import { validRange } from '../../shared/review'
+import { readPullResource } from './read'
 import { createHash } from 'node:crypto'
 import * as z from 'zod/mini'
 import type { GitHubSession } from '../github-session'
@@ -83,8 +85,15 @@ export async function loadFiles(session: GitHubSession, target: ReviewTarget, ex
       .array(rawFile)
       .check(z.maxLength(100))
       .parse(
-        await session.read(
-          '/repos/' + target.repo + '/pulls/' + target.number + '/files?per_page=100&page=' + page,
+        await readPullResource(session, target, () =>
+          session.read(
+            '/repos/' +
+              target.repo +
+              '/pulls/' +
+              target.number +
+              '/files?per_page=100&page=' +
+              page,
+          ),
         ),
       )
     for (const row of rows) {
@@ -138,18 +147,5 @@ export async function compare(
 
 export function validAnchor(files: ReviewFile[], draft: LineDraft) {
   const file = files.find((item) => item.path === draft.path)
-  if (!file || draft.start > draft.line) return false
-  return file.hunks.some((hunk) => {
-    let position = draft.side === 'RIGHT' ? hunk.newStart : hunk.oldStart
-    let found = false
-    for (const line of hunk.lines) {
-      if (line.startsWith('\\') || line.startsWith(draft.side === 'RIGHT' ? '-' : '+')) continue
-      // GitHub puts context lines on the right.
-      const allowed = draft.side === 'RIGHT' || line.startsWith('-')
-      if (position === draft.start) found = allowed
-      if (position === draft.line) return found && allowed
-      position++
-    }
-    return false
-  })
+  return !!file?.hunks.some((hunk) => validRange(hunk, draft))
 }

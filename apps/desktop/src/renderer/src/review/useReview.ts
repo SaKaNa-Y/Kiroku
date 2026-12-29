@@ -12,11 +12,21 @@ import type {
 
 export type Status = ReviewFailure | 'sent' | 'pendingSaved' | 'saveFailed'
 type Preview = { action: ReviewAction; ticket: string }
+export type Receipt = { status: Status; completed?: number }
+
+export function writeReceipt(action: ReviewAction, result: ReviewOutput): Receipt {
+  if (result.kind === 'sent') return { status: action.kind === 'pending' ? 'pendingSaved' : 'sent' }
+  if (result.kind === 'error') return { status: result.reason, completed: result.completed }
+  return { status: 'uncertain' }
+}
 
 export function useReview(item: WorkItem, account: Account) {
   const [data, setData] = useState<ReviewData>()
   const [status, setStatus] = useState<Status>()
   const [previousPending, setPreviousPending] = useState<ReviewData['pending']>()
+  const [receipt, setReceipt] = useState<Receipt>()
+  const [expired, setExpired] = useState(false)
+  const previewSequence = useRef(0)
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState<Preview>()
@@ -49,10 +59,11 @@ export function useReview(item: WorkItem, account: Account) {
   // unmount the editor, so finish the last save without relying on a timer.
   function edit(patch: Partial<ReviewLocal>) {
     const view = current.current
-    if (locked.current || preview || !view?.storage || view.uncertain) return
+    if (locked.current || preview || expired || !view?.storage || view.uncertain) return
     const local = { ...view.local, ...patch }
     update({ ...view, local })
     setSaving(true)
+    setReceipt(undefined)
     setStatus(undefined)
     saves.current = saves.current.then(async () => {
       const latest = current.current
@@ -101,36 +112,60 @@ export function useReview(item: WorkItem, account: Account) {
         JSON.stringify(before.pending) !== JSON.stringify(result.data.pending)
       )
         setPreviousPending(before.pending)
+      setExpired(false)
       update(result.data)
       return true
     }
-    update()
-    setStatus(result.kind === 'error' ? result.reason : 'unavailable')
+    const reason = result.kind === 'error' ? result.reason : 'unavailable'
+    // The main process consumed the preview's snapshot. Leave a failed refresh
+    // read-only and hide the previous data entirely if access has changed.
+    if (reason === 'unavailable' && current.current) setExpired(true)
+    else {
+      setExpired(false)
+      update()
+    }
+    setStatus(reason)
     return false
   }
   function refresh() {
     return run(async () => {
-      setPreview(undefined)
-      await load()
+      cancel()
+      if (await load()) setReceipt(undefined)
     })
+  }
+  function readFailed(reason: ReviewFailure) {
+    if (reason === 'denied') {
+      cancel()
+      setExpired(false)
+      update()
+    }
+    setStatus(reason)
   }
   function compare(from: string) {
     return run(async (view) => {
       if (!view) return
       const result = await call({ kind: 'compare', snapshot: view.snapshot, from })
       if (result.kind === 'compared') update({ ...view, interval: result.interval })
-      else if (result.kind === 'error') setStatus(result.reason)
+      else if (result.kind === 'error') readFailed(result.reason)
     })
   }
+  function cancel() {
+    previewSequence.current++
+    setPreview(undefined)
+  }
   function prepare(action: ReviewAction) {
+    if (expired || locked.current) return
+    const sequence = ++previewSequence.current
     return run(async (view) => {
-      if (!view) return
+      if (!view || sequence !== previewSequence.current) return
+      setReceipt(undefined)
       const result = await call({
         kind: 'preview',
         snapshot: view.snapshot,
         generation: view.generation,
         action,
       })
+      if (!active.current || sequence !== previewSequence.current) return
       if (result.kind === 'preview') setPreview({ ticket: result.ticket, action })
       else if (result.kind === 'error') setStatus(result.reason)
     })
@@ -147,10 +182,13 @@ export function useReview(item: WorkItem, account: Account) {
       })
       // Reload receipts and pending comments even on a failed or interrupted append.
       if (!active.current) return
-      const reloaded = await load(result.kind === 'sent')
-      if (result.kind === 'sent') {
-        if (reloaded) setStatus(preview.action.kind === 'pending' ? 'pendingSaved' : 'sent')
-      } else if (result.kind === 'error') setStatus(result.reason)
+      setReceipt(writeReceipt(preview.action, result))
+      if (result.kind === 'error' && result.revoked) {
+        setExpired(false)
+        update()
+        return
+      }
+      await load(result.kind === 'sent')
     })
   }
   async function openBrowser() {
@@ -174,15 +212,18 @@ export function useReview(item: WorkItem, account: Account) {
         generation: view.generation,
         confirmed: true,
       })
-      if (result.kind === 'saved')
+      if (result.kind === 'saved') {
+        setReceipt(undefined)
         update({ ...view, generation: result.generation, uncertain: undefined })
-      else if (result.kind === 'error') setStatus(result.reason)
+      } else if (result.kind === 'error') readFailed(result.reason)
     })
   }
   return {
     data,
     previousPending,
     status,
+    receipt,
+    expired,
     saving,
     busy,
     preview,
@@ -193,7 +234,7 @@ export function useReview(item: WorkItem, account: Account) {
     confirm,
     checked,
     openBrowser,
-    cancel: () => setPreview(undefined),
+    cancel,
   }
 }
 

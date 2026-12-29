@@ -94,6 +94,7 @@ export interface Discussion {
   path: string
   line: number | null
   startLine: number | null
+  originalCommit: string | null
   originalLine: number | null
   originalStartLine: number | null
   diffSide: Side
@@ -151,6 +152,7 @@ export type ReviewFailure =
   | 'storage'
   | 'invalid'
   | 'uncertain'
+  | 'incomplete'
   | 'partial'
 export type ReviewOutput =
   | { kind: 'opened'; data: ReviewData }
@@ -158,8 +160,24 @@ export type ReviewOutput =
   | { kind: 'saved'; generation: string }
   | { kind: 'preview'; ticket: string }
   | { kind: 'sent'; completed: number }
-  | { kind: 'error'; reason: ReviewFailure; completed?: number }
+  | { kind: 'error'; reason: ReviewFailure; completed?: number; revoked?: true }
 
 export function sameRevision(a: Revision, b: Revision) {
   return a.head === b.head && a.base === b.base
+}
+
+// Use the same file-side coordinates while editing and just before publishing.
+export function validRange(hunk: PatchHunk, draft: Pick<LineDraft, 'start' | 'line' | 'side'>) {
+  if (draft.start > draft.line || !Number.isInteger(draft.start) || !(draft.start > 0)) return false
+  let position = draft.side === 'RIGHT' ? hunk.newStart : hunk.oldStart
+  let found = false
+  for (const line of hunk.lines) {
+    if (line.startsWith('\\') || line.startsWith(draft.side === 'RIGHT' ? '-' : '+')) continue
+    // GitHub puts context lines on the right.
+    const allowed = draft.side === 'RIGHT' || line.startsWith('-')
+    if (position === draft.start) found = allowed
+    if (position === draft.line) return found && allowed
+    position++
+  }
+  return false
 }

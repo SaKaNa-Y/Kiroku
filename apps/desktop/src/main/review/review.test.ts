@@ -68,6 +68,7 @@ function reviewFixture() {
           state: 'SUBMITTED',
           body: 'Why seven?',
           diffHunk: file.patch,
+          originalCommit: { oid: head } as { oid: string } | null,
         },
       ],
     },
@@ -657,6 +658,152 @@ it('does not let missing review storage or incomplete remote content authorize w
   expect(await attempt(locked)).toMatchObject({ kind: 'error', reason: 'storage' })
   session.storage = storage
   thread.comments.totalCount = 101
-  expect(await attempt(await load())).toMatchObject({ kind: 'error', reason: 'partial' })
+  expect(await attempt(await load())).toMatchObject({ kind: 'error', reason: 'incomplete' })
   expect(write).not.toHaveBeenCalled()
+})
+
+it('blocks a write when a discussion crosses the page limit after preview, without reporting a partial publication', async () => {
+  const { load, save, preview, thread, write } = await fixture()
+  thread.comments.nodes = Array.from({ length: 100 }, (_, i) => ({
+    ...thread.comments.nodes[0],
+    id: 'C' + i,
+  }))
+  thread.comments.totalCount = 100
+  const comment = { body: 'Local only', revision: { head, base } }
+  const confirm = await preview(await save(await load(), { comment }), { kind: 'comment' })
+  thread.comments.totalCount = 101
+  expect(await confirm()).toEqual({ kind: 'error', reason: 'incomplete' })
+  expect(write).not.toHaveBeenCalled()
+  expect((await load()).local.comment).toEqual(comment)
+})
+
+it('keeps an inaccessible reply local and allows removing just that draft', async () => {
+  const { load, save, run, pr, write } = await fixture()
+  const reply = { thread: 'T1', body: 'Recover this text', revision: { head, base } }
+  const comment = { body: 'Separate PR note', revision: { head, base } }
+  await save(await load(), { comment, replies: [reply] })
+  pr.reviewThreads = { ...pr.reviewThreads, totalCount: 0, nodes: [] }
+  const { snapshot, generation, local } = await load()
+  expect(local.replies).toEqual([reply])
+  expect(
+    await run({
+      kind: 'preview',
+      snapshot,
+      generation,
+      action: { kind: 'reply', thread: reply.thread },
+    }),
+  ).toEqual({ kind: 'error', reason: 'stale' })
+  expect(
+    await run({ kind: 'save', snapshot, generation, local: { ...local, replies: [] } }),
+  ).toMatchObject({ kind: 'saved' })
+  expect((await load()).local).toEqual({ ...local, replies: [] })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('pins the first published comment’s original commit on outdated discussions and rejects an unverifiable target', async () => {
+  const { load, save, preview, thread, write, run } = await fixture()
+  thread.isOutdated = true
+  thread.comments.nodes[0].originalCommit = { oid: prior }
+  const view = await load()
+  expect(view.threads[0].originalCommit).toBe(prior)
+  const reply = { thread: thread.id, body: 'Old calculation', revision: { head, base } }
+  const action = { kind: 'reply', thread: thread.id } as const
+  const confirm = await preview(await save(view, { replies: [reply] }), action)
+  thread.comments.nodes[0].originalCommit = null
+  expect(await confirm()).toEqual({ kind: 'error', reason: 'stale' })
+  const { generation, snapshot, local } = await load()
+  expect(local.replies).toEqual([reply])
+  expect(await run({ kind: 'preview', generation, snapshot, action })).toEqual({
+    kind: 'error',
+    reason: 'stale',
+  })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it.each(['response', 'repository', 'pull'] as const)(
+  'revokes a preview snapshot on an explicit %s metadata denial',
+  async (kind) => {
+    const { load, save, run, graphql, session, write } = await fixture()
+    session.denied = vi.fn()
+    const { snapshot, generation } = await save(await load(), {
+      comment: { body: 'Private', revision: { head, base } },
+    })
+    if (kind === 'response') graphql.mockRejectedValueOnce(new GitHubFailure(404))
+    else
+      session.graphql = async () => ({
+        errors: [{ type: 'NOT_FOUND', message: 'Unavailable' }],
+        data: { repository: kind === 'repository' ? null : { pullRequest: null } },
+      })
+    expect(await run({ kind: 'compare', snapshot, from: prior })).toMatchObject({
+      kind: 'error',
+      reason: 'denied',
+    })
+    expect(session.denied).toHaveBeenCalledExactlyOnceWith(
+      kind === 'repository' ? { repo: open.repo } : { repo: open.repo, number: open.number },
+    )
+    expect(
+      await run({ kind: 'preview', snapshot, generation, action: { kind: 'comment' } }),
+    ).toEqual({ kind: 'error', reason: 'stale' })
+    expect(write).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps the current PR available when only the selected comparison is missing', async () => {
+  const { load, run, read, session, write } = await fixture()
+  session.denied = vi.fn()
+  const { snapshot, generation } = await load()
+  read.mockRejectedValueOnce(new GitHubFailure(404))
+  expect(await run({ kind: 'compare', snapshot, from: prior })).toEqual({
+    kind: 'compared',
+    interval: { kind: 'fallback', reason: 'unavailable' },
+  })
+  expect(
+    await run({
+      kind: 'preview',
+      snapshot,
+      generation,
+      action: { kind: 'submit', selected: [], verdict: 'APPROVE' },
+    }),
+  ).toMatchObject({ kind: 'preview' })
+  expect(session.denied).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('hides an inaccessible review after a failed check while preserving the unresolved receipt', async () => {
+  const { load, preview, run, graphql, session, write } = await fixture()
+  session.denied = vi.fn()
+  const action = { kind: 'submit', verdict: 'APPROVE', selected: [] } as const
+  write.mockRejectedValueOnce(new GitHubFailure(0, true))
+  expect(await (await preview(await load(), { ...action, selected: [] }))()).toEqual({
+    kind: 'error',
+    reason: 'uncertain',
+  })
+  const { snapshot, generation } = await load()
+  graphql.mockRejectedValueOnce(new GitHubFailure(403))
+  const checked = { kind: 'checked', snapshot, generation, confirmed: true } as const
+  expect(await run(checked)).toMatchObject({ kind: 'error', reason: 'denied' })
+  expect(await run(checked)).toEqual({ kind: 'error', reason: 'stale' })
+  expect((await load()).uncertain).toEqual(action)
+  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo: open.repo, number: open.number })
+  expect(write).toHaveBeenCalledTimes(1)
+})
+
+it('distinguishes a request rejected before execution from a mutation error that includes data', async () => {
+  const { load, save, preview, session, write } = await fixture()
+  session.denied = vi.fn()
+  const comment = { body: 'Private text', revision: { head, base } }
+  const view = await save(await load(), { comment })
+  const errors = [{ type: 'INSUFFICIENT_SCOPES', message: 'Missing permissions' }]
+  write.mockResolvedValueOnce({ errors })
+  const action = { kind: 'comment' } as const
+  expect(await (await preview(view, action))()).toEqual({ kind: 'error', reason: 'denied' })
+  const retry = await load()
+  expect(retry.uncertain).toBeUndefined()
+  expect(retry.local.comment).toEqual(comment)
+  expect(write).toHaveBeenCalledTimes(1)
+  write.mockResolvedValueOnce({ errors, data: { result: null } })
+  expect(await (await preview(retry, action))()).toEqual({ kind: 'error', reason: 'uncertain' })
+  expect((await load()).uncertain).toEqual(action)
+  expect(session.denied).not.toHaveBeenCalled()
+  expect(write).toHaveBeenCalledTimes(2)
 })

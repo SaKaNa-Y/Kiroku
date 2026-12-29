@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   sameRevision,
+  validRange,
   type Discussion,
   type LineDraft,
   type PatchHunk,
@@ -32,8 +33,9 @@ function Composer({
   const [entry, setEntry] = useState<{ initial: number; value: string }>()
   const start = entry?.initial === draft.start ? entry.value : String(draft.start)
   const min = draft.side === 'RIGHT' ? hunk.newStart : hunk.oldStart
-  const valid =
-    Number.isInteger(Number(start)) && Number(start) >= min && Number(start) <= draft.line
+  const eligible = (value: string) =>
+    validRange(hunk, { side: draft.side, line: draft.line, start: Number(value) })
+  const valid = eligible(start)
   const update = (change: Partial<LineDraft>) => {
     const current = { ...draft, ...change }
     const lines = data.local.lines.filter((item) => item.id !== draft.id)
@@ -64,14 +66,19 @@ function Composer({
             onChange={(event) => {
               const value = event.target.value
               setEntry({ initial: draft.start, value })
-              const n = Number(value)
-              if (Number.isInteger(n) && n >= min && n <= draft.line) update({ start: n })
+              if (eligible(value) && Number(value) !== draft.start) update({ start: Number(value) })
             }}
           />
         </label>
         <span>{t('prReview.toLine', { line: draft.line })}</span>
       </div>
+      {!valid && (
+        <small role="alert">
+          {draft.side === 'LEFT' ? t('prReview.deletedRange') : t('prReview.invalidRange')}
+        </small>
+      )}
       <textarea
+        readOnly={!valid}
         ref={field}
         rows={3}
         aria-label={t('prReview.lineComment')}

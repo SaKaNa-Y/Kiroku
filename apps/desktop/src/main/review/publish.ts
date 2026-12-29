@@ -10,7 +10,7 @@ import {
   type LineDraft,
 } from '../../shared/review'
 import { GitHubFailure, type GitHubSession } from '../github-session'
-import { checkSession, readRemote, ReviewError } from './read'
+import { checkSession, readRemote, ReviewError, VisibilityError, requestDenied } from './read'
 import { validAnchor } from './files'
 import { persist } from './store'
 
@@ -28,7 +28,7 @@ function selectedLines(action: ReviewAction, local: ReviewLocal) {
 export function validate(source: ReviewSource, local: ReviewLocal, action: ReviewAction) {
   const { remote, files } = source
   if (!remote.write) throw new ReviewError('denied')
-  if (remote.partial) throw new ReviewError('partial')
+  if (remote.partial) throw new ReviewError('incomplete')
   if (action.kind === 'comment') {
     if (!local.comment?.body.trim() || !sameRevision(local.comment.revision, remote))
       throw new ReviewError('stale')
@@ -36,7 +36,7 @@ export function validate(source: ReviewSource, local: ReviewLocal, action: Revie
   }
   if (action.kind === 'resolve' || action.kind === 'reply') {
     const thread = remote.threads.find((item) => item.id === action.thread)
-    if (!thread) throw new ReviewError('stale')
+    if (!thread || (thread.isOutdated && !thread.originalCommit)) throw new ReviewError('stale')
     if (action.kind === 'resolve') {
       if (thread.isResolved === action.resolved) throw new ReviewError('stale')
       if (!(action.resolved ? thread.viewerCanResolve : thread.viewerCanUnresolve))
@@ -138,6 +138,7 @@ async function send(
       '}}'
     checkSession(session)
     const raw = await session.write('POST', '/graphql', { query, variables: { input } })
+    if (requestDenied(raw)) throw new ReviewError('denied')
     const { errors, data } = response.parse(raw)
     if (errors?.length) throw new ReviewError('uncertain')
     return data.result
@@ -289,8 +290,9 @@ export async function publish(
         completed++
       } catch (error) {
         if (
-          error instanceof GitHubFailure &&
-          (!error.dispatched || [400, 401, 403, 404, 422].includes(error.status))
+          (error instanceof ReviewError && error.reason === 'denied') ||
+          (error instanceof GitHubFailure &&
+            (!error.dispatched || [400, 401, 403, 404, 422].includes(error.status)))
         ) {
           await persist(session, key, state, true)
           throw error
@@ -299,6 +301,10 @@ export async function publish(
       }
     } catch (error) {
       if (!completed) throw error
+      if (error instanceof VisibilityError) {
+        error.completed = completed
+        throw error
+      }
       return {
         kind: 'error' as const,
         reason:

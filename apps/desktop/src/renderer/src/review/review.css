@@ -423,3 +423,8 @@
     grid-template-columns: 34px minmax(0, 1fr) 34px minmax(0, 1fr);
   }
 }
+.rv-unavailable {
+  max-height: 40vh;
+  overflow: auto;
+  flex: none;
+}

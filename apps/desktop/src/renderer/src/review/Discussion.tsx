@@ -1,6 +1,31 @@
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { sameRevision, type Discussion as Thread } from '../../../shared/review'
+import { sameRevision, type Discussion as Thread, type ReviewLocal } from '../../../shared/review'
 import { range, revision, short, type Editor } from './useReview'
+
+export function ThreadLocation({ thread }: { thread: Thread }) {
+  const { t } = useTranslation()
+  const original = range(thread.originalStartLine, thread.originalLine)
+  return (
+    <>
+      <strong>
+        {thread.path} {thread.isOutdated ? original : range(thread.startLine, thread.line)}
+      </strong>
+      {thread.isOutdated && <small>{t('prReview.outdated')}</small>}
+      {thread.originalCommit ? (
+        <small title={thread.originalCommit}>
+          {t('prReview.originalCommit', { sha: short(thread.originalCommit) })}
+          {!thread.isOutdated &&
+            original &&
+            original !== range(thread.startLine, thread.line) &&
+            ' · ' + original}
+        </small>
+      ) : (
+        thread.isOutdated && <small>{t('prReview.missingCommit')}</small>
+      )}
+    </>
+  )
+}
 
 export function Conversation({
   data,
@@ -23,7 +48,12 @@ export function Conversation({
       edit({ replies })
     }
   }
-  const allow = data.write && !data.partial && data.storage && !data.uncertain
+  const allow =
+    data.write &&
+    !data.partial &&
+    data.storage &&
+    !data.uncertain &&
+    !(thread?.isOutdated && !thread.originalCommit)
   const resolve =
     thread && (thread.isResolved ? thread.viewerCanUnresolve : thread.viewerCanResolve)
   return (
@@ -31,20 +61,15 @@ export function Conversation({
       {thread && (
         <>
           <div className="rv-row">
-            <strong>
-              {thread.path}{' '}
-              {range(
-                thread.startLine ?? thread.originalStartLine,
-                thread.line ?? thread.originalLine,
-              )}
-            </strong>
+            <ThreadLocation thread={thread} />
             <small>{thread.isResolved ? t('prReview.resolved') : t('prReview.unresolved')}</small>
-            {thread.isOutdated && <small>{t('prReview.outdated')}</small>}
           </div>
           {showDiff && (
             <>
               <pre className="rv-excerpt">{thread.excerpt}</pre>
-              <button onClick={showDiff}>{t('prReview.inspect')}</button>
+              <button data-review-source={thread.id} onClick={showDiff}>
+                {t('prReview.inspect')}
+              </button>
             </>
           )}
           {thread.comments.map((comment) => (
@@ -96,5 +121,68 @@ export function Conversation({
         )}
       </div>
     </div>
+  )
+}
+
+type Reply = ReviewLocal['replies'][number]
+function UnavailableReply({ reply, discard }: { reply: Reply; discard?: () => void }) {
+  const { t } = useTranslation()
+  const field = useRef<HTMLTextAreaElement>(null)
+  const [confirm, setConfirm] = useState(false)
+  const [copyState, setCopyState] = useState<'copied' | 'manual'>()
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(reply.body)
+      setCopyState('copied')
+    } catch {
+      field.current?.select()
+      setCopyState('manual')
+    }
+  }
+  return (
+    <div className="rv-message">
+      <label>
+        {t('prReview.replyVersion', { sha: short(reply.revision.head) })}
+        <textarea ref={field} readOnly value={reply.body} />
+      </label>
+      <div className="rv-row">
+        <button onClick={copy}>{t('prReview.copyReply')}</button>
+        {copyState && (
+          <small role="status">
+            {copyState === 'copied' ? t('codeCopied') : t('prReview.copyManually')}
+          </small>
+        )}
+        {confirm && <button onClick={() => setConfirm(false)}>{t('prReview.cancel')}</button>}
+        <button disabled={!discard} onClick={confirm ? discard : () => setConfirm(true)}>
+          {confirm ? t('prReview.confirmDiscard') : t('prReview.discardReply')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// A thread can disappear or be outside the current page. Keep its draft
+// available to its author without offering to send it to a different thread.
+export function UnavailableReplies({
+  replies,
+  discard,
+}: {
+  replies: Reply[]
+  discard?: (thread: string) => void
+}) {
+  const { t } = useTranslation()
+  if (!replies.length) return null
+  return (
+    <details className="rv-note rv-unavailable">
+      <summary>{t('prReview.unavailableReplies', { count: replies.length })}</summary>
+      <small>{t('prReview.unavailableHint')}</small>
+      {replies.map((reply) => (
+        <UnavailableReply
+          key={reply.thread}
+          reply={reply}
+          discard={discard && (() => discard(reply.thread))}
+        />
+      ))}
+    </details>
   )
 }

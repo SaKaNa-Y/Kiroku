@@ -1,10 +1,54 @@
 import * as z from 'zod/mini'
-import type { GitHubSession } from '../github-session'
+import { GitHubFailure, type GitHubSession } from '../github-session'
 import type { Discussion, ReviewFailure, ReviewRemote, ReviewTarget } from '../../shared/review'
 
 export class ReviewError extends Error {
   constructor(readonly reason: ReviewFailure) {
     super('Review unavailable.')
+  }
+}
+
+// A missing comparison or a refused mutation does not revoke read access.
+// Only a denied lookup of the PR itself or its repository reaches this path.
+export class VisibilityError extends ReviewError {
+  completed?: number
+  constructor(readonly scope: { repo: string; number?: number }) {
+    super('denied')
+  }
+}
+
+const permission = z.enum(['INSUFFICIENT_SCOPES', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'])
+const absent = z.object({
+  errors: z.optional(z.array(z.object({ type: permission }))),
+  data: z.object({ repository: z.nullable(z.object({ pullRequest: z.null() })) }),
+})
+
+// A GraphQL request error result has errors and no data entry. The presence
+// of data (even null) means execution may already have started.
+const rejectedRequest = z.strictObject({
+  errors: z.array(z.object({ type: permission, message: z.string() })).check(z.minLength(1)),
+  extensions: z.optional(z.unknown()),
+})
+
+export function requestDenied(raw: unknown) {
+  return rejectedRequest.safeParse(raw).success
+}
+
+export async function readPullResource(
+  session: GitHubSession,
+  target: ReviewTarget,
+  request: () => Promise<unknown>,
+) {
+  checkSession(session)
+  try {
+    const raw = await request()
+    checkSession(session)
+    return raw
+  } catch (error) {
+    checkSession(session)
+    if (error instanceof GitHubFailure && [401, 403, 404].includes(error.status))
+      throw new VisibilityError({ repo: target.repo, number: target.number })
+    throw error
   }
 }
 
@@ -30,7 +74,7 @@ const query =
   'comments(first:100){ totalCount nodes { id body path line startLine outdated } } } } ' +
   'reviewThreads(first:20,after:$after){ totalCount pageInfo { hasNextPage endCursor } ' +
   'nodes { id path line startLine originalLine originalStartLine diffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve ' +
-  'comments(first:100){ totalCount nodes { id author { login } state body diffHunk } } } } } } }'
+  'comments(first:100){ totalCount nodes { id author { login } state body diffHunk originalCommit { oid } } } } } } } }'
 
 const metadata =
   'query KirokuReviewRevision($owner:String!,$name:String!,$number:Int!){ viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission pullRequest(number:$number){ id number baseRefName baseRefOid headRefOid } } }'
@@ -71,7 +115,14 @@ const thread = z.object({
   viewerCanResolve: flag,
   viewerCanUnresolve: flag,
   comments: connection(
-    z.object({ id, author, state: z.enum(['PENDING', 'SUBMITTED']), body: text, diffHunk: text }),
+    z.object({
+      id,
+      author,
+      state: z.enum(['PENDING', 'SUBMITTED']),
+      body: text,
+      diffHunk: text,
+      originalCommit: z.optional(commit),
+    }),
   ),
 })
 const pullSchema = z.object({
@@ -117,17 +168,24 @@ async function page(
   after: string | null,
   brief = false,
 ) {
-  checkSession(session)
   const [owner, name] = target.repo.split('/')
-  const result = response.parse(
-    await session.graphql(brief ? metadata : query, {
+  const raw = await readPullResource(session, target, () =>
+    session.graphql(brief ? metadata : query, {
       owner,
       name,
       number: target.number,
       ...(!brief && { author: session.account.login, after }),
     }),
   )
-  checkSession(session)
+  const denied = absent.safeParse(raw)
+  if (denied.success)
+    throw new VisibilityError(
+      denied.data.data.repository === null
+        ? { repo: target.repo }
+        : { repo: target.repo, number: target.number },
+    )
+  if (requestDenied(raw)) throw new VisibilityError({ repo: target.repo, number: target.number })
+  const result = response.parse(raw)
   if (result.errors?.length) throw new ReviewError('unavailable')
   const { repository, viewer } = result.data
   const pr = repository.pullRequest
@@ -232,6 +290,7 @@ export async function readRemote(
       if (published.length) {
         threads.push({
           ...details,
+          originalCommit: published[0].originalCommit?.oid ?? null,
           excerpt: published[0].diffHunk,
           comments: published.map((c) => ({
             id: c.id,
