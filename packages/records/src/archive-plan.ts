@@ -103,13 +103,50 @@ function tree(files: Files) {
 }
 
 const parser = unified().use(remarkParse)
-function destinations(text: string) {
+type Span = { start: number; end: number }
+function destinations(text: string, spans?: Map<Nodes, Span>) {
+  let path: Span | undefined
+  const reader = spans
+    ? parser().data('fromMarkdownExtensions', [
+        {
+          beforeEnter({ type, start, end }) {
+            if (type !== 'resourceDestinationString' && type !== 'definitionDestinationString')
+              return
+            const owner = this.stack.at(-1)
+            if (!owner || !('url' in owner) || spans.has(owner))
+              throw new Error('Ambiguous archive link.')
+            path = { start: start.offset, end: end.offset }
+            spans.set(owner, path)
+          },
+          afterExit(token) {
+            if (!path) return
+            const { type, start } = token
+            if (type === 'resourceDestinationString' || type === 'definitionDestinationString') {
+              path = undefined
+              return
+            }
+            // Preserve the original query and fragment, including encoded delimiters.
+            let index = -1
+            if (type === 'data') index = this.sliceSerialize(token).search(/[?#]/)
+            if (type === 'characterEscape' || type === 'characterReference') {
+              const fragment = this.stack.at(-1)
+              const tail = fragment?.type === 'fragment' && fragment.children.at(-1)
+              if (tail && tail.type === 'text' && /[?#]$/.test(tail.value)) index = 0
+            }
+            if (index >= 0) {
+              path.end = start.offset + index
+              path = undefined
+            }
+          },
+        },
+      ])
+    : parser
   const urls: Extract<Nodes, { type: 'definition' | 'link' | 'image' }>[] = []
   function visit(node: Nodes) {
     if ('url' in node) urls.push(node)
     if ('children' in node) node.children.forEach(visit)
   }
-  visit(parser.parse(text))
+  visit(reader.parse(text))
   return urls
 }
 
@@ -130,7 +167,8 @@ function repair(
   const output = relocate(path, moves)
   const edits: { start: number; end: number; value: string }[] = []
   const offset = text.startsWith('\uFEFF') ? 1 : 0
-  const expected = destinations(text).map((node) => {
+  const spans = new Map<Nodes, Span>()
+  const expected = destinations(text, spans).map((node) => {
     const { url } = node
     if (!url || /^(?:[a-z][a-z0-9+.-]*:|[/?#])/i.test(url)) return url
     const raw = url.split(/[?#]/, 1)[0]
@@ -149,16 +187,11 @@ function repair(
       relative
         .split('/')
         .map((part) => encodeURIComponent(part).replaceAll('(', '%28').replaceAll(')', '%29'))
-        .join('/') +
-      (raw.endsWith('/') ? '/' : '') +
-      url.slice(raw.length)
-    const start = node.position!.start.offset! + offset
-    const span = text.slice(start, node.position!.end.offset! + offset)
-    const boundary = node.type === 'definition' ? ']:' : ']('
-    const index = span.indexOf(url, span.indexOf(boundary) + boundary.length)
-    if (index < 0 || span.lastIndexOf(url) !== index) throw new Error('Ambiguous archive link.')
-    edits.push({ start: start + index, end: start + index + url.length, value })
-    return value
+        .join('/') + (raw.endsWith('/') ? '/' : '')
+    const span = spans.get(node)
+    if (!span) throw new Error('Ambiguous archive link.')
+    edits.push({ start: span.start + offset, end: span.end + offset, value })
+    return value + url.slice(raw.length)
   })
   if (!edits.length) return text
   for (const { start, end, value } of edits.sort((a, b) => b.start - a.start))

@@ -175,3 +175,39 @@ test('reject unsafe destinations, missing link targets, unowned overviews and in
     await assert.rejects(planArchive(input), path)
   }
 })
+
+test('relocate only Markdown destinations across source spellings and nested owners', async () => {
+  const old = a + '/record.md'
+  const next = archived + '/record.md'
+  const pairs = [
+    ['[Day](' + old + ')', '[Day](' + next + ')'],
+    ['[Day](<' + old + '>)', '[Day](<' + next + '>)'],
+    ['`x` [Day](' + old + '?a=1#b)', '`x` [Day](' + next + '?a=1#b)'],
+    ['[Day](' + old + ' "' + old + '")', '[Day](' + next + ' "' + old + '")'],
+    ['[day]: ' + old + ' "' + old + '"', '[day]: ' + next + ' "' + old + '"'],
+    ['[Day](' + old.replace('-', '\\-') + ')', '[Day](' + next + ')'],
+    ['[![Day](' + old + ')](' + old + ')', '[![Day](' + next + ')](' + next + ')'],
+    ['[Day](' + old.replace('-', '&#45;') + ')', '[Day](' + next + ')'],
+  ]
+  for (const suffix of [
+    '#foot\\)',
+    '#foot&#41;',
+    '#foot&#32;bar',
+    '?x=1&amp;y=2',
+    '&#63;x=1',
+    '\\#one',
+    '&num;one',
+  ]) {
+    pairs.push([
+      '[Day](' + old.replace('-', '&#45;') + suffix + ')',
+      '[Day](' + next + suffix + ')',
+    ])
+  }
+  for (const [before, after] of pairs) {
+    const { input, files } = fixture()
+    const wrap = (link: string) => '\uFEFF📆\r\n\r\n' + link + '\r\n\r\n`[Day](' + old + ')`\r\n'
+    files.set('notes.md', wrap(before))
+    const plan = await planArchive(input)
+    assert.equal(plan.changes.find((c) => c.path === 'notes.md')?.after, wrap(after), before)
+  }
+})
