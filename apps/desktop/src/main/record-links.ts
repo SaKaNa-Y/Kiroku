@@ -40,12 +40,17 @@ export function recordLinks(inventory: ActiveCollection['inventory']) {
       link.roles.push({ role, line: at.line })
     }
   }
+  // The recap has no entry point for an unlinked record. Keep those
+  // record references out of the collection overview.
+  const linked = new Set(links.map((link) => link.recordRef))
   return {
     recordLinks: links,
-    unresolvedTargets: unresolved.map(({ recordRef, at, reason }) => ({
-      recordRef,
-      line: at.line,
-      reason,
-    })),
+    unresolvedTargets: unresolved
+      .filter((item) => linked.has(item.recordRef))
+      .map(({ recordRef, at, reason }) => ({
+        recordRef,
+        line: at.line,
+        reason,
+      })),
   }
 }
