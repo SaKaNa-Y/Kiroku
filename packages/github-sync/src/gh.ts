@@ -7,10 +7,34 @@ import type { RequestProvider } from '#src/index'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
-const readers = new WeakMap<
-  RequestProvider,
-  RequestProvider & { recheck: (signal: AbortSignal) => Promise<() => boolean> | undefined }
->()
+interface Reader extends RequestProvider {
+  recheck(signal: AbortSignal): Promise<() => boolean> | undefined
+}
+const readers = new WeakMap<RequestProvider, Reader>()
+
+// The workspace can time out and Records can cancel a batch before a shared
+// credential check finishes. A terminal rejection still ends the bound session.
+function registerReader(
+  provider: RequestProvider,
+  reader: Reader,
+  onRejected: () => Promise<void> | undefined,
+) {
+  function observe<T>(request: Promise<T>, signal?: AbortSignal) {
+    return request.catch(async (error) => {
+      if (signal?.aborted) await onRejected()
+      throw error
+    })
+  }
+  readers.set(provider, {
+    instance: reader.instance,
+    request: (method, path, options) =>
+      observe(reader.request(method, path, options), options?.signal),
+    recheck(signal) {
+      const check = reader.recheck(signal)
+      return check && observe(check, signal)
+    },
+  })
+}
 
 // Joining an active request bypasses the token callback. Recheck an expired binding first.
 export function recheckAccess(provider: RequestProvider, signal: AbortSignal) {
@@ -49,9 +73,10 @@ export class VerificationLimit extends RateLimitedError {
   }
 }
 
-interface CliSession {
+interface AccountSession {
   retryAt(): number
   limited(until: number): Promise<void>
+  rejected(): Promise<void>
   rotated(): void
 }
 
@@ -234,7 +259,7 @@ export async function verifyCliAccount(
     provider: GitHubProvider
     isPaused: () => boolean
     recheck: (signal?: AbortSignal) => Promise<void>
-    bindSession?: (session: CliSession) => void
+    bindSession?: (session: AccountSession) => void
   }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
@@ -254,7 +279,7 @@ function cliClient(
   let paused = false
   let rejected: Credential | undefined
   let verifyAfter = 0
-  let session: CliSession | undefined
+  let session: AccountSession | undefined
 
   const restRetryAt = () => Math.max(verifyAfter, session?.retryAt() ?? 0)
   async function resolve(signal?: AbortSignal) {
@@ -295,7 +320,6 @@ function cliClient(
         throw unauthorized()
       }
     }
-    if (paused || rejected?.token === token) throw unauthorized()
     if (
       account &&
       (account.id !== next.id ||
@@ -303,11 +327,13 @@ function cliClient(
         (!next.scopes && cached?.token !== token))
     )
       throw unauthorized()
-    if (account && cached?.token !== token) session?.rotated()
     if (mode === 'desktop' && next.restRetryAt && next.restRetryAt > Date.now()) {
       verifyAfter = next.restRetryAt
       await session?.limited(verifyAfter)
     }
+    // Another request can reject this token while the desktop saves the deadline.
+    if (paused || rejected?.token === token) throw unauthorized()
+    if (account && cached?.token !== token) session?.rotated()
     account = next
     if (cached?.token !== token) cached = { token, expires: 0 }
     cached.expires = Date.now() + 120_000
@@ -321,19 +347,20 @@ function cliClient(
     if (cached && Date.now() < cached.expires) return cached
     pending = resolve(signal)
       .catch(async (error) => {
-        // A desktop binding needs explicit recovery after a rejected token fails to renew.
+        const failure = verificationFailure(error)
+        if (mode === 'desktop' && 'retryAt' in failure && failure.retryAt) {
+          verifyAfter = failure.retryAt
+          await session?.limited(verifyAfter)
+        }
+        // Check after saving on both paths. A concurrent 401 takes precedence over a limit.
         if (isCredentialRejected(error) || (mode === 'desktop' && rejected)) {
           paused = true
           rejected = undefined
           cached = undefined
         }
-        if (mode === 'desktop') {
-          const failure = verificationFailure(error)
-          if ('retryAt' in failure && failure.retryAt) {
-            verifyAfter = failure.retryAt
-            await session?.limited(verifyAfter)
-            if (failure.status === 'rate-limited') throw new VerificationLimit(verifyAfter)
-          }
+        if (mode === 'desktop' && failure.status === 'rate-limited') {
+          if (paused) throw new RecoveryLimited(verifyAfter)
+          throw new VerificationLimit(verifyAfter)
         }
         throw error
       })
@@ -361,7 +388,7 @@ function cliClient(
     },
   })
   const credentials = new WeakMap<AbortSignal, Credential>()
-  readers.set(forge, {
+  const reader: Reader = {
     instance: forge.instance,
     recheck(signal) {
       const pinned = credentials.get(signal)
@@ -388,10 +415,12 @@ function cliClient(
           denied = credential.token
           if (credential === cached) {
             cached = undefined
-            if (attempt) paused = true
+            if (attempt || (mode === 'desktop' && options?.signal?.aborted && !pending))
+              paused = true
             else rejected = credential
           }
           if (attempt || paused) throw unauthorized()
+          if (options?.signal?.aborted && pending) await pending
           options?.signal?.throwIfAborted()
           continue
         }
@@ -400,7 +429,8 @@ function cliClient(
         return response
       }
     },
-  })
+  }
+  registerReader(forge, reader, () => (paused ? session?.rejected() : undefined))
   return {
     provider: forge,
     async verifyAccount(signal?: AbortSignal) {
@@ -409,7 +439,7 @@ function cliClient(
       const result = {
         ...account,
         provider: forge,
-        bindSession(next: CliSession) {
+        bindSession(next: AccountSession) {
           session = next
         },
         isPaused: () => paused,
@@ -437,7 +467,8 @@ export async function verifyTokenAccount(token: string) {
     auth: { type: 'token', token },
   })
   let paused = false
-  readers.set(provider, {
+  let session: AccountSession | undefined
+  const reader: Reader = {
     instance: provider.instance,
     // A personal token cannot rotate within this provider.
     recheck() {
@@ -455,10 +486,14 @@ export async function verifyTokenAccount(token: string) {
         throw error
       }
     },
-  })
+  }
+  registerReader(provider, reader, () => (paused ? session?.rejected() : undefined))
   const result = {
     ...identity,
     provider,
+    bindSession(next: AccountSession) {
+      session = next
+    },
     isPaused: () => paused,
     async recheck() {
       if (paused) throw unauthorized()

@@ -175,11 +175,16 @@ export class Accounts {
   private install(row: Binding, client: Verified) {
     const id = row.info.id
     this.clients.set(id, client)
+    const current = () => this.clients.get(id) === client && this.rows.includes(row)
     client.bindSession?.({
       retryAt: () => row.info.retryAt ?? 0,
       limited: (until) => this.exclusive(() => this.limitRest(row, until)),
+      rejected: () =>
+        this.exclusive(async () => {
+          if (current()) await this.pause(row)
+        }),
       rotated: () => {
-        if (this.clients.get(id) !== client || !this.rows.includes(row)) return
+        if (!current()) return
         // The same login and scopes do not grant the new token access to old previews.
         for (const notify of this.sessionListeners) notify(row.info.version)
         this.onRotated?.(row.info.version)

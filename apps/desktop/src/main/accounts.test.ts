@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { createGitHubSync, type verifyCliAccount } from '@kiroku/github-sync'
+import writeFileAtomic from 'write-file-atomic'
 import { Accounts } from './accounts'
+
+vi.mock('write-file-atomic', { spy: true })
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -843,6 +846,137 @@ async function cliFixture() {
     api.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
   return { accounts, dir, file, version, api, clock, install, limit }
 }
+
+it.each([
+  'rejected',
+  'late GraphQL rejection',
+  'cancelled batch',
+  'limited recovery',
+  'renewed',
+  'replaced',
+])('handles CLI verification after a read stops waiting: %s', async (outcome) => {
+  const { accounts, dir, version, api, clock, install } = await cliFixture()
+  const ended = vi.fn()
+  accounts.onSessionEnded(ended)
+  accounts.onPaused = vi.fn()
+  const timeout = new AbortController()
+  const batch = outcome === 'cancelled batch'
+  const timer = vi.spyOn(AbortSignal, 'timeout')
+  if (!batch) timer.mockReturnValueOnce(timeout.signal)
+  onTestFinished(() => timer.mockRestore())
+  const identity = deferred<Response>()
+  const started = deferred<void>()
+  if (outcome === 'limited recovery') {
+    await install('second')
+    api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  } else if (outcome !== 'late GraphQL rejection') clock.mockReturnValue(Date.now() + 125_000)
+  api.mockImplementationOnce(async () => {
+    started.resolve()
+    return identity.promise
+  })
+  const read = batch
+    ? accounts.readBatch(version, ['https://github.com/demo/map/issues/1'], true, timeout.signal)
+    : accounts.readWork(version, { kind: 'overview' })
+  await started.promise
+  expect(new URL(String(api.mock.calls.at(-1)?.[0])).pathname).toBe(
+    outcome === 'late GraphQL rejection' ? '/graphql' : '/user',
+  )
+  if (!batch) expect(timer).toHaveBeenCalledWith(20_000)
+  timeout.abort()
+  expect(await read).toEqual(batch ? undefined : { kind: 'error', reason: 'unavailable' })
+  expect(ended).not.toHaveBeenCalled()
+
+  const replacement = outcome === 'replaced' ? await connect(accounts, 'work') : undefined
+  if (outcome === 'limited recovery')
+    identity.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  else if (batch || outcome === 'rejected' || outcome === 'late GraphQL rejection')
+    identity.resolve(new Response(null, { status: 401 }))
+  else
+    identity.resolve(
+      Response.json(
+        { id: replacement ? 2 : 1, login: 'work' },
+        { headers: { 'x-oauth-scopes': 'repo' } },
+      ),
+    )
+
+  if (replacement || outcome === 'renewed') {
+    const active = replacement?.version ?? version
+    expect(await accounts.readWork(active, { kind: 'overview' })).toMatchObject({
+      kind: 'overview',
+    })
+    expect(accounts.onPaused).not.toHaveBeenCalled()
+    expect(ended).toHaveBeenCalledTimes(replacement ? 1 : 0)
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ version: active, state: 'connected' }],
+    })
+    return
+  }
+  await vi.waitFor(() => expect(accounts.onPaused).toHaveBeenCalledExactlyOnceWith(version))
+  expect(ended).toHaveBeenCalledExactlyOnceWith(version)
+  const paused = {
+    state: 'paused',
+    status: 'rejected',
+    ...(outcome === 'limited recovery' ? { retryAt: Date.now() + 90_000 } : {}),
+  }
+  for (const client of [accounts, new Accounts(dir)])
+    expect(await client.run({ action: 'list' })).toMatchObject({ accounts: [paused] })
+  expect(await accounts.readWork(version, { kind: 'overview' })).toEqual({
+    kind: 'error',
+    reason: 'account',
+  })
+})
+
+function delayAccountSave() {
+  const write = vi.mocked(writeFileAtomic)
+  const started = deferred<void>()
+  const release = deferred<void>()
+  write.mockImplementationOnce(async (file, data, options) => {
+    started.resolve()
+    await release.promise
+    await writeFileAtomic(file, data, options)
+  })
+  return { started: started.promise, release: () => release.resolve() }
+}
+
+function restLimitResponse(status: number, retryAt: number) {
+  if (status === 429) return new Response(null, { status, headers: { 'retry-after': '90' } })
+  return Response.json(
+    { id: 1, login: 'work' },
+    {
+      headers: {
+        'x-oauth-scopes': 'repo',
+        'x-ratelimit-resource': 'core',
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(retryAt / 1000),
+        'x-ratelimit-limit': '5000',
+      },
+    },
+  )
+}
+
+it.each([200, 429])(
+  'honors a concurrent 401 while saving a REST deadline from HTTP %i',
+  async (status) => {
+    const { accounts, dir, version, api } = await cliFixture()
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const read = accounts.readWork(version, { kind: 'overview' })
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    const retryAt = Date.now() + 90_000
+    api.mockResolvedValueOnce(restLimitResponse(status, retryAt))
+    const save = delayAccountSave()
+    const check = accounts.run({ action: 'recheck', version })
+    await save.started
+    response.resolve(new Response(null, { status: 401 }))
+    await new Promise((resolve) => setImmediate(resolve))
+    save.release()
+    await check
+    expect(await read).toEqual({ kind: 'error', reason: 'account' })
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ state: 'paused', retryAt }],
+    })
+  },
+)
 
 for (const source of ['work', 'status', 'preview', 'destination'] as const) {
   it('shares the CLI verification deadline after a REST limit in ' + source, async () => {
