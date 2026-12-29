@@ -1653,6 +1653,74 @@ it('withdraws an open private preview when a background check pauses its account
   unsubscribe()
 })
 
+it('discards a late local-only result after the CLI credential changes during a read', async () => {
+  const test = await setup()
+  let finish!: (results: SyncResult[]) => void
+  test.readBatch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  test.renew()
+  expect(test.readBatch.mock.calls[0][3]?.aborted).toBe(true)
+  finish([{ ...test.merged, data: { ...test.merged.data, visibility: 'private' } }])
+  await vi.advanceTimersByTimeAsync(0)
+  const response = await test.status()
+  expect(response.stage).toBe('blocked')
+  expect(response.reminders).toBeUndefined()
+  expect(test.queue.all()[0].observations).toEqual({})
+  expect(response.grants.read).toBe(true)
+  expect(test.save).not.toHaveBeenCalled()
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  expect((await test.status()).reminders).toHaveLength(1)
+})
+
+it('retires local-only evidence alongside a public snapshot on CLI renewal', async () => {
+  const other = 'https://github.com/example/trips/pull/33'
+  const ref = targetResolver()(other)
+  if (ref?.kind !== 'pull_request') throw new Error('Invalid fixture')
+  const test = await setup(false, [url, other])
+  test.readBatch.mockResolvedValueOnce([
+    test.merged,
+    {
+      ...test.merged,
+      input: other,
+      ref: { ...ref, kind: ref.kind },
+      data: { ...test.merged.data, url: other, visibility: 'private' },
+    },
+  ])
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  const initial = await test.status()
+  expect(initial.grants.privateSources).toEqual([])
+  expect(initial.problems).toContainEqual(
+    expect.objectContaining({ reason: 'local-only', url: other }),
+  )
+  const id = initial.preview!.id
+  expect((await test.status(id)).preview?.changes[0].targets).toEqual([url])
+  test.renew()
+  await vi.advanceTimersByTimeAsync(0)
+  await expect(test.status(id)).rejects.toThrow('invalid-preview')
+  expect(test.save).not.toHaveBeenCalled()
+  test.readBatch.mockResolvedValueOnce([
+    test.merged,
+    { ok: false, ref: null, input: other, error: { code: 'forbidden', message: 'Denied' } },
+  ])
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await test.decide('confirm')
+  expect(test.readBatch).toHaveBeenCalledTimes(2)
+  expect((await test.status()).reminders).toHaveLength(1)
+  expect(Object.keys(test.queue.all()[0].observations)).toEqual([url])
+  expect(test.files.get('app')).not.toContain(other)
+})
+
 it('withdraws a private preview on CLI rotation and checks the new credential before showing it again', async () => {
   const test = await privatePreview()
   const id = (await test.status()).preview!.id

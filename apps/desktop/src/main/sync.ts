@@ -161,11 +161,9 @@ export class RecordsSync {
       for (const session of this.sessions.values()) {
         if (session.account !== version) continue
         try {
-          if (
-            session.state.grants.privateSources.length &&
-            (session.running || session.state.preview) &&
-            !publicPreview(session)
-          )
+          // A round can hold private reminders even without a grant to write them.
+          // Let only a confirmed public preview continue across the token change.
+          if ((session.running || session.state.preview) && !publicPreview(session))
             this.invalidate(session, session.state.destination, 'credential')
           else if (discardPrivate(session)) this.save(session)
         } catch {
