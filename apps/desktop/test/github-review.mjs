@@ -190,6 +190,49 @@ export async function prepareReview(context) {
 
 export function registerReview(fixture) {
   test(
+    'reopens the latest line draft while the first encrypted save is pending',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareReview(context)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await button('Review changes').click()
+      await page.getByRole('combobox', { name: 'Compare changes' }).selectOption('')
+      await button('Comment on new line 42').click()
+      const input = page.getByRole('textbox', { name: 'Line comment' })
+      await context.app.evaluate(({ safeStorage }) => {
+        const encrypt = safeStorage.encryptStringAsync
+        const barrier = Promise.withResolvers()
+        const entered = Promise.withResolvers()
+        globalThis.releaseDraft = barrier.resolve
+        globalThis.savingDraft = entered.promise
+        safeStorage.encryptStringAsync = async (value) => {
+          if (value.includes('Change platform')) {
+            entered.resolve()
+            await barrier.promise
+          }
+          return encrypt(value)
+        }
+      })
+      await input.fill('Change platform')
+      await context.app.evaluate(() => globalThis.savingDraft)
+      const complete = 'Change platform at midnight.'
+      await input.fill(complete)
+      await button('Back to conversation').click()
+      await page.locator('.work-row').filter({ hasText: '#104' }).click()
+      await page.getByText('Skip a single date without changing the rest of the series.').waitFor()
+      await page.locator('.work-row').filter({ hasText: '#81' }).click()
+      await page.getByText('Please include a case across midnight.').waitFor()
+      await button('Review changes').click()
+      await page.locator('.rv-full').waitFor()
+      await context.app.evaluate(() => globalThis.releaseDraft())
+      await button('Review and submit').click()
+      await page.locator('.rv-draft').getByText(complete, { exact: true }).waitFor()
+      assert.deepEqual(await context.app.evaluate(() => globalThis.reviewWrites), [])
+    },
+  )
+
+  test(
     'keeps a review draft when another client changes the pending review before confirmation',
     { timeout: 30000 },
     async (t) => {

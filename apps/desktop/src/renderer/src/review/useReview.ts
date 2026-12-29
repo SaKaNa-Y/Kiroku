@@ -10,7 +10,7 @@ import type {
   ReviewRequest,
 } from '../../../shared/review'
 
-export type Status = ReviewFailure | 'sent' | 'pendingSaved' | 'saveFailed'
+export type Status = ReviewFailure | 'sent' | 'pendingSaved' | 'saveFailed' | 'previousEditFailed'
 type Preview = { action: ReviewAction; ticket: string }
 export type Receipt = { status: Status; completed?: number }
 
@@ -18,6 +18,24 @@ export function writeReceipt(action: ReviewAction, result: ReviewOutput): Receip
   if (result.kind === 'sent') return { status: action.kind === 'pending' ? 'pendingSaved' : 'sent' }
   if (result.kind === 'error') return { status: result.reason, completed: result.completed }
   return { status: 'uncertain' }
+}
+
+// Opening a new snapshot invalidates the previous editor. Keep the final save
+// visible across mounts for this credential and PR, without caching draft text.
+const pendingSaves = new Map<string, Promise<boolean>>()
+const interrupted = new Set<string>()
+
+function trackSave(key: string, save: Promise<boolean>) {
+  pendingSaves.set(key, save)
+  void save.then((ok) => {
+    if (pendingSaves.get(key) !== save) return
+    pendingSaves.delete(key)
+    interrupted.delete(key)
+    if (!ok) {
+      if (interrupted.size >= 64) interrupted.delete(interrupted.values().next().value!)
+      interrupted.add(key)
+    }
+  })
 }
 
 export function useReview(item: WorkItem, account: Account) {
@@ -39,6 +57,7 @@ export function useReview(item: WorkItem, account: Account) {
   }, [])
   const current = useRef<ReviewData | undefined>(undefined)
   const locked = useRef(false)
+  const saveKey = JSON.stringify([account.version, item.id])
   const saves = useRef(Promise.resolve(true))
   const update = (next?: ReviewData) => {
     current.current = next
@@ -83,6 +102,7 @@ export function useReview(item: WorkItem, account: Account) {
       }
       return result.kind === 'saved'
     })
+    trackSave(saveKey, saves.current)
   }
 
   async function run(operation: (view: ReviewData | undefined) => Promise<void>) {
@@ -102,6 +122,9 @@ export function useReview(item: WorkItem, account: Account) {
     }
   }
   async function load(afterWrite = false) {
+    const outstanding = pendingSaves.get(saveKey)
+    if (outstanding) await outstanding
+    if (!active.current) return false
     const before = current.current
     setPreviousPending(undefined)
     const result = await call({ kind: 'open', repo: item.repo, number: item.number, id: item.id })
@@ -113,6 +136,7 @@ export function useReview(item: WorkItem, account: Account) {
       )
         setPreviousPending(before.pending)
       setExpired(false)
+      if (active.current && interrupted.delete(saveKey)) setStatus('previousEditFailed')
       update(result.data)
       return true
     }

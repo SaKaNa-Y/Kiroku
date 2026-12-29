@@ -16,6 +16,7 @@ function Message({ status }: { status: Status }) {
       sent: t('prReview.sent'),
       pendingSaved: t('prReview.pendingSaved'),
       saveFailed: t('prReview.saveFailed'),
+      previousEditFailed: t('prReview.previousEditFailed'),
     } satisfies Record<Status, string>
   )[status]
 }

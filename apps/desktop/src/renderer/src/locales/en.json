@@ -77,6 +77,7 @@
     "responsive": "Responsive",
     "retrySave": "Retry local save",
     "saveDraft": "Save draft",
+    "previousEditFailed": "The last edit could not be saved before you left. Check the restored draft before sending.",
     "saveFailed": "The latest edit is still in this view. Save it before leaving.",
     "saveRemote": "Save selected comments to GitHub",
     "saving": "Saving drafts…",

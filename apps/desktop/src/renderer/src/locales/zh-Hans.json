@@ -77,6 +77,7 @@
     "responsive": "自适应",
     "retrySave": "重试本地保存",
     "saveDraft": "保存草稿",
+    "previousEditFailed": "离开前最后一次编辑未能保存。请先核对恢复的草稿，再发送。",
     "saveFailed": "最近的编辑仅保留在当前视图中，请在离开前保存。",
     "saveRemote": "将所选评论保存到 GitHub",
     "saving": "正在保存草稿…",
