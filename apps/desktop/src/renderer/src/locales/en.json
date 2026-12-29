@@ -523,6 +523,7 @@
     "session": "This session only",
     "signout": "Sign out",
     "remove": "Sign out of @{{login}}?",
+    "keepDrafts": "Unpublished review drafts stay encrypted on this Mac. To reopen them, sign in with this account so Kiroku can verify access to the pull request.",
     "keep": "Kiroku removes this connection and any saved token from this Mac. Your records and CLI login stay intact. The token remains valid on GitHub until it expires or you revoke it.",
     "terminal": "Your default CLI login stays unchanged.",
     "back": "Back",

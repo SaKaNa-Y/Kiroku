@@ -234,6 +234,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                   <>
                     <Dialog.Title>{t('gh.remove', { login: account.login })}</Dialog.Title>
                     <p>{t('gh.keep')}</p>
+                    <p>{t('gh.keepDrafts')}</p>
                     <div className="gh-buttons">
                       <button disabled={busy} onClick={close}>
                         {t('cancel')}
