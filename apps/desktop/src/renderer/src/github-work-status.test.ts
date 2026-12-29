@@ -112,10 +112,31 @@ it('only marks a wait on request and treats a later update as activity', () => {
   expect(workStatus(row({ queued: true }), earlier)).toBe('activity')
   expect(workStatus(row({ review: 'CHANGES_REQUESTED' }), earlier)).toBe('changes')
   expect(workStatus(row({ requested: 1 }, ['reviews']), earlier)).toBe('review')
+  expect(workStatus(row({ draft: true, review: 'CHANGES_REQUESTED' }), earlier)).toBe('changes')
+  expect(workStatus(row({ queued: true, requested: 1 }, ['reviews']), earlier)).toBe('review')
+  for (const pending of [row({ checks: 'FAILURE' }), row({ mergeable: 'CONFLICTING' })]) {
+    expect(workStatus(pending, updatedAt)).toBe('reply')
+    expect(workStatus(pending, earlier)).toBe('activity')
+  }
   expect(workStatus(blocked, '2026-05-03T12:00:00.000Z')).toBe('reply')
   expect(workStatus({ item: issue, roles: ['assigned'] })).toBe('assigned')
   expect(workStatus({ item: issue, roles: ['assigned'] }, updatedAt)).toBe('reply')
   expect(workStatus({ item: issue, roles: [] })).toBe('open')
+})
+
+it('uses the latest observation when a direct link also turns up on a later page', () => {
+  const older = { ...item, updatedAt: '2026-05-01T12:00:00.000Z' }
+  const newer = row({ review: 'CHANGES_REQUESTED' }).item
+  const page = (entry: WorkItem) => ({
+    kind: 'overview' as const,
+    partial: false,
+    pages: [{ role: 'authored' as const, items: [entry], next: null }],
+  })
+  const list = mergeWork(page(older), undefined, newer)
+  expect(list.rows[0].item).toBe(newer)
+  expect(updateListed(list, older).rows[0].item).toBe(newer)
+  expect(mergeWork(page(newer), undefined, older).rows[0].item).toBe(newer)
+  expect(mergeWork(page(older), undefined, { ...newer, state: 'MERGED' }).rows).toEqual([])
 })
 
 it('counts a multi-role PR once and keeps both filters when grouping loaded pages', () => {

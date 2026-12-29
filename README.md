@@ -30,7 +30,7 @@ Select a result, paste a GitHub issue or PR link, or enter `owner/repo#123`. Kir
 
 The overview groups each item once under **My turn**, **Waiting on others** or **Other work**. Use the role buttons to narrow the list. Open a PR to see its review decision, checks for the current commit, merge status and your access. **Ready to merge** is a guide. Confirm the final conditions on GitHub.
 
-Choose **Wait for a reply** in a conversation to mark it for this session. After you refresh, a later update appears as **New activity**. It may be a comment or a label change. Choose **Clear wait** to return to the current GitHub status. Review requests and required changes take priority.
+Open an item in the overview and choose **Wait for a reply**. When you reload the item, a newer update appears as **New activity**. A comment or label change can trigger it. Review requests and required changes take priority. Choose **Clear wait** to return to the current GitHub status. Direct links outside the loaded lists have no wait button.
 
 Recent visits and wait markers last for the session. For a remembered account, Kiroku can reopen the workspace after a restart. It saves the account binding and an optional conversation ID. Choose **Resume conversation** to check access before displaying the content.
 

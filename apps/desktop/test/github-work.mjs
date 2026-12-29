@@ -237,6 +237,66 @@ export function registerWork(fixture) {
   )
 
   test(
+    'keeps an open reader and its wait marker in sync with a later page',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const link = work.locator('.work-link input')
+      const details = work.locator('.work-details')
+      const mark = work.getByRole('button', { name: 'Wait for a reply', exact: true })
+      const more = work.locator('.work-pages button')
+      const row = (number) => work.locator('.work-row').filter({ hasText: '#' + number })
+      await page.locator('.work-entry').click()
+      await row(58).waitFor()
+      await link.fill('demo/trips#73')
+      await link.press('Enter')
+      await details.getByText('Ready to merge', { exact: true }).waitFor()
+      assert.equal(await row(73).count(), 0)
+      assert.equal(await mark.count(), 0)
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[7]
+        entry.updatedAt = '2026-06-05T01:20:00Z'
+        entry.headRefOid = 'c'.repeat(40)
+        entry.reviewDecision = 'CHANGES_REQUESTED'
+        entry.commits.nodes[0].commit = {
+          oid: entry.headRefOid,
+          statusCheckRollup: { state: 'FAILURE' },
+        }
+      })
+      await more.click()
+      await row(73).filter({ hasText: 'Changes requested' }).waitFor()
+      assert.match(await details.innerText(), /Changes requested/)
+      assert.equal(await details.locator('code').innerText(), 'ccccccc')
+      assert.equal(await mark.count(), 0)
+      await work.getByRole('button', { name: 'Refresh conversation' }).click()
+      await work.getByText('Please include a case across midnight.').waitFor()
+      await work.getByRole('button', { name: 'Refresh overview' }).click()
+      await more.waitFor()
+      await row(58).click()
+      await mark.waitFor()
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[1]
+        entry.updatedAt = '2026-06-05T01:30:00Z'
+        entry.commits.nodes[0].commit.statusCheckRollup.state = 'FAILURE'
+      })
+      await more.click()
+      await row(58).filter({ hasText: 'Checks failed' }).waitFor()
+      await mark.click()
+      await row(58).filter({ hasText: 'Waiting for a reply' }).waitFor()
+      assert.match(await details.innerText(), /Waiting for a reply/)
+      await app.evaluate(() => {
+        globalThis.workNodes[1].updatedAt = '2026-06-05T01:45:00Z'
+      })
+      await work.getByRole('button', { name: 'Refresh overview' }).click()
+      await row(58).filter({ hasText: 'New activity' }).waitFor()
+      assert.match(await row(58).innerText(), /New activity · Checks failed/)
+    },
+  )
+
+  test(
     'locks an open conversation on CLI rotation even when the login and scopes match',
     { timeout: 30000 },
     async (t) => {

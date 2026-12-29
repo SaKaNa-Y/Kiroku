@@ -10,6 +10,7 @@ export type WorkList = {
 export function mergeWork(
   result: Extract<WorkResult, { kind: 'overview' }>,
   previous?: WorkList,
+  reading?: WorkItem,
 ): WorkList {
   const rows = new Map(previous?.rows.map((row) => [row.item.id, row]))
   const next = { ...previous?.next }
@@ -18,7 +19,11 @@ export function mergeWork(
     const repeated = page.next && next[page.role] === page.next
     if (repeated) partial = true
     next[page.role] = (!repeated && page.next) || undefined
-    for (const item of page.items) {
+    for (const incoming of page.items) {
+      // A direct read can precede the page that first includes this conversation.
+      const item =
+        reading?.id === incoming.id && reading.updatedAt > incoming.updatedAt ? reading : incoming
+      if (item.state !== 'OPEN') continue
       const current = rows.get(item.id)
       const roles = new Set(current?.roles)
       roles.add(page.role)
@@ -40,6 +45,7 @@ export function updateListed(list: WorkList, item: WorkItem): WorkList {
   const rows = list.rows.flatMap((row) => {
     if (row.item.id !== item.id) return [row]
     if (item.state !== 'OPEN') return []
+    if (row.item.updatedAt > item.updatedAt) return [row]
     const roles = row.roles.filter((role) => role !== 'reviews' || item.pull?.requested !== 0)
     return roles.length ? [{ item, roles }] : []
   })

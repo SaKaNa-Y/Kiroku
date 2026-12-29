@@ -120,7 +120,8 @@ export function WorkDetails({
     requestReview: t('workState.requestNote'),
     unknown: t('workState.unknownNote'),
   }
-  const canWait = workStatus(row, row.item.updatedAt) === 'reply'
+  // Only the role lists can bring a marked item back on an overview refresh.
+  const canWait = row.roles.length > 0 && workStatus(row, row.item.updatedAt) === 'reply'
   return (
     <div className="work-details">
       <div className="work-action">

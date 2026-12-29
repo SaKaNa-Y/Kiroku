@@ -115,7 +115,9 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
         setDestination(undefined)
         remember()
       }
-      setList((previous) => mergeWork(data, request.kind === 'more' ? previous : undefined))
+      setList((previous) =>
+        request.kind === 'more' ? mergeWork(data, previous, thread?.item) : mergeWork(data),
+      )
     } else if (data.kind === 'thread') {
       confirmed.current.set(data.item, ticket)
       setDestination(undefined)
@@ -128,9 +130,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }
   }
 
-  function toggleWait() {
-    if (!thread || thread.item.state !== 'OPEN') return
-    const { id, updatedAt } = thread.item
+  function toggleWait({ id, updatedAt }: WorkItem) {
+    if (thread?.item.id !== id || thread.item.state !== 'OPEN') return
     setWaits((previous) => {
       const next = new Map(previous)
       if (!next.delete(id)) next.set(id, updatedAt)

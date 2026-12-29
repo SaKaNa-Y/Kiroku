@@ -278,8 +278,13 @@ function Reader({ session }: { session: Session }) {
     if (thread) title.current?.focus({ preventScroll: true })
   }, [thread])
   if (!thread) return null
-  const { item } = thread
-  const roles = session.list?.rows.find((row) => row.item.id === item.id)?.roles ?? []
+  const row = session.list?.rows.find((row) => row.item.id === thread.item.id) ?? {
+    item: thread.item,
+    roles: [],
+  }
+  const { item } = row
+  const stale =
+    item.updatedAt !== thread.item.updatedAt || item.pull?.head !== thread.item.pull?.head
   const stamp = (when: string) =>
     new Date(when).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
   return (
@@ -306,21 +311,35 @@ function Reader({ session }: { session: Session }) {
           {t('work.updated', { date: stamp(item.updatedAt) })}
         </small>
         <WorkDetails
-          row={{ item, roles }}
+          row={row}
           since={session.waits.get(item.id)}
-          toggleWait={session.toggleWait}
+          toggleWait={() => session.toggleWait(item)}
         />
-        <p>{thread.body || t('work.noBody')}</p>
-        <h3>{t('work.comments')}</h3>
-        {thread.partial && <small>{t('work.preview')}</small>}
-        {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
-        {thread.comments.map((comment, index) => (
-          <section key={index}>
-            <strong>{comment.author ? '@' + comment.author : t('work.unknownAuthor')}</strong>{' '}
-            <small>{stamp(comment.createdAt)}</small>
-            <p>{comment.body}</p>
-          </section>
-        ))}
+        {stale ? (
+          <div className="work-action">
+            <small role="status">{t('workState.stale')}</small>
+            <button
+              disabled={!!session.pending}
+              onClick={() => void session.load({ kind: 'read', target: item.url })}
+            >
+              {t('workState.refresh')}
+            </button>
+          </div>
+        ) : (
+          <>
+            <p>{thread.body || t('work.noBody')}</p>
+            <h3>{t('work.comments')}</h3>
+            {thread.partial && <small>{t('work.preview')}</small>}
+            {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
+            {thread.comments.map((comment, index) => (
+              <section key={index}>
+                <strong>{comment.author ? '@' + comment.author : t('work.unknownAuthor')}</strong>{' '}
+                <small>{stamp(comment.createdAt)}</small>
+                <p>{comment.body}</p>
+              </section>
+            ))}
+          </>
+        )}
       </div>
     </article>
   )

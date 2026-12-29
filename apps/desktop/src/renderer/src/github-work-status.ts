@@ -29,13 +29,9 @@ export function workStatus({ item, roles }: WorkRow, waitingSince?: string): Wor
   if (item.state !== 'OPEN') return 'finished'
   const pr = item.pull
   const draft = pr?.draft || pr?.mergeState === 'DRAFT'
-  if (pr && !draft && !pr.queued) {
+  if (pr) {
     if (item.mine && pr.review === 'CHANGES_REQUESTED') return 'changes'
     if (roles.includes('reviews')) return pr.requested === 0 ? 'unknown' : 'review'
-    if (item.mine) {
-      if (pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return 'conflicts'
-      if (pr.checks === 'FAILURE' || pr.checks === 'ERROR') return 'failed'
-    }
   }
 
   // Both timestamps are GitHub's normalized updatedAt. Even a label edit can advance it.
@@ -45,6 +41,10 @@ export function workStatus({ item, roles }: WorkRow, waitingSince?: string): Wor
   if (waitingSince) return 'reply'
   if (!pr) return roles.includes('assigned') ? 'assigned' : 'open'
 
+  if (item.mine) {
+    if (pr.mergeable === 'CONFLICTING' || pr.mergeState === 'DIRTY') return 'conflicts'
+    if (pr.checks === 'FAILURE' || pr.checks === 'ERROR') return 'failed'
+  }
   if (item.mine && pr.requested) return 'awaitingReview'
   if (item.mine && pr.requested === 0 && pr.review === 'REVIEW_REQUIRED') return 'requestReview'
   if (pr.checks === 'PENDING' || pr.checks === 'EXPECTED') return 'checking'
