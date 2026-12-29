@@ -163,6 +163,221 @@ esac
 
 export function registerWork(fixture) {
   test(
+    'groups open work by the next action and explains changes without writing to GitHub',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const row = (number) => work.locator('.work-row').filter({ hasText: '#' + number })
+      const button = (name) => work.getByRole('button', { name, exact: true })
+      const details = work.locator('.work-details')
+      const requests = () => app.evaluate(() => globalThis.lookups.length)
+      const groups = () => work.locator('.work-group h2').allTextContents()
+      await page.locator('.work-entry').click()
+      await row(104).waitFor()
+      assert.deepEqual(await groups(), ['My turn 3', 'Waiting on others 2', 'Other work 2'])
+      assert.equal(await row(104).count(), 1)
+      assert.match(await row(104).innerText(), /Changes requested · Checks failed/)
+      assert.match(await row(37).innerText(), /Draft/)
+      assert.match(await row(42).innerText(), /Waiting for a maintainer/)
+      await row(104).click()
+      await details.getByText('Failed', { exact: true }).waitFor()
+      assert.equal(await details.locator('code').innerText(), 'aaaaaaa')
+      assert.equal(await button('Wait for a reply').count(), 0)
+      await row(58).click()
+      await button('Wait for a reply').waitFor()
+      const reads = await requests()
+      const stored = await page.evaluate(() => JSON.stringify(localStorage))
+      await button('Wait for a reply').click()
+      await row(58).filter({ hasText: 'Waiting for a reply' }).waitFor()
+      assert.deepEqual(await groups(), ['My turn 3', 'Waiting on others 3', 'Other work 1'])
+      assert.equal(await requests(), reads)
+      assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), stored)
+      await page.keyboard.press('Escape')
+      await work.waitFor({ state: 'hidden' })
+      await page.locator('.work-entry').click()
+      await row(58).filter({ hasText: 'Waiting for a reply' }).waitFor()
+      await app.evaluate(() => {
+        const [change, waiting, external] = globalThis.workNodes
+        waiting.updatedAt = '2026-06-04T10:20:00Z'
+        external.repository.viewerPermission = 'WRITE'
+        Object.assign(change, {
+          reviewDecision: 'APPROVED',
+          mergeStateStatus: 'CLEAN',
+          headRefOid: 'b'.repeat(40),
+        })
+        change.commits.nodes[0].commit.statusCheckRollup.state = 'SUCCESS'
+      })
+      await button('Refresh overview').click()
+      await row(58).filter({ hasText: 'New activity' }).waitFor()
+      assert.match(await row(104).innerText(), /Merge status unknown/)
+      assert.match(await row(42).innerText(), /Ready to merge/)
+      await app.evaluate(() => {
+        globalThis.workNodes[3].repository.viewerPermission = 'READ'
+      })
+      await row(37).click()
+      await details.getByText('Read or triage', { exact: true }).waitFor()
+      assert.match(await row(42).innerText(), /Waiting for a maintainer/)
+      await app.evaluate(() => {
+        const maps = globalThis.workNodes[2]
+        maps.updatedAt = '2026-06-02T11:15:00Z'
+        maps.repository.viewerPermission = 'READ'
+      })
+      await row(42).click()
+      await work.locator('.work-reader h2').filter({ hasText: 'Rank matching' }).waitFor()
+      await details.getByText('Read or triage', { exact: true }).waitFor()
+      assert.match(await row(42).innerText(), /Waiting for a maintainer/)
+      await row(58).click()
+      await details.getByText(/a label change or a comment/).waitFor()
+      await button('Clear wait').click()
+      await row(58).filter({ hasText: 'Merge blocked' }).waitFor()
+      await app.evaluate(() => {
+        const change = globalThis.workNodes[0]
+        change.commits.nodes[0].commit.oid = change.headRefOid
+      })
+      await row(104).click()
+      await details.getByText('Ready to merge', { exact: true }).waitFor()
+      assert.equal(await details.locator('code').innerText(), 'bbbbbbb')
+      assert.match(await details.innerText(), /Confirm the final merge conditions on GitHub/)
+      assert.equal(await work.getByRole('button', { name: 'Merge', exact: true }).count(), 0)
+      await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'zh-Hans' }))
+      await details.getByText('可以合并', { exact: true }).waitFor()
+      await button('待我审查').click()
+      assert.deepEqual(await groups(), ['我来处理 1'])
+      assert.match(await row(81).innerText(), /待我审查/)
+      assert.deepEqual(await app.evaluate(() => globalThis.opened), [])
+    },
+  )
+
+  test(
+    'keeps an open reader and its wait marker in sync with a later page',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const link = work.locator('.work-link input')
+      const details = work.locator('.work-details')
+      const mark = work.getByRole('button', { name: 'Wait for a reply', exact: true })
+      const more = work.locator('.work-pages button')
+      const row = (number) => work.locator('.work-row').filter({ hasText: '#' + number })
+      await page.locator('.work-entry').click()
+      await row(58).waitFor()
+      await link.fill('demo/trips#73')
+      await link.press('Enter')
+      await details.getByText('Ready to merge', { exact: true }).waitFor()
+      assert.equal(await row(73).count(), 0)
+      assert.equal(await mark.count(), 0)
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[7]
+        entry.updatedAt = '2026-06-05T01:20:00Z'
+        entry.headRefOid = 'c'.repeat(40)
+        entry.reviewDecision = 'CHANGES_REQUESTED'
+        entry.commits.nodes[0].commit = {
+          oid: entry.headRefOid,
+          statusCheckRollup: { state: 'FAILURE' },
+        }
+      })
+      await more.click()
+      await row(73).filter({ hasText: 'Changes requested' }).waitFor()
+      assert.match(await details.innerText(), /Changes requested/)
+      assert.equal(await details.locator('code').innerText(), 'ccccccc')
+      assert.equal(await mark.count(), 0)
+      assert.doesNotMatch(await work.innerText(), /Please include a case across midnight/)
+      await work.getByRole('button', { name: 'Refresh conversation' }).click()
+      await work.getByText('Please include a case across midnight.').waitFor()
+      await work.getByRole('button', { name: 'Refresh overview' }).click()
+      await more.waitFor()
+      await row(58).click()
+      await mark.waitFor()
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[1]
+        entry.updatedAt = '2026-06-05T01:30:00Z'
+        entry.commits.nodes[0].commit.statusCheckRollup.state = 'FAILURE'
+      })
+      await more.click()
+      await row(58).filter({ hasText: 'Checks failed' }).waitFor()
+      await mark.click()
+      await row(58).filter({ hasText: 'Waiting for a reply' }).waitFor()
+      assert.match(await details.innerText(), /Waiting for a reply/)
+      await app.evaluate(() => {
+        globalThis.workNodes[1].updatedAt = '2026-06-05T01:45:00Z'
+      })
+      await work.getByRole('button', { name: 'Refresh overview' }).click()
+      await row(58).filter({ hasText: 'New activity' }).waitFor()
+      assert.match(await row(58).innerText(), /New activity · Checks failed/)
+
+      // A direct link can reopen on GitHub before it appears in the loaded results.
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[7]
+        entry.pullState = 'CLOSED'
+        entry.reviewDecision = null
+      })
+      await link.fill('demo/trips#73')
+      await link.press('Enter')
+      await work
+        .locator('.work-reader')
+        .getByText(/#73 · Closed/)
+        .waitFor()
+      await app.evaluate(() => {
+        const entry = globalThis.workNodes[7]
+        entry.pullState = 'OPEN'
+        entry.updatedAt = '2026-06-06T09:00:00Z'
+      })
+      await more.click()
+      await row(73).waitFor()
+      await mark.click()
+      assert.match(await row(73).innerText(), /Waiting for a reply/)
+      await work.getByRole('button', { name: 'Clear wait' }).click()
+      assert.match(await row(73).innerText(), /Checks failed/)
+
+      // The first page omits the reopened PR. A stale second page must not undo the update.
+      await work.locator('.work-refresh').click()
+      await more.waitFor()
+      assert.equal(await row(73).count(), 0)
+      await app.evaluate(
+        (_, entry) => (globalThis.workNodes[7] = entry),
+        pull('trips', 73, 'Load the next itinerary'),
+      )
+      await more.click()
+      assert.match(await row(73).innerText(), /Checks failed/)
+
+      // An older search result can still show a passing PR after changes or closure.
+      const passing = pull('calendar', 104, 'Support exceptions for repeating events')
+      const refreshWithOldResult = async () => {
+        await app.evaluate((_, entry) => (globalThis.workNodes[0] = entry), passing)
+        await work.locator('.work-refresh').click()
+        await work.locator('.work-reader').waitFor({ state: 'detached' })
+      }
+      await app.evaluate(() => {
+        globalThis.workNodes[0].updatedAt = '2026-06-06T10:00:00Z'
+      })
+      await row(104).click()
+      await details.getByText('Changes requested', { exact: true }).waitFor()
+      await refreshWithOldResult()
+      assert.match(await row(104).innerText(), /Changes requested · Checks failed/)
+      await app.evaluate(() => {
+        Object.assign(globalThis.workNodes[0], {
+          pullState: 'CLOSED',
+          updatedAt: '2026-06-06T11:00:00Z',
+        })
+      })
+      await row(104).click()
+      await work.getByText(/#104 · Closed/).waitFor()
+      await refreshWithOldResult()
+      assert.equal(await row(104).count(), 0)
+      await app.evaluate(() => {
+        globalThis.workNodes[0].updatedAt = '2026-06-06T12:00:00Z'
+      })
+      await work.locator('.work-refresh').click()
+      await row(104).filter({ hasText: 'Ready to merge' }).waitFor()
+    },
+  )
+
+  test(
     'locks an open conversation on CLI rotation even when the login and scopes match',
     { timeout: 30000 },
     async (t) => {
@@ -337,21 +552,26 @@ export function registerWork(fixture) {
       const page = await prepareWork(context)
       const work = page.locator('.github-work')
       const row = (number) => work.locator('.work-row').filter({ hasText: '#' + number })
-      const delay = async () => {
-        await app.evaluate(() => {
+      const delay = async (overview = false) => {
+        await app.evaluate((_, overview) => {
           const original = globalThis.fetch
+          const blocked = Promise.withResolvers()
+          globalThis.blockedRead = blocked.promise
           globalThis.fetch = async (url, init) => {
-            if (init?.body && JSON.parse(init.body).variables.number === 104) {
+            const query = init?.body && JSON.parse(init.body).variables
+            if (overview ? query?.authored : query?.number === 104) {
               globalThis.fetch = original
               return new Promise((resolve) => {
                 globalThis.denyAccess = () => resolve(new Response(null, { status: 403 }))
+                blocked.resolve()
               })
             }
             return original(url, init)
           }
-        })
-        await row(104).click()
-        await work.locator('.work-loading').waitFor()
+        }, overview)
+        if (overview) await work.locator('.work-refresh').click()
+        else await row(104).click()
+        await app.evaluate(() => globalThis.blockedRead)
       }
       await page.locator('.work-entry').click()
       await row(104).click()
@@ -363,15 +583,74 @@ export function registerWork(fixture) {
       await row(104).waitFor({ state: 'detached' })
       assert.doesNotMatch(await work.textContent(), /demo\/calendar|Support exceptions/)
       assert.match(await work.locator('.work-reader h2').innerText(), /night transfers/)
+
+      // A newer page can confirm the summary, but it cannot authorize a previous conversation.
       await work.locator('.work-refresh').click()
-      await row(104).waitFor()
+      await row(58).click()
+      await work.getByText('Please include a case across midnight.').waitFor()
       await delay()
-      await row(104).click()
-      await work.locator('.work-reader h2').filter({ hasText: 'Support exceptions' }).waitFor()
+      const link = work.locator('.work-link input')
+      await link.fill('invalid')
+      await link.press('Enter')
+      await work.getByRole('alert').waitFor()
+      await work.locator('.work-pages button').click()
+      await row(73).waitFor()
       await app.evaluate(() => globalThis.denyAccess())
-      await row(58).waitFor({ state: 'detached' })
-      assert.ok(await row(104).isVisible())
-      assert.match(await work.locator('.work-reader h2').innerText(), /Support exceptions/)
+      await row(104).waitFor({ state: 'detached' })
+      assert.ok(await row(58).isVisible())
+      assert.equal(await work.locator('.work-reader').count(), 0)
+
+      const original = await app.evaluate(() => globalThis.workNodes[0])
+      for (const order of [
+        'same version',
+        'success first',
+        'overview denied first',
+        'denial first',
+      ]) {
+        const denyFirst = order === 'denial first' || order === 'overview denied first'
+        await app.evaluate((_, entry) => (globalThis.workNodes[0] = entry), original)
+        await work.locator('.work-refresh').click()
+        await row(58).waitFor()
+        await work.locator('.work-loading').waitFor({ state: 'detached' })
+        await delay(order === 'overview denied first')
+        if (order !== 'same version') {
+          const entry = pull('calendar', 104, 'Support exceptions for repeating events', {
+            updatedAt: '2026-06-02T11:15:00Z',
+          })
+          await app.evaluate((_, entry) => (globalThis.workNodes[0] = entry), entry)
+        }
+        if (denyFirst) {
+          await app.evaluate(() => {
+            const original = globalThis.fetch
+            const gate = new Promise((resolve) => {
+              globalThis.allowRead = resolve
+            })
+            globalThis.fetch = async (url, init) => {
+              if (init?.body && JSON.parse(init.body).variables.number === 104) {
+                globalThis.fetch = original
+                await gate
+              }
+              return original(url, init)
+            }
+          })
+        }
+        await row(104).click()
+        if (denyFirst) {
+          await app.evaluate(() => globalThis.denyAccess())
+          await row(104).waitFor({ state: 'detached' })
+          await app.evaluate(() => globalThis.allowRead())
+        }
+        await work.locator('.work-reader h2').filter({ hasText: 'Support exceptions' }).waitFor()
+        if (!denyFirst) await app.evaluate(() => globalThis.denyAccess())
+        await row(58).waitFor({ state: 'detached' })
+        assert.equal(await row(104).count(), 1)
+        assert.match(await row(104).innerText(), /Changes requested · Checks failed/)
+        assert.match(await work.locator('.work-details').innerText(), /Changes requested/)
+        if (order !== 'same version') {
+          assert.match(await work.innerText(), /Refresh conversation/)
+          assert.doesNotMatch(await work.innerText(), /Skip a single date|across midnight/)
+        }
+      }
       await app.evaluate(() => {
         globalThis.fetch = async () => new Response(null, { status: 404 })
       })
