@@ -2,6 +2,7 @@ import { statusProvider, verificationFailure, withRecordsLimits } from '#src/gh'
 import { allowance, object, secondaryLimit, timestamp } from '#src/status'
 import { targetResolver, targetUrl } from '#src/targets'
 import { workQuery } from '#src/work-query'
+import { addAbortListener } from 'node:events'
 import type { RequestProvider, SyncOptions } from '#src/index'
 import type {
   PullFacts,
@@ -235,6 +236,15 @@ function isThrottled(error: unknown) {
   )
 }
 
+// A CLI credential check can outlive this caller and still serve other requests.
+function waitForWork<T>(request: Promise<T>, signal: AbortSignal) {
+  let listener: Disposable
+  const aborted = new Promise<never>((_, reject) => {
+    listener = addAbortListener(signal, () => reject(signal.reason))
+  })
+  return Promise.race([request, aborted]).finally(() => listener[Symbol.dispose]())
+}
+
 /** On-demand GitHub.com work. Never return raw GraphQL errors, tokens or unrelated fields. */
 export async function readGitHubWork(
   provider: RequestProvider,
@@ -256,13 +266,14 @@ export async function readGitHubWork(
     return { kind: 'error', reason: 'limited' }
   }
   try {
-    const response = await withRecordsLimits(() =>
+    const request = withRecordsLimits(() =>
       statusProvider(provider).request('POST', '/graphql', {
         body: query.body,
         signal,
         mutates: false,
       }),
     )
+    const response = await waitForWork(request, signal)
     signal.throwIfAborted()
     const envelope = response.data
     const data = object(envelope) && envelope.data

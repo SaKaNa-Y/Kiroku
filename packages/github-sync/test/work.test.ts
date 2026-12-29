@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { readGitHubWork, type RequestProvider } from '@kiroku/github-sync'
 import type { WorkRequest } from '@kiroku/github-sync/work'
 
@@ -225,6 +226,30 @@ test('discards a response after caller cancellation even when a provider ignores
     readGitHubWork(provider, 56, { kind: 'overview' }, { signal: controller.signal }),
     { name: 'AbortError' },
   )
+})
+
+test('cancels one caller while another still waits for the same provider response', async () => {
+  let release!: () => void
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const provider: RequestProvider = {
+    async request() {
+      await waiting
+      return { status: 200, headers: new Headers(), data: { data: { viewer, ...overview } } }
+    },
+  }
+  const read = (signal: AbortSignal) =>
+    readGitHubWork(provider, 56, { kind: 'overview' }, { signal })
+  const controller = new AbortController()
+  const first = read(controller.signal)
+  const second = read(new AbortController().signal)
+  const reason = new Error('Stopped waiting')
+  controller.abort(reason)
+  const outcome = await Promise.race([first.catch((error: unknown) => error), setImmediate()])
+  release()
+  assert.equal(outcome, reason)
+  assert.equal((await second).kind, 'overview')
 })
 
 test('keeps siblings and the next page when a node or a nullable field fails', async () => {
