@@ -983,6 +983,41 @@ it('checks the current REST deadline when restoring a saved CLI login', async ()
   expect(api).toHaveBeenCalledTimes(2)
 })
 
+it.each(['pause', 'sign out'])(
+  'stops a cancelled CLI preview before sending a request after %s',
+  async (action) => {
+    const { dir, api, version } = await cliFixture()
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const restored = new Accounts(dir, async (...args) => {
+      if (!args[1]) {
+        started.resolve()
+        await release.promise
+      }
+      return verifyCliAccount(...args)
+    })
+    const preview = restored.run({ action: 'verify-cli', login: 'work', replacing: version })
+    await started.promise
+    await restored.run({ action: 'cancel' })
+    const retryAt = Date.now() + 90_000
+    if (action === 'pause') {
+      api.mockResolvedValueOnce(restLimitResponse(200, retryAt, 1, 'new-login'))
+      expect(await restored.run({ action: 'recheck', version })).toMatchObject({
+        accounts: [{ state: 'paused', retryAt }],
+      })
+    } else {
+      api.mockResolvedValueOnce(restLimitResponse(429, retryAt))
+      expect(await restored.run({ action: 'recheck', version })).toEqual({ kind: 'unavailable' })
+      expect(await restored.run({ action: 'remove', version, confirmed: true })).toMatchObject({
+        accounts: [],
+      })
+    }
+    release.resolve()
+    expect(await preview).toEqual({ kind: 'stale' })
+    expect(api).toHaveBeenCalledTimes(2)
+  },
+)
+
 it.each(['cli', 'restored', 'token', 'different user', 'renamed', 'renamed on restart'])(
   'keeps the final REST deadline only for the same user after losing access: %s',
   async (source) => {

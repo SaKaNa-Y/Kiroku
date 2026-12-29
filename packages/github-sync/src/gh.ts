@@ -254,14 +254,14 @@ export function gh({
   return cliClient(instance, user, 'standalone').provider
 }
 
-type SavedAccount = () => { id: number; retryAt?: number } | undefined
+type VerificationContext = () => { id?: number; retryAt?: number; cancelled?: boolean }
 
 /** Verify the selected GitHub.com login before returning a client pinned to that identity. */
 export async function verifyCliAccount(
   login: string,
   restoring = false,
   signal?: AbortSignal,
-  savedAccount?: SavedAccount,
+  context?: VerificationContext,
 ): Promise<
   Account & {
     provider: GitHubProvider
@@ -271,7 +271,7 @@ export async function verifyCliAccount(
   }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, 'desktop', restoring, savedAccount).verifyAccount(signal)
+  return cliClient('github.com', login, 'desktop', restoring, context).verifyAccount(signal)
 }
 
 function cliClient(
@@ -279,7 +279,7 @@ function cliClient(
   user: string | undefined,
   mode: 'desktop' | 'standalone',
   restoring = false,
-  savedAccount?: SavedAccount,
+  context?: VerificationContext,
 ) {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
@@ -291,7 +291,9 @@ function cliClient(
   let session: AccountSession | undefined
 
   function checkRestLimit() {
-    const until = Math.max(verifyAfter, session?.retryAt('core') ?? savedAccount?.()?.retryAt ?? 0)
+    const verification = session ? undefined : context?.()
+    if (verification?.cancelled) throw new Error('GitHub sign-in cancelled.')
+    const until = Math.max(verifyAfter, session?.retryAt('core') ?? verification?.retryAt ?? 0)
     if (until > Date.now()) {
       // A rejected CLI token must be paused even if we cannot probe its replacement.
       if (rejected) throw new RecoveryLimited(until)
@@ -335,7 +337,7 @@ function cliClient(
     }
     // A rename invalidates the selected CLI login. Only the same user keeps the deadline.
     if (login && next.login.toLowerCase() !== login.toLowerCase()) {
-      const id = account?.id ?? savedAccount?.()?.id
+      const id = account?.id ?? context?.().id
       throw unauthorized(next.id === id ? next.restRetryAt : undefined)
     }
     if (account) checkBinding(account, next, cached?.token !== token)

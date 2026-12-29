@@ -338,7 +338,11 @@ export class Accounts {
     try {
       const identity =
         input.action === 'verify-cli'
-          ? await this.verify(input.login, false, undefined, () => row?.info)
+          ? await this.verify(input.login, false, undefined, () => ({
+              id: row?.info.id,
+              retryAt: this.rows.find((r) => r.info.id === row?.info.id)?.info.retryAt,
+              cancelled: this.selection !== selection || Date.now() >= selection.expires,
+            }))
           : await verifyTokenAccount(input.token)
       // Canceling a preview discards its credentials, but cannot refund a request.
       const until = identity.restRetryAt
@@ -405,7 +409,7 @@ export class Accounts {
         (sameLogin || failure.status === 'rejected')
       )
         await this.exclusive(() => this.limitRest(row, failure.retryAt))
-      if (this.selection !== selection) return { kind: 'stale' }
+      if (this.selection !== selection || Date.now() >= selection.expires) return { kind: 'stale' }
       if (failure.status === 'rate-limited')
         return {
           kind: 'rate-limited',
