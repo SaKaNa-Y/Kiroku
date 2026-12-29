@@ -2,6 +2,8 @@ import type { RecordsSync } from './sync'
 import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
+import { workInput } from '../shared/github-work'
+import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import type { WebContents, WebFrameMain } from 'electron'
 import type { CommonError, ImportRequest, Requests, Result } from '../shared/bridge'
 import type { Diagnostics } from './diagnostics'
@@ -119,6 +121,39 @@ export function registerImports(
       }
       throw error
     }
+  })
+  if (accounts) {
+    const unsubscribe = accounts.onSessionEnded((version) => {
+      try {
+        if (contents.isDestroyed()) return
+        const frame = contents.mainFrame
+        if (!frame.detached && frame.url === entry) frame.send(channels.githubSessionEnded, version)
+      } catch {
+        // A closing window must not interrupt credential retirement.
+      }
+    })
+    contents.once('destroyed', unsubscribe)
+  }
+  handle('githubWork', workInput, async ({ version, request }, frame) => {
+    const current = () =>
+      !contents.isDestroyed() &&
+      !frame.detached &&
+      frame === contents.mainFrame &&
+      frame.url === entry
+    if (!accounts || !(await activated()) || !current()) return fail('ACCESS_DENIED')
+    if (request.kind === 'browser') {
+      const ref = targetResolver()(request.url)
+      if (!openExternal || !ref || targetUrl(ref) !== request.url.toLowerCase())
+        return fail('INVALID_REQUEST')
+      const result = await accounts.run({ action: 'list' })
+      const owner = result.kind === 'accounts' ? result.accounts[0] : undefined
+      if (!owner || owner.version !== version || owner.state !== 'connected' || !current())
+        return fail('ACCESS_DENIED')
+      await openExternal(targetUrl(ref))
+      return { status: 'ok' as const, data: { kind: 'opened' as const } }
+    }
+    const data = await accounts.readWork(version, request)
+    return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')

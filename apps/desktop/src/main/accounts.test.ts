@@ -562,3 +562,64 @@ it('defers other destinations on a REST limit without borrowing GraphQL allowanc
   })
   expect(api).toHaveBeenCalledTimes(3)
 })
+
+it('withdraws an in-flight work page when its account is removed and reconnected', async () => {
+  const { accounts } = await setup()
+  const original = await connect(accounts, 'work')
+  const ended = vi.fn()
+  const unsubscribe = accounts.onSessionEnded(ended)
+  const pending = deferred<void>()
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    await pending.promise
+    const empty = { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } }
+    return Response.json({
+      data: { viewer: { databaseId: 1 }, authored: empty, assigned: empty, reviews: empty },
+    })
+  })
+  onTestFinished(() => {
+    fetch.mockRestore()
+  })
+  const request = { kind: 'overview' } as const
+  const first = accounts.readWork(original.version, request)
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  await accounts.run({ action: 'remove', version: original.version, confirmed: true })
+  expect(ended).toHaveBeenCalledExactlyOnceWith(original.version)
+  const next = await connect(accounts, 'work')
+  expect(next.version).not.toBe(original.version)
+  pending.resolve()
+  const stale = { kind: 'error', reason: 'account' }
+  expect(await first).toEqual(stale)
+  expect(await accounts.readWork(original.version, request)).toEqual(stale)
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(await accounts.readWork(next.version, request)).toMatchObject({
+    kind: 'overview',
+    partial: false,
+  })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  unsubscribe()
+})
+
+it('stops workspace reads after the last funded response without losing that page', async () => {
+  const { accounts } = await setup()
+  const { version } = await connect(accounts, 'work')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    Response.json({
+      data: {
+        viewer: { databaseId: 1 },
+        rateLimit: { remaining: 0, cost: 1, resetAt: new Date(Date.now() + 120000).toISOString() },
+        assigned: { nodes: [], issueCount: 0, pageInfo: { hasNextPage: false } },
+      },
+    }),
+  )
+  onTestFinished(() => {
+    fetch.mockRestore()
+  })
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+    kind: 'overview',
+    partial: true,
+  })
+  expect(await accounts.readWork(version, { kind: 'read', target: 'example/calendar#42' })).toEqual(
+    { kind: 'error', reason: 'limited' },
+  )
+  expect(fetch).toHaveBeenCalledOnce()
+})

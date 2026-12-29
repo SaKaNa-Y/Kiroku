@@ -1,4 +1,5 @@
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
+import type { Accounts } from './accounts'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { resolve } from 'node:path'
@@ -87,6 +88,7 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
   const frame = { url: 'file:///app/index.html', send: vi.fn(), detached: false }
   const contents = Object.assign(new EventEmitter(), {
     mainFrame: frame,
+    isDestroyed: () => false,
     ipc: { handle: handlers.set.bind(handlers) },
   })
   const workspace = new Workspace(async () => [])
@@ -94,6 +96,8 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
   const cancel = vi.spyOn(workspace, 'cancel')
   const activated = vi.fn(async () => false)
   const openForm = vi.fn(async (_url: string) => {})
+  const readWork = vi.fn(async () => ({ kind: 'thread', body: 'Private conversation' }))
+  const accounts = { readWork, onSessionEnded: () => () => {} }
   registerImports(
     contents as unknown as WebContents,
     frame.url,
@@ -103,14 +107,36 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
     undefined,
     undefined,
     activated,
-    undefined,
+    accounts as unknown as Accounts,
     openForm,
   )
   const event = { sender: contents, senderFrame: frame }
+  const work = (request: unknown) =>
+    handlers.get(channels.githubWork)!(event as unknown as IpcMainInvokeEvent, {
+      version: randomUUID(),
+      request,
+    })
+  expect(await work({ kind: 'overview' })).toMatchObject({ error: { code: 'ACCESS_DENIED' } })
+  expect(await work({ kind: 'overview', query: 'raw' })).toMatchObject({
+    error: { code: 'INVALID_REQUEST' },
+  })
+  expect(readWork).not.toHaveBeenCalled()
   const form = handlers.get(channels.openTokenForm)!
   const invoke = (type: string) => form(event as unknown as IpcMainInvokeEvent, { type })
   expect(await invoke('classic')).toMatchObject({ error: { code: 'ACCESS_DENIED' } })
   activated.mockResolvedValue(true)
+  expect(await work({ kind: 'browser', url: 'https://example.com/other' })).toMatchObject({
+    error: { code: 'INVALID_REQUEST' },
+  })
+  readWork.mockImplementationOnce(async () => {
+    frame.detached = true
+    return { kind: 'thread', body: 'Private conversation' }
+  })
+  expect(await work({ kind: 'read', target: 'demo/transit#81' })).toEqual({
+    status: 'error',
+    error: { code: 'ACCESS_DENIED' },
+  })
+  frame.detached = false
   expect(await invoke('other')).toMatchObject({ error: { code: 'INVALID_REQUEST' } })
   await invoke('classic')
   await invoke('fine-grained')
@@ -139,6 +165,7 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
     [channels.githubAccounts, { action: 'verify-cli', login: 'reader' }],
     [channels.githubAccounts, { action: 'verify-token', token: 'ghp_sentinel' }],
     [channels.githubAccounts, { action: 'remove', version: randomUUID(), confirmed: true }],
+    [channels.githubWork, { version: randomUUID(), request: { kind: 'overview' } }],
     [channels.listConnections, {}],
     [
       channels.resumeCollection,

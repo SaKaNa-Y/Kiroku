@@ -5,6 +5,7 @@ import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   createGitHubSync,
+  readGitHubWork,
   repositoryVisibility,
   type SyncResult,
   verifyCliAccount,
@@ -12,6 +13,7 @@ import {
   isCredentialRejected,
   verificationFailure,
 } from '@kiroku/github-sync'
+import type { WorkRequest, WorkResult } from '@kiroku/github-sync/work'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
 import { account, type Account, type AccountRequest, type AccountResult } from '../shared/accounts'
@@ -71,6 +73,8 @@ export class Accounts {
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly destinationLimits = new WeakMap<Verified, number>()
+  private readonly workLimits = new WeakMap<Verified, number>()
+  private readonly sessionListeners = new Set<(version: string) => void>()
   private readonly clients = new Map<number, Verified>()
   private selection?: {
     candidate?: Binding
@@ -141,11 +145,20 @@ export class Accounts {
     this.unsavedDeactivations.clear()
   }
 
+  onSessionEnded(listener: (version: string) => void) {
+    this.sessionListeners.add(listener)
+    return () => this.sessionListeners.delete(listener)
+  }
+
   private retire(id: number) {
     this.plan = undefined
     this.activity.get(id)?.abort()
     this.activity.delete(id)
     this.clients.delete(id)
+    const current = this.rows.find((r) => r.info.id === id)?.info
+    if (current?.state === 'connected') {
+      for (const notify of this.sessionListeners) notify(current.version)
+    }
   }
 
   private async remove(version: string): Promise<AccountResult> {
@@ -184,8 +197,8 @@ export class Accounts {
     if (current && current.info.sessionOnly !== next.info.sessionOnly) await this.avatars.clear()
     // Switching to session access must still erase a remembered binding.
     if (!next.info.sessionOnly || (current && !current.info.sessionOnly)) await this.persist([next])
-    this.rows = [next]
     this.retire(id)
+    this.rows = [next]
     if (client) {
       this.clients.set(id, client)
       this.plan = nextVerification(next.info, false)
@@ -348,6 +361,36 @@ export class Accounts {
     const check = this.refresh(version, manual).finally(() => this.pending.delete(version))
     this.pending.set(version, check)
     return check
+  }
+
+  async readWork(version: string, request: WorkRequest): Promise<WorkResult> {
+    const stale = { kind: 'error', reason: 'account' } as const
+    const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
+    if (!row || row.info.state !== 'connected') return stale
+    const id = row.info.id
+    if (!this.clients.has(id)) await this.recheck(version)
+    if (!this.rows.includes(row)) return stale
+    const client = this.clients.get(id)
+    if (!client || client.isPaused()) return stale
+    const deadline = () => Math.max(row.info.retryAt ?? 0, this.workLimits.get(client) ?? 0)
+    if (deadline() > Date.now()) return { kind: 'error', reason: 'limited' }
+    const controller = this.activity.get(id) ?? new AbortController()
+    this.activity.set(id, controller)
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)])
+    const result = await readGitHubWork(client.provider, id, request, {
+      signal,
+      onLimit: (until) => this.workLimits.set(client, Math.max(deadline(), until)),
+      onBudget: (budget) => this.budgets.set(client, { ...budget, observedAt: Date.now() }),
+    }).catch(() => ({ kind: 'error', reason: 'unavailable' }) as const)
+    return this.exclusive(async () => {
+      if (controller.signal.aborted || !this.rows.includes(row) || this.clients.get(id) !== client)
+        return stale
+      if (client.isPaused()) {
+        await this.pause(row)
+        return stale
+      }
+      return result
+    })
   }
 
   // Main process only. A caller must authorize the repository before requesting a status.
