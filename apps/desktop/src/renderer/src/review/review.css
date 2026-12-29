@@ -335,6 +335,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.rv-code .rv-eof {
+  display: block;
+  color: var(--sub);
+  font-style: italic;
+  user-select: none;
+}
 .rv-added {
   color: var(--add);
 }

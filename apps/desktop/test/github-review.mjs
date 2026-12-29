@@ -245,6 +245,27 @@ export function registerReview(fixture) {
       assert.equal(await diff.inputValue(), 'c'.repeat(40))
       await page.locator('.work-list').waitFor({ state: 'hidden' })
       await diff.selectOption('')
+      const layout = page.getByRole('combobox', { name: 'Diff layout' })
+      for (const mode of ['split', 'unified']) {
+        await layout.selectOption(mode)
+        for (const [side, token] of [
+          ['LEFT', '5'],
+          ['RIGHT', '7'],
+        ]) {
+          const span = page
+            .locator('.rv-code code[data-op="' + side + '"] .shiki-token')
+            .filter({ hasText: token })
+            .first()
+          await span.waitFor()
+          assert.ok(
+            await span.evaluate(
+              (node) => getComputedStyle(node).color !== getComputedStyle(node.parentElement).color,
+            ),
+          )
+        }
+        await button('Comment on old line 41').waitFor()
+        await button('Comment on new line 42').waitFor()
+      }
       await button('Comment on new line 42').click()
       const body = 'Please test the midnight connection.'
       await page.getByRole('textbox', { name: 'Line comment' }).fill(body)

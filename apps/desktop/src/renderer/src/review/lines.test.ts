@@ -60,3 +60,33 @@ it('permits context on the new side only and checks both old-side range endpoint
   expect(validRange(patch, { side: 'RIGHT', start: 49, line: 52 })).toBe(false)
   expect(validRange(patch, { side: 'RIGHT', start: 52, line: 51 })).toBe(false)
 })
+
+it.each([true, false])('distinguishes adding and removing a final newline in split=%s', (split) => {
+  const base = { oldStart: 1, newStart: 1, header: '@@ -1 +1 @@' }
+  const marker = '\\ No newline at end of file'
+  const side = (lines: string[]) =>
+    rows({ ...base, lines }, split)
+      .flatMap((row) => [row.left, row.right])
+      .filter((cell) => cell?.noNewline)
+      .map((cell) => [cell?.side, cell?.line])
+  expect(side(['-same', marker, '+same'])).toEqual([['LEFT', 1]])
+  expect(side(['-same', '+same', marker])).toEqual([['RIGHT', 1]])
+  expect(side([' same', marker])).toEqual([
+    ['LEFT', 1],
+    ['RIGHT', 1],
+  ])
+})
+
+it('handles blank lines and an empty side without inventing a comment anchor', () => {
+  const addition = {
+    oldStart: 1,
+    newStart: 1,
+    header: '@@ -0,0 +1,2 @@',
+    lines: ['+', '+const train = "<img>"'],
+  }
+  expect(rows(addition, true).map(({ left, right }) => [left, right?.line, right?.text])).toEqual([
+    [undefined, 1, ''],
+    [undefined, 2, 'const train = "<img>"'],
+  ])
+  expect(rows({ ...addition, header: '@@ -0,0 +1,3 @@' }, false)).toEqual([])
+})
