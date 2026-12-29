@@ -10,6 +10,7 @@ import type {
 } from '../../shared/checks'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 import { LogPool } from './body'
+import { AccessDenied } from '../work-access'
 import { attempt, history, overview, sourceFile, stepStream, type Target } from './metadata'
 import { Transfer } from './transfer'
 
@@ -192,6 +193,20 @@ class Scope {
 }
 
 const scopes = new WeakMap<AbortSignal, Scope>()
+
+export async function denyChecks(lifetime: AbortSignal, denied: AccessDenied['scope']) {
+  const scope = scopes.get(lifetime)
+  if (!scope) return
+  const waits = []
+  for (const [id, { target }] of scope.readers) {
+    if (
+      target.repo.toLowerCase() === denied.repo.toLowerCase() &&
+      (denied.number === undefined || target.number === denied.number)
+    )
+      waits.push(scope.release(id))
+  }
+  await Promise.all(waits)
+}
 export function verifiedRun(
   session: GitHubSession,
   reader: string,
@@ -365,6 +380,12 @@ export async function runChecks(
       : denied
   } catch (error) {
     if (!session.current() || session.lifetime.aborted) return denied
+    if (error instanceof AccessDenied) {
+      const revoked = denyChecks(session.lifetime, error.scope)
+      session.denied?.(error.scope)
+      await revoked
+      return denied
+    }
     const status = error instanceof GitHubFailure ? error.status : 0
     if (status === 429) return { kind: 'error', reason: 'limited' }
     if (

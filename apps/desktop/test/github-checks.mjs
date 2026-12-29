@@ -94,6 +94,14 @@ export async function prepareChecks(context) {
       if (!auth?.endsWith(' github_pat_example')) throw new Error('Wrong account')
       globalThis.checks.push(query ? query.split('(')[0] : address.slice(api.length))
       if (query) {
+        if (globalThis.denyCheckRead)
+          return Response.json({
+            data: {
+              viewer: { databaseId: 42 },
+              repository: { nameWithOwner: repo, pullRequest: null },
+            },
+            errors: [{ type: 'FORBIDDEN', path: ['repository', 'pullRequest'] }],
+          })
         const data = query.startsWith('query CheckSource')
           ? {
               object: {
@@ -175,9 +183,26 @@ export function registerChecks(fixture) {
         await page.evaluate(() => JSON.stringify(localStorage)),
         /Received 5 minutes|sig=fixture/,
       )
-      await button('Close log').click()
-      await button('Checks and logs').click()
-      await page.getByText('Please include a case across midnight.').waitFor()
+      await context.app.evaluate(() => {
+        globalThis.denyCheckRead = true
+      })
+      await button('Refresh checks').click()
+      await page.getByText('Please include a case across midnight.').waitFor({ state: 'detached' })
+      assert.equal(await page.locator('.ci-panel').count(), 0)
+      assert.equal(await page.locator('.work-row').filter({ hasText: '#81' }).count(), 0)
+      await page.locator('.work-row').filter({ hasText: '#32' }).waitFor()
     },
   )
+
+  test('can collapse a log without leaving the conversation', async (t) => {
+    const page = await prepareChecks(await fixture(t))
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Checks and logs').click()
+    await button('Jobs and steps').click()
+    await button('View log').click()
+    await page.getByText('End of step confirmed', { exact: true }).waitFor()
+    await button('Close log').click()
+    await button('Checks and logs').click()
+    await page.getByText('Please include a case across midnight.').waitFor()
+  })
 }

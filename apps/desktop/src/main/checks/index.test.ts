@@ -583,3 +583,52 @@ it('exposes the canonical HTTPS provider address as text only for external check
   expect(browser).not.toHaveBeenCalled()
   expect(stream).not.toHaveBeenCalled()
 })
+
+it.each(['repository', 'pullRequest'] as const)(
+  'revokes open readers on a %s denial, even from the source view',
+  async (level) => {
+    const { call, list, jobs, graphql, session, check } = await fixture()
+    const report = vi.fn()
+    session.denied = report
+    const other = randomUUID()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    await call({ kind: 'overview', ...target, reader: other })
+    const rows = { kind: 'rows', reader, view, start: 1, count: 1 } as const
+    const source = {
+      kind: 'source',
+      reader,
+      sha,
+      check: check.id,
+      index: 0,
+      path: check.annotations.nodes[0].path,
+      line: 42,
+    } as const
+    const viewer = { databaseId: 15 }
+    graphql.mockResolvedValueOnce({
+      data: { viewer, repository: { nameWithOwner: repo, object: null } },
+      errors: [{ type: 'NOT_FOUND', path: ['repository', 'object'] }],
+    })
+    expect(await call(source)).toMatchObject({ reason: 'source' })
+    expect(await call(rows)).toMatchObject({ rows: [{ text: 'reading' }] })
+    expect(report).not.toHaveBeenCalled()
+    const repository = level === 'repository' ? null : { nameWithOwner: repo, pullRequest: null }
+    graphql.mockResolvedValueOnce({
+      data: { viewer, repository },
+      errors: [
+        {
+          type: 'FORBIDDEN',
+          path: repository ? ['repository', 'pullRequest'] : ['repository'],
+        },
+      ],
+    })
+    const denied = repository ? await list() : await call(source)
+    expect(denied).toMatchObject({ kind: 'error', reason: 'account' })
+    expect(report).toHaveBeenCalledWith(repository ? { repo, number: target.number } : { repo })
+    expect(await call(rows)).toMatchObject({ kind: 'error' })
+    expect(await call({ kind: 'history', reader: other })).toMatchObject({ kind: 'error' })
+    expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+  },
+)

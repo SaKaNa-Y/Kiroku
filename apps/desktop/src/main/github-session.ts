@@ -1,10 +1,12 @@
 import { isWorkThrottled, type verifyCliAccount } from '@kiroku/github-sync'
 import type { TokenStorage } from './token-storage'
+import type { WorkScope } from '../shared/bridge'
 import type { Account } from '../shared/accounts'
 
 // Main-process capability. Never accept raw paths, methods or GraphQL from the renderer.
 // Responses are the decoded JSON payload or null for a successful empty response.
 export interface GitHubSession {
+  denied?(scope: WorkScope): void
   account: Account
   /** Cancellation for the active request. */
   signal: AbortSignal

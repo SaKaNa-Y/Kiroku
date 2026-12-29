@@ -29,7 +29,10 @@ export type GitHubCliHint =
   | { kind: 'unconfigured' }
   | { kind: 'unavailable' }
 
+export type WorkScope = { repo: string; number?: number }
+
 export interface GitHubApi {
+  onGitHubAccessDenied(listener: (version: string, denied: WorkScope) => void): () => void
   openTokenForm(input: { type: 'classic' | 'fine-grained' }): Promise<Result<null, CommonError>>
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>
@@ -110,6 +113,7 @@ export const channels = {
   githubAccounts: 'kiroku:github-accounts',
   githubChecks: 'kiroku:github-checks',
   githubWork: 'kiroku:github-work',
+  githubAccessDenied: 'kiroku:github-access-denied',
   githubSessionEnded: 'kiroku:github-session-ended',
   openTokenForm: 'kiroku:open-token-form',
   getGitHubCliHint: 'kiroku:github-cli-hint',

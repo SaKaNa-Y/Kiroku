@@ -8,7 +8,7 @@ import type {
   RunRef,
   Step,
 } from '../../shared/checks'
-import { isWorkThrottled } from '@kiroku/github-sync'
+import { checkAccess } from '../work-access'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 
 type Fields = Record<string, unknown>
@@ -257,7 +257,7 @@ async function query(session: GitHubSession, target: Target, document: string, v
   const data = fields(result.data)
   const repository = fields(data.repository)
   const errors = Array.isArray(result.errors) ? result.errors : []
-  if (isWorkThrottled(result)) throw new GitHubFailure(429)
+  checkAccess(result, target)
   if (
     !session.current() ||
     fields(data.viewer).databaseId !== session.account.id ||

@@ -2,7 +2,7 @@ import type { RecordsSync } from './sync'
 import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
-import { runChecks } from './checks'
+import { denyChecks, runChecks } from './checks'
 import { checksInput } from '../shared/checks'
 import { workInput } from '../shared/github-work'
 import { targetResolver, targetUrl } from '@kiroku/github-sync'
@@ -142,6 +142,10 @@ export function registerImports(
     const active = (githubFrame ??= { frame, version, controller: new AbortController() })
     const result = await accounts.session(version, active.controller.signal, current)
     if (!result && githubFrame === active) endSession()
+    if (result)
+      result.denied = (scope) => {
+        if (result.current()) frame.send(channels.githubAccessDenied, version, scope)
+      }
     return result
   }
   if (accounts) {
@@ -189,6 +193,13 @@ export function registerImports(
       return { status: 'ok' as const, data: { kind: 'opened' as const } }
     }
     const data = await accounts.readWork(version, request)
+    if (
+      data.kind === 'error' &&
+      data.reason === 'inaccessible' &&
+      data.denied &&
+      githubFrame?.version === version
+    )
+      await denyChecks(githubFrame.controller.signal, data.denied)
     return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
