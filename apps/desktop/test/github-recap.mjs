@@ -25,6 +25,12 @@ async function linkedCollection({ home, app }, suffix = '') {
           '` `ours` [Transit](https://github.com/demo/transit/pull/81' +
           suffix +
           ')',
+        ...(suffix
+          ? [
+              '- **Delivery** `fix` `ours` [Variant](https://github.com/demo/transit/pull/82)',
+              '- **Next action** `after-merge` Retry after merge.',
+            ]
+          : []),
         '- **Next action** `now` `build=preview-b` Check the boundary.',
         '## 2026-02-14',
         '- **Decision** `selected` `id=old` Assume four minutes.',
@@ -72,11 +78,15 @@ export function registerRecap(fixture) {
     const section = page.locator('.record-chapter.implementation')
     await section.locator('summary').waitFor()
     if (!(await section.evaluate((node) => node.open))) await section.locator('summary').click()
-    const open = section.getByRole('button', { name: 'Open in Kiroku' })
+    const open = section.getByRole('button', { name: 'Open in Kiroku' }).first()
     await open.waitFor({ timeout: 3500 })
     assert.equal(await open.getAttribute('data-target'), 'https://github.com/demo/transit/pull/81')
     await open.click()
-    await page.locator('.work-reader .recap').waitFor()
+    await page.getByRole('button', { name: 'Read with context' }).click()
+    await page
+      .locator('.work-reader .recap')
+      .getByText(/Several fixes are linked/)
+      .waitFor()
     assert.match(await page.locator('.work-reader').innerText(), /#81/)
   })
 

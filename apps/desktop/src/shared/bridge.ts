@@ -82,6 +82,11 @@ export interface RecordLink {
 
 export interface CollectionView {
   recordLinks?: RecordLink[]
+  unresolvedTargets?: {
+    recordRef: string
+    line: number
+    reason: 'missing-fix' | 'ambiguous-fixes' | 'unavailable-target'
+  }[]
   example?: true
   initialRecord?: RecordSummary
   connectionId?: string

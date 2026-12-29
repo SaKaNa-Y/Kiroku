@@ -10,7 +10,7 @@ export function recordLinks(inventory: ActiveCollection['inventory']) {
     inventory.projects.flatMap((p) => p.records.map((r) => [r.recordRef, r] as const)),
   )
   const links: RecordLink[] = []
-  const { targets } = collectTargets(inventory, targetResolver(), true)
+  const { targets, unresolved } = collectTargets(inventory, targetResolver(), true)
   for (const { ref, deliveries, waits } of targets) {
     const seen = new Map<string, RecordLink>()
     for (const { projectId, recordRef, at, role } of [
@@ -40,5 +40,12 @@ export function recordLinks(inventory: ActiveCollection['inventory']) {
       link.roles.push({ role, line: at.line })
     }
   }
-  return links
+  return {
+    recordLinks: links,
+    unresolvedTargets: unresolved.map(({ recordRef, at, reason }) => ({
+      recordRef,
+      line: at.line,
+      reason,
+    })),
+  }
 }
