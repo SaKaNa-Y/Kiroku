@@ -339,6 +339,31 @@ test('isolates a failed author or comment within a conversation, including after
   }
 })
 
+test('reports a budget limit without hiding a separate access denial', async () => {
+  const budget = { type: 'RATE_LIMITED', path: ['rateLimit', 'cost'] }
+  for (const request of [
+    { kind: 'read', target: pull.url },
+    { kind: 'resume', id: thread.id },
+  ] as const) {
+    const root = request.kind === 'read' ? 'repository' : 'node'
+    const data = { [root]: null, rateLimit: null }
+    const denied = { type: 'FORBIDDEN', path: [root] }
+    for (const errors of [
+      [denied, budget],
+      [budget, denied],
+    ]) {
+      const { read, deadlines } = setup(data, errors)
+      const result = await read(request)
+      assert.equal(result.kind, 'error')
+      assert.equal(result.reason, 'inaccessible')
+      assert.equal(deadlines.length, 1)
+    }
+    const limited = setup(data, [{ type: 'RATE_LIMITED', path: [root] }])
+    assert.deepEqual(await limited.read(request), { kind: 'error', reason: 'limited' })
+    assert.equal(limited.deadlines.length, 1)
+  }
+})
+
 test('preserves confirmed work on a field-level limit and tolerates missing budget metadata', async () => {
   const data = {
     ...overview,

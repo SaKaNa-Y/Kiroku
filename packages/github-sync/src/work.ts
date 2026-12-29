@@ -226,6 +226,15 @@ function overview(
   return pages.length ? { kind: 'overview', pages, partial } : unavailable
 }
 
+function isThrottled(error: unknown) {
+  return (
+    secondaryLimit(error) ||
+    (object(error) &&
+      (error.type === 'RATE_LIMITED' ||
+        (object(error.extensions) && error.extensions.code === 'RATE_LIMITED')))
+  )
+}
+
 /** On-demand GitHub.com work. Never return raw GraphQL errors, tokens or unrelated fields. */
 export async function readGitHubWork(
   provider: RequestProvider,
@@ -282,13 +291,7 @@ export async function readGitHubWork(
       return limited((retryAt ?? limitReset)?.getTime())
 
     // A throttled field can coexist with funded results in a single HTTP 200.
-    const throttled = errors.some(
-      (e) =>
-        secondaryLimit(e) ||
-        (object(e) &&
-          (e.type === 'RATE_LIMITED' ||
-            (object(e.extensions) && e.extensions.code === 'RATE_LIMITED'))),
-    )
+    const throttled = errors.some(isThrottled)
     if (throttled || exhausted || retryAt)
       limited((retryAt ?? (throttled ? limitReset : undefined))?.getTime())
     const failure = throttled ? ({ kind: 'error', reason: 'limited' } as const) : unavailable
@@ -301,11 +304,14 @@ export async function readGitHubWork(
     const roots = query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
     const readable = { ...data }
     let partial = false
+    let workThrottled = false
     for (const e of errors) {
       if (!object(e) || !Array.isArray(e.path) || e.path.length > 16) return failure
       const [root, ...rest] = e.path
+      // A limit on the budget field delays future reads but cannot mask a denial.
       if (root === 'rateLimit') continue
       if (!roots.includes(root)) return failure
+      workThrottled ||= isThrottled(e)
       partial = true
       readable[root] = withoutField(readable[root], rest)
     }
@@ -313,7 +319,7 @@ export async function readGitHubWork(
       query.kind === 'thread'
         ? thread(readable, query, partial)
         : overview(readable, query, partial)
-    return throttled && result.kind === 'error' ? failure : result
+    return workThrottled && result.kind === 'error' ? failure : result
   } catch (error) {
     signal.throwIfAborted()
     const failure = verificationFailure(error)
