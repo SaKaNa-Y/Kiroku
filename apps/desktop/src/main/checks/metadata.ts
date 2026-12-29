@@ -8,6 +8,7 @@ import type {
   RunRef,
   Step,
 } from '../../shared/checks'
+import { isWorkThrottled } from '@kiroku/github-sync'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 
 type Fields = Record<string, unknown>
@@ -112,6 +113,48 @@ function linkedRun(raw: unknown, target: Target, sha: string): RunRef | undefine
   }
 }
 
+// Provider targets are untrusted text. Show the canonical host separately
+// and never turn one into an action or pass a credential URL to the renderer.
+function providerAddress(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    value.length > 2048 ||
+    !/^https:\/\/[^/?#]+/i.test(value) ||
+    /[\\\s\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(value) ||
+    /%(?![a-f\d]{2})/i.test(value) ||
+    /^https:\/\/[^/?#]*@/i.test(value)
+  )
+    return
+  try {
+    const url = new URL(value)
+    if (
+      url.protocol !== 'https:' ||
+      !url.host ||
+      url.username ||
+      url.password ||
+      url.href.length > 2048
+    )
+      return
+    if (
+      !url.hostname.startsWith('[') &&
+      (url.hostname.length > 253 ||
+        url.hostname.split('.').some((part) => !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(part)))
+    )
+      return
+    for (const key of url.searchParams.keys()) {
+      if (
+        /^(?:.*[-_])?(?:token|key|sig|signature|secret|password|authorization|credential)$/i.test(
+          key,
+        )
+      )
+        return
+    }
+    return { host: url.host, url: url.href }
+  } catch {
+    return
+  }
+}
+
 function check(raw: unknown, target: Target, sha: string): CheckRow | undefined {
   const node = fields(raw)
   if (typeof node.id !== 'string' || !node.id || node.id.length > 256) return
@@ -121,6 +164,7 @@ function check(raw: unknown, target: Target, sha: string): CheckRow | undefined 
       id: node.id,
       name: text(node.context),
       provider: text(fields(node.creator).login),
+      external: { address: providerAddress(node.targetUrl) },
       description: text(node.description, 2048),
       state: state(node.state),
       annotations: [],
@@ -146,6 +190,7 @@ function check(raw: unknown, target: Target, sha: string): CheckRow | undefined 
     id: node.id,
     name: text(node.name),
     provider: text(fields(suite.app).name),
+    external: suite.workflowRun == null ? { address: providerAddress(node.detailsUrl) } : undefined,
     description: text(node.title || node.summary, 2048),
     state: state(node.conclusion, node.status),
     annotations: values.slice(0, 5).filter(Boolean).map(annotation),
@@ -178,7 +223,7 @@ const commitFields = `
             annotationLevel path title message location { start { line } end { line } }
           } }
         }
-        ... on StatusContext { id context state creator { login } description commit { oid } }
+        ... on StatusContext { id context state creator { login } description targetUrl commit { oid } }
       }
     }
   }`
@@ -212,7 +257,7 @@ async function query(session: GitHubSession, target: Target, document: string, v
   const data = fields(result.data)
   const repository = fields(data.repository)
   const errors = Array.isArray(result.errors) ? result.errors : []
-  if (errors.some((item) => fields(item).type === 'RATE_LIMITED')) throw new GitHubFailure(429)
+  if (isWorkThrottled(result)) throw new GitHubFailure(429)
   if (
     !session.current() ||
     fields(data.viewer).databaseId !== session.account.id ||

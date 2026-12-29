@@ -270,3 +270,33 @@ it('groups the assertion immediately after a failure heading without merging sep
   })
   await log.close()
 })
+
+it('retains the chosen line and consecutive earlier and later pages within the UTF-8 text budget', async () => {
+  const log = create(new LogPool())
+  const rows = Array.from({ length: 500 }, (_, i) => {
+    const line = i + 1
+    if (line === 1) return '##[group]Tests'
+    if (line === 451) return '##[endgroup]'
+    return (line === 299 ? '##[error]' : '') + '猫'.repeat(3000)
+  })
+  await log.begin(chunks(...rows.map((row) => row + '\n')))
+  let data = await log.advance(false, signal)
+  while (data.phase === 'reading') data = await log.advance(false, signal)
+  expect(data.groups).toEqual([{ name: 'Tests', start: 1, end: 451 }])
+  expect(data.errors).toEqual([{ start: 299, end: 299 }])
+  const center = (await log.index.rows(200, 200, signal, 299)).rows
+  expect(center.some((row) => row.number === 299)).toBe(true)
+  const first = center[0].number
+  const last = center.at(-1)!.number
+  const earlier = (await log.index.rows(first - 200, 200, signal, first - 1)).rows
+  const later = (await log.index.rows(last + 1, 451 - last, signal, last + 1)).rows
+  expect(earlier.at(-1)!.number).toBe(first - 1)
+  expect(later[0].number).toBe(last + 1)
+  for (const page of [earlier, center, later]) {
+    expect(page.reduce((sum, row) => sum + Buffer.byteLength(row.text), 0)).toBeLessThanOrEqual(
+      96 * 1024,
+    )
+    expect(page.map((row) => row.number)).toEqual(page.map((_, i) => page[0].number + i))
+  }
+  await log.close()
+})

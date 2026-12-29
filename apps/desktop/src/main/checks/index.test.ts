@@ -287,6 +287,7 @@ it('rejects misbound workflow links and limits the renderer to trusted routes', 
     { kind: 'overview', ...target, repo: 'demo/..' },
     { kind: 'overview', ...target, repo: 'demo/name?x' },
     { kind: 'rows', view, reader, start: 1, count: 201 },
+    { kind: 'rows', view, reader, start: 1, count: 10, focus: 0 },
     { kind: 'source', reader, check: 'x', sha, index: 0, url: 'file:///tmp' },
   ]) {
     expect(checksInput.safeParse({ version: session.account.version, request }).success).toBe(false)
@@ -524,4 +525,61 @@ it('closes a pending step without retiring its account or starting a late downlo
   expect(stream).not.toHaveBeenCalled()
   expect(verifiedRun(session, reader, 428, 2)).toBeDefined()
   expect(await call(open)).toMatchObject({ kind: 'progress' })
+})
+
+it('exposes the canonical HTTPS provider address as text only for external checks', async () => {
+  const { list, graphql, envelope, pullRequest, contexts, check, browser, stream } = await fixture()
+  const status = contexts.nodes[1]
+  const run = {
+    ...check,
+    id: 'outside',
+    detailsUrl: 'https://Builder.Example:8443/logs/42',
+    checkSuite: { ...check.checkSuite, workflowRun: null },
+  }
+  function withProvider(targetUrl: string) {
+    const commit = {
+      oid: sha,
+      statusCheckRollup: {
+        state: 'FAILURE',
+        contexts: { ...contexts, nodes: [check, run, { ...status, targetUrl }] },
+      },
+    }
+    graphql.mockResolvedValueOnce(
+      envelope({ pullRequest: { ...pullRequest, commits: { nodes: [{ commit }] } } }),
+    )
+    return list()
+  }
+  const result = await withProvider('https://Preview.example/build?job=1#test')
+  expect(graphql.mock.calls[0][0]).toContain('targetUrl')
+  if (result.kind !== 'overview') throw new Error('Missing checks')
+  expect(result.checks[0].run?.id).toBe(428)
+  expect(result.checks[0].external).toBeUndefined()
+  expect(result.checks[1].external?.address).toEqual({
+    host: 'builder.example:8443',
+    url: 'https://builder.example:8443/logs/42',
+  })
+  expect(result.checks[1].run).toBeUndefined()
+  expect(result.checks[2].external?.address).toEqual({
+    host: 'preview.example',
+    url: 'https://preview.example/build?job=1#test',
+  })
+  for (const unsafe of [
+    'http://example.com',
+    'javascript:alert(1)',
+    'file:///tmp',
+    'https:///fake.example',
+    'https://github.com@outside.example',
+    'https://user:password@outside.example/',
+    'https://outside.example\\@other.example',
+    'https://a..example',
+    'https://outside.example/\u202e',
+    'https://example.com?sig=private',
+  ]) {
+    const data = await withProvider(unsafe)
+    if (data.kind !== 'overview') throw new Error('Missing checks')
+    expect(data.checks[2].external).toBeDefined()
+    expect(data.checks[2].external?.address).toBeUndefined()
+  }
+  expect(browser).not.toHaveBeenCalled()
+  expect(stream).not.toHaveBeenCalled()
 })

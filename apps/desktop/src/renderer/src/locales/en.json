@@ -102,7 +102,10 @@
     "incomplete": "The rest of the step is unread.",
     "pin": "Pin source beside the log",
     "pinned": "Pinned source",
-    "unpin": "Unpin"
+    "unpin": "Unpin",
+    "external": "External check · Step logs are unavailable here.",
+    "groups": "Browse output groups",
+    "center": "Return to selected line {{line}}"
   },
   "recap": {
     "title": "Linked records",

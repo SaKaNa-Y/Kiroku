@@ -19,6 +19,7 @@ export type Excerpt = {
   radius: number
   before: number
   after: number
+  groupStart?: number
 }
 export const nearby: Excerpt = { mode: 'nearby', radius: 5, before: 0, after: 0 }
 
@@ -30,6 +31,17 @@ export function focusLine(data: Progress, selection?: number) {
   )
 }
 
+export function retryLine(fromStart: boolean, choice: number | undefined, previous: number) {
+  return fromStart ? 1 : (choice ?? previous)
+}
+
+export function selectedGroup(data: Progress, line: number, start?: number) {
+  return data.groups.find(
+    (item) =>
+      item.start <= line && item.end >= line && (start === undefined || start === item.start),
+  )
+}
+
 export function focusedRange(
   data: Progress,
   line: number,
@@ -37,9 +49,8 @@ export function focusedRange(
   full: boolean,
   tail: boolean,
 ): Block {
-  if (full) return { start: line, end: Math.min(data.lines, line + 199) }
-  const group =
-    view.mode === 'group' && data.groups.find((item) => item.start <= line && item.end >= line)
+  if (full) return { start: 1, end: data.lines }
+  const group = view.mode === 'group' && selectedGroup(data, line, view.groupStart)
   const block = data.errors.find((item) => item.start === line)
   const radius = view.mode === 'compact' || group || tail ? 0 : view.radius
   const start = group ? group.start : line
@@ -48,6 +59,27 @@ export function focusedRange(
     start: Math.max(1, start - radius - view.before),
     end: Math.min(data.lines, end + radius + view.after),
   }
+}
+
+export type Page = { line: number; direction: 'earlier' | 'later' }
+
+// The excerpt describes what is open. Only page through the part that
+// fits in one reply. Anchor subsequent pages at the last visible edge
+// so that a shorter byte-limited page cannot skip a line.
+export function pageRange(range: Block, selected: number, first: number, page?: Page) {
+  const lower = Math.max(first, range.start)
+  const upper = range.end
+  if (lower > upper) return { start: lower, count: 0, focus: lower }
+  const focus = Math.max(lower, Math.min(page?.line ?? selected, upper))
+  const limit = page?.direction === 'earlier' ? focus : upper
+  const start =
+    page?.direction === 'later' ? focus : Math.max(lower, Math.min(focus - 99, limit - 199))
+  return { start, count: Math.min(200, limit - start + 1), focus }
+}
+
+export function needsRefresh(run: RunRef, chosen: number | undefined, loaded: Attempt | undefined) {
+  if (chosen !== undefined && chosen !== run.attempt) return false
+  return !loaded || loaded.partial || loaded.state === 'running' || loaded.state === 'unknown'
 }
 
 function sameJob(job: Job, other: Job) {

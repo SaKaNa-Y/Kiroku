@@ -168,15 +168,23 @@ export class LogIndex {
     }
   }
 
-  async rows(start: number, count: number, signal: AbortSignal) {
+  async rows(start: number, count: number, signal: AbortSignal, focus = start) {
     const rows: LogRow[] = []
+    const pivot = Math.min(start + count - 1, Math.max(start, focus))
     let length = 0
     await this.visit(
       start,
       (row) => {
+        // Keep a contiguous passage containing the requested line, even
+        // when long lines exhaust the byte budget before the row limit.
+        const bytes = Buffer.byteLength(row.text)
+        while (rows.length && length + bytes > 96 * 1024) {
+          if (pivot - rows[0].number <= row.number - pivot) return false
+          length -= Buffer.byteLength(rows.shift()!.text)
+        }
         rows.push(row)
-        length += row.text.length
-        return rows.length < count && length < 96 * 1024
+        length += bytes
+        return row.number - start + 1 < count
       },
       signal,
     )

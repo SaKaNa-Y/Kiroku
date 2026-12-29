@@ -1,6 +1,16 @@
 import { expect, it } from 'vitest'
 import type { Attempt, Job, Progress } from '../../../shared/checks'
-import { compareJob, focusLine, focusedRange, nearby, sameStep } from './model'
+import {
+  compareJob,
+  focusLine,
+  focusedRange,
+  nearby,
+  needsRefresh,
+  pageRange,
+  retryLine,
+  sameStep,
+  selectedGroup,
+} from './model'
 
 const progress: Progress = {
   kind: 'progress',
@@ -95,4 +105,60 @@ it('keeps job results apart from omitted, ambiguous and unknown cases', () => {
   const tab = { view: 't', job: first, run: previous.run, step, manual: false }
   expect(sameStep(tab, previous.run, first, step)).toBe(true)
   expect(sameStep(tab, current.run, first, step)).toBe(false)
+})
+
+it('starts an explicit reread at line one while retry keeps the last chosen position', () => {
+  const complete = { ...progress, phase: 'complete' as const }
+  expect(focusLine(complete, retryLine(true, 24, 15))).toBe(1)
+  expect(focusLine({ ...complete, errors: [] }, retryLine(true, 24, 15))).toBe(1)
+  expect(focusLine(complete, retryLine(false, 24, 15))).toBe(24)
+  expect(focusLine(complete, retryLine(false, undefined, 15))).toBe(15)
+})
+
+it('pages inside an explicit group around the selected error and starts adjacent pages at the actual clipped edges', () => {
+  const group = { name: 'Tests', start: 1, end: 451 }
+  const data = {
+    ...progress,
+    lines: 500,
+    groups: [group, { name: 'Other', start: 452, end: 500 }],
+    errors: [{ start: 299, end: 303 }],
+  }
+  const excerpt = { ...nearby, mode: 'group' as const }
+  const range = focusedRange(data, 299, excerpt, false, false)
+  expect(range).toEqual({ start: 1, end: 451 })
+  expect(pageRange(range, 299, 1)).toEqual({ start: 200, count: 200, focus: 299 })
+  expect(pageRange(range, 299, 1, { direction: 'earlier', line: 295 })).toEqual({
+    start: 96,
+    count: 200,
+    focus: 295,
+  })
+  expect(pageRange(range, 299, 1, { direction: 'later', line: 303 })).toEqual({
+    start: 303,
+    count: 149,
+    focus: 303,
+  })
+  expect(pageRange(range, 299, 284)).toEqual({ start: 284, count: 168, focus: 299 })
+  expect(selectedGroup(data, 452, 452)?.name).toBe('Other')
+  expect(focusedRange(data, 452, { ...excerpt, groupStart: 452 }, false, false)).toEqual({
+    start: 452,
+    end: 500,
+  })
+  expect(focusedRange(data, 299, { ...nearby, before: 260, after: 200 }, false, false)).toEqual({
+    start: 34,
+    end: 500,
+  })
+  expect(pageRange(focusedRange(progress, 15, nearby, true, false), 15, 1)).toEqual({
+    start: 1,
+    count: 32,
+    focus: 15,
+  })
+})
+
+it('refreshes the current attempt after the reader selects it again and leaves earlier attempts in place', () => {
+  const pending = { ...current, state: 'running' as const }
+  expect(needsRefresh(current.run, undefined, pending)).toBe(true)
+  expect(needsRefresh(current.run, 1, pending)).toBe(false)
+  expect(needsRefresh(current.run, 2, pending)).toBe(true)
+  expect(needsRefresh(current.run, 2, current)).toBe(false)
+  expect(needsRefresh(current.run, 2, { ...current, partial: true })).toBe(true)
 })

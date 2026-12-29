@@ -36,6 +36,7 @@ export const checksInput = z.strictObject({
       ...step,
       start: positive,
       count: positive.check(z.maximum(200)),
+      focus: z.optional(positive),
     }),
     z.strictObject({
       kind: z.literal('find'),
@@ -71,6 +72,7 @@ export interface CheckRow {
   id: string
   name: string
   provider: string
+  external?: { address?: { host: string; url: string } }
   state: CheckState
   description: string
   annotations: Annotation[]

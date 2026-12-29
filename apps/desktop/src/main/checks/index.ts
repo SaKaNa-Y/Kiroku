@@ -299,7 +299,7 @@ async function dispatch(
         case 'advance':
           return transfer.advance(request.approve === true, session.signal)
         case 'rows':
-          return transfer.index.rows(request.start, request.count, session.signal)
+          return transfer.index.rows(request.start, request.count, session.signal, request.focus)
         case 'find':
           return transfer.index.find(request.query, request.start, session.signal)
         case 'retry':

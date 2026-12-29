@@ -177,6 +177,16 @@
 .ci-note code {
   margin-inline-start: 8px;
 }
+.ci-provider {
+  overflow-wrap: anywhere;
+}
+.ci-provider :is(strong, code) {
+  display: block;
+  margin: 0;
+}
+.ci-provider code {
+  user-select: all;
+}
 .ci-note button,
 .ci-jobs button,
 .ci-notice button {

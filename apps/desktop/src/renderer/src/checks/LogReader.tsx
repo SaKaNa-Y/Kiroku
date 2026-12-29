@@ -6,6 +6,10 @@ import {
   focusLine,
   focusedRange,
   nearby,
+  pageRange,
+  retryLine,
+  selectedGroup,
+  type Page,
   type Call,
   type Excerpt,
   type Issue,
@@ -21,7 +25,14 @@ function amount(value: number) {
       : (value / 1048576).toFixed(1) + ' MiB'
 }
 
-type Bookmark = { line: number; rows: LogRow[]; excerpt: Excerpt; top: number }
+type Bookmark = {
+  line: number
+  rows: LogRow[]
+  excerpt: Excerpt
+  top: number
+  page?: Page
+  full: boolean
+}
 
 export function LogReader({
   tab,
@@ -45,7 +56,7 @@ export function LogReader({
   const [back, setBack] = useState<number>()
   const [expanded, setExpanded] = useState<Record<number, Excerpt>>({})
   const [full, setFull] = useState(false)
-  const [fullStart, setFullStart] = useState(1)
+  const [page, setPage] = useState<Page>()
   const [rows, setRows] = useState<LogRow[]>([])
   const [index, setIndex] = useState(false)
   const [target, setTarget] = useState('')
@@ -61,6 +72,8 @@ export function LogReader({
   const viewport = useRef<HTMLDivElement>(null)
   const anchor = useRef<{ first: number; top: number } | null>(null)
   const scroll = useRef<number | undefined>(undefined)
+  const displayed = useRef({ first: 0, focus: 0 })
+  const focusRow = useRef(1)
 
   const perform = useCallback(
     async (request: Request) => {
@@ -79,7 +92,7 @@ export function LogReader({
             setVerified(false)
             anchor.current = null
             scroll.current = 0
-            setLine(undefined)
+            setPage(undefined)
             setBack(undefined)
             setExpanded({})
             setIndex(false)
@@ -145,41 +158,57 @@ export function LogReader({
   const selected = data ? focusLine(data, line) : 1
   const excerpt = expanded[selected] ?? nearby
   const tail = !!data && !line && data.phase === 'complete' && !data.errors.length
-  const group = data?.groups.find((item) => item.start <= selected && item.end >= selected)
-  const { start, end } = data
-    ? focusedRange(data, full ? fullStart : selected, excerpt, full, tail)
-    : { start: 1, end: 0 }
+  const group = data && selectedGroup(data, selected, excerpt.groupStart)
+  const inGroup = !full && excerpt.mode === 'group' && !!group
+  const range = data ? focusedRange(data, selected, excerpt, full, tail) : { start: 1, end: 0 }
   const first = data?.first ?? 1
+  const { start, count, focus } = pageRange(range, selected, first, page)
 
   useEffect(() => {
-    const from = Math.max(start, first)
-    if (end < from || !visible) return
+    if (!count || !visible) return
     let current = true
-    void call({ kind: 'rows', view, start: from, count: Math.min(200, end - from + 1) }).then(
-      (response) => {
-        if (!current) return
-        if (response.kind === 'rows' && response.rows.length) setRows(response.rows)
-        if (response.kind === 'error') setIssue(response.reason)
-      },
-    )
+    void call({ kind: 'rows', view, start, count, focus }).then((response) => {
+      if (!current) return
+      if (response.kind === 'rows' && response.rows.length) {
+        focusRow.current = focus
+        setRows(response.rows)
+      }
+      if (response.kind === 'error') setIssue(response.reason)
+    })
     return () => {
       current = false
     }
-  }, [call, view, visible, start, end, first, generation])
+  }, [call, view, visible, start, count, focus, generation])
 
-  // Preserve the same line under the reader's eyes when earlier lines appear.
+  // Anchor an expansion at its previous position. After changing pages,
+  // ensure that a line in the middle of a long group is actually visible.
   useLayoutEffect(() => {
     const el = viewport.current
-    if (!el) return
+    if (!el || !rows.length) return
     const saved = anchor.current
+    const previous = displayed.current
+    const focus = focusRow.current
+    displayed.current = { first: rows[0].number, focus }
+    anchor.current = null
     if (saved) {
       const node = el.querySelector<HTMLElement>('[data-line="' + saved.first + '"]')
-      if (node) el.scrollTop += node.getBoundingClientRect().top - saved.top
-      anchor.current = null
-    } else if (scroll.current !== undefined) {
+      if (node) {
+        el.scrollTop += node.getBoundingClientRect().top - saved.top
+        return
+      }
+    }
+    if (scroll.current !== undefined) {
       el.scrollTop = scroll.current
       scroll.current = undefined
+      return
     }
+    if (previous.first === rows[0].number && previous.focus === focus) return
+    const node = el.querySelector<HTMLElement>('[data-line="' + focus + '"]')
+    if (!node) return
+    const bounds = el.getBoundingClientRect()
+    const target = node.getBoundingClientRect()
+    if (target.top < bounds.top || target.bottom > bounds.bottom)
+      el.scrollTop += target.top - bounds.top - Math.min(96, bounds.height / 3)
   }, [rows])
 
   const jump = useCallback(
@@ -194,8 +223,9 @@ export function LogReader({
       setBack(selected)
       setLine(n)
       anchor.current = null
-      setFullStart(n)
-      scroll.current = 0
+      setPage(undefined)
+      scroll.current = undefined
+      displayed.current = { first: 0, focus: 0 }
     },
     [first, selected],
   )
@@ -217,6 +247,8 @@ export function LogReader({
   const comparable =
     previous &&
     previous.rows.length > 0 &&
+    previous.line >= first &&
+    previous.line <= (data?.lines ?? 0) &&
     previous.rows[0].number >= first &&
     previous.rows[previous.rows.length - 1].number <= (data?.lines ?? 0)
   useEffect(() => {
@@ -243,19 +275,30 @@ export function LogReader({
     }
   }, [previous, verified, unmatched, comparable, call, view])
 
-  function update(values: Partial<Excerpt>) {
+  function update(values: Partial<Excerpt>, boundary?: Page) {
     const current = viewport.current?.querySelector<HTMLElement>('[data-line]')
-    if (current && rows.length)
-      anchor.current = { first: rows[0].number, top: current.getBoundingClientRect().top }
+    anchor.current =
+      boundary && current && rows.length
+        ? { first: rows[0].number, top: current.getBoundingClientRect().top }
+        : null
     setLine(selected)
+    setPage(boundary)
     setPending(undefined)
     setExpanded((map) => ({ ...map, [selected]: { ...excerpt, ...values } }))
   }
 
   function retry(fromStart: boolean, through?: number) {
-    const mark = { line: selected, rows, excerpt, top: viewport.current?.scrollTop ?? 0 }
+    const mark = {
+      line: selected,
+      rows,
+      excerpt,
+      page,
+      full,
+      top: viewport.current?.scrollTop ?? 0,
+    }
     void perform({ kind: 'retry', view, fromStart }).then((started) => {
       if (!started) return
+      setLine((choice) => retryLine(fromStart, choice, mark.line))
       if (fromStart) {
         // Only compare against a fresh body. An older response can still
         // be visible while the new request is opening.
@@ -271,11 +314,21 @@ export function LogReader({
     })
   }
 
+  function browse(next: Page) {
+    setPending(undefined)
+    setLine(selected)
+    setLookback(undefined)
+    anchor.current = null
+    scroll.current = undefined
+    setPage(next)
+  }
+
   function returnToMark(mark: Bookmark) {
     jump(mark.line)
     setExpanded((map) => ({ ...map, [mark.line]: mark.excerpt }))
     scroll.current = mark.top
-    setFull(false)
+    setPage(mark.page)
+    setFull(mark.full)
     setPrevious(undefined)
   }
 
@@ -283,7 +336,9 @@ export function LogReader({
   const last = rows.at(-1)?.number ?? 0
   const ended = data?.phase === 'complete'
   const retryable = data?.phase === 'interrupted' || data?.phase === 'cancelled'
-  const hasRoom = last < (data?.lines ?? 0)
+  const earliest = inGroup ? range.start : 1
+  const latest = inGroup ? range.end : (data?.lines ?? 0)
+  const hasRoom = last > 0 && last < latest
   const canContinue = data?.phase === 'reading' || data?.phase === 'approval'
   return (
     <section
@@ -543,20 +598,53 @@ export function LogReader({
                     </select>
                     {group && (
                       <button
-                        aria-pressed={excerpt.mode === 'group'}
-                        onClick={() => update({ ...nearby, mode: 'group' })}
+                        aria-pressed={inGroup}
+                        onClick={() =>
+                          update({ ...nearby, mode: 'group', groupStart: group.start })
+                        }
                       >
                         {t('ciReader.group', { name: group.name })}
                       </button>
+                    )}
+                    {data.groups.length > 1 && (
+                      <select
+                        aria-label={t('ciReader.groups')}
+                        value={inGroup && group ? group.start : ''}
+                        onChange={(event) => {
+                          const start = Number(event.target.value)
+                          const next = data.groups.find((item) => item.start === start)
+                          if (!next) return
+                          const location =
+                            data.errors.find(
+                              (item) => item.start >= start && item.start <= next.end,
+                            )?.start ?? start
+                          jump(location)
+                          if (location >= first)
+                            setExpanded((map) => ({
+                              ...map,
+                              [location]: { ...nearby, mode: 'group', groupStart: start },
+                            }))
+                        }}
+                      >
+                        <option value="" disabled>
+                          {t('ciReader.groups')}
+                        </option>
+                        {data.groups.map((item) => (
+                          <option key={item.start} value={item.start}>
+                            {item.name} · L{item.start}–{item.end}
+                          </option>
+                        ))}
+                      </select>
                     )}
                   </>
                 )}
                 <button
                   onClick={() => {
                     setLine(selected)
-                    setFullStart(first)
+                    setPage(undefined)
                     setFull(!full)
-                    scroll.current = 0
+                    anchor.current = null
+                    scroll.current = undefined
                   }}
                 >
                   {full ? t('ciReader.excerpt') : t('ciReader.full')}
@@ -564,17 +652,31 @@ export function LogReader({
               </div>
               {tail && !full && <p>{t('ciReader.tail')}</p>}
               {!ended && !data.errors.length && <p>{t('ciReader.noErrorYet')}</p>}
-              {actualStart > 1 && (
+              {page && (selected < actualStart || selected > last) && (
+                <button
+                  onClick={() => {
+                    if (selected < first) setLookback(selected)
+                    else setPage(undefined)
+                  }}
+                >
+                  {t('ciReader.center', { line: selected })}
+                </button>
+              )}
+              {actualStart > earliest && (
                 <button
                   className="ci-expand"
                   onClick={() => {
-                    const next = Math.max(1, actualStart - (full ? 200 : 10))
-                    if (next < first) setLookback(next)
-                    else if (full) setFullStart(next)
-                    else update({ before: excerpt.before + 10 })
+                    if (actualStart <= first) setLookback(Math.max(earliest, actualStart - 10))
+                    else if (actualStart > range.start)
+                      browse({ direction: 'earlier', line: actualStart - 1 })
+                    else {
+                      const line = Math.max(1, actualStart - 10)
+                      if (line < first) setLookback(line)
+                      else update({ before: excerpt.before + 10 }, { direction: 'later', line })
+                    }
                   }}
                 >
-                  {t('ciReader.earlier', { lines: actualStart - 1 })}
+                  {t('ciReader.earlier', { lines: actualStart - earliest })}
                 </button>
               )}
               <div
@@ -603,14 +705,15 @@ export function LogReader({
                 <button
                   className="ci-expand"
                   onClick={() => {
-                    if (full || rows.length >= 200 || last < end) {
-                      setFull(true)
-                      setFullStart(last + 1)
-                      scroll.current = 0
-                    } else update({ after: excerpt.after + 10 })
+                    if (last < range.end) browse({ direction: 'later', line: last + 1 })
+                    else
+                      update(
+                        { after: excerpt.after + 10 },
+                        { direction: 'earlier', line: Math.min(latest, last + 10) },
+                      )
                   }}
                 >
-                  {t('ciReader.later', { lines: data.lines - last })}
+                  {t('ciReader.later', { lines: latest - last })}
                 </button>
               )}
             </>

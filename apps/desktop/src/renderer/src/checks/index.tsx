@@ -15,6 +15,7 @@ import { useLabels } from './labels'
 import {
   compareJob,
   invoke,
+  needsRefresh,
   sameStep,
   type Call,
   type Issue,
@@ -305,11 +306,10 @@ function ConnectedReader({
     if (!head || older) return
     const runs = new Map<number, RunRef>()
     for (const check of head.checks) {
-      if (!check.run || !selected.includes(check.id) || chosen[check.id]) continue
+      if (!check.run || !selected.includes(check.id)) continue
       const run = check.run
       const loaded = attempts[run.id + '/' + run.attempt]
-      if (!loaded || loaded.partial || loaded.state === 'running' || loaded.state === 'unknown')
-        runs.set(run.id, run)
+      if (needsRefresh(run, chosen[check.id], loaded)) runs.set(run.id, run)
     }
     for (const run of Array.from(runs.values()).slice(0, 5)) {
       if (signal.aborted) break
@@ -497,6 +497,17 @@ function ConnectedReader({
                   <small>{row.provider}</small>
                 </div>
                 {row.description && <p className="ci-description">{row.description}</p>}
+                {row.external && (
+                  <div className="ci-note ci-provider">
+                    <small>{t('ciReader.external')}</small>
+                    {row.external.address && (
+                      <>
+                        <strong dir="ltr">{row.external.address.host}</strong>
+                        <code dir="ltr">{row.external.address.url}</code>
+                      </>
+                    )}
+                  </div>
+                )}
                 {row.annotations.map((note, i) => (
                   <div className="ci-note" key={i}>
                     <small>{t('ciReader.annotation')}</small>
