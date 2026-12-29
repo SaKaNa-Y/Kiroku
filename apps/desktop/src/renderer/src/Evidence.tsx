@@ -1,7 +1,7 @@
 import { useVisitPosition, VisitContext } from './VisitState'
 import { usePassage } from './usePassage'
 import { Divider, useLayout } from './ReaderLayout'
-import { ComparisonRead } from './Comparison'
+import { ComparisonRead, hasPassage } from './Comparison'
 import { useContext } from 'react'
 import { purposeOf } from '../../shared/records/outline'
 import type {
@@ -186,13 +186,7 @@ function Document({
       })
       if (!current) return
       if (!whole)
-        observe(
-          citation.citationId,
-          result.status === 'ok' &&
-            'text' in result.data &&
-            !!result.data.text.trim() &&
-            (!citation.fragment || (result.data.kind === 'markdown' && !!result.data.heading)),
-        )
+        observe(citation.citationId, result.status === 'ok' && hasPassage(citation, result.data))
       const unavailableHeading =
         result.status === 'error' && result.error.code === 'PASSAGE_NOT_FOUND'
       if (unavailableHeading) {

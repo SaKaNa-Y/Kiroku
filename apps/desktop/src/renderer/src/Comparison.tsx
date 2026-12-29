@@ -1,5 +1,14 @@
 import { createContext, useCallback, useState } from 'react'
-import type { RecordDetail } from '../../shared/bridge'
+import type { EvidenceCitation, EvidencePreview, RecordDetail } from '../../shared/bridge'
+
+export function hasPassage(citation: EvidenceCitation, preview?: EvidencePreview | null) {
+  return (
+    !!preview &&
+    'text' in preview &&
+    !!preview.text.trim() &&
+    (!citation.fragment || (preview.kind === 'markdown' && !!preview.heading))
+  )
+}
 
 // Only the evidence reader can confirm that a citation actually opened.
 // Keep that observation within this record view. A refresh assigns new IDs.

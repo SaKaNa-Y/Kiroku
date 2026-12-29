@@ -1,7 +1,9 @@
 import { Dialog } from '@base-ui/react/dialog'
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { EvidencePreview, RecordDetail } from '../../../shared/bridge'
+
+import { ComparisonRead, hasPassage } from '../Comparison'
 
 const Preview = lazy(async () => ({ default: (await import('../Evidence')).Preview }))
 
@@ -22,6 +24,7 @@ export function Source({
   citation?: string
 }) {
   const { t } = useTranslation()
+  const observe = useContext(ComparisonRead)
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<EvidencePreview | null>()
   const mark = useRef<HTMLElement>(null)
@@ -51,6 +54,10 @@ export function Source({
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
+        // In the pending-only view the row can disappear once confirmed.
+        // Keep the report mounted until the reader has finished with it.
+        if (!next && link && preview !== undefined)
+          observe(link.citationId, hasPassage(link, preview))
         setOpen(next)
         setPreview(undefined)
       }}

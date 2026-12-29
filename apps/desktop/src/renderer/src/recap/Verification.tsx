@@ -1,6 +1,7 @@
 import type { WorkItem } from '@kiroku/github-sync/work'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ComparisonRead, useComparisons } from '../Comparison'
 import { Source, type SourceProps } from './Source'
 import { verification, headId } from './context'
 
@@ -15,7 +16,7 @@ export function Verification({
 }) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<'cases' | 'pending' | 'history'>('cases')
-  const { reading } = source.detail
+  const { reading, observe } = useComparisons(source.detail)
   const rows = verification(reading, item)
   const sameHead = !!reading.currentBuild && reading.currentBuild === headId(item)
   const targetLabel = sameHead ? t('recap.both') : t('recap.target')
@@ -38,8 +39,13 @@ export function Verification({
     : !reading.currentBuild
       ? t('recap.unknownTarget')
       : t('recap.gaps', { pending: pending.length, total: rows.length })
-  const citations = (ids?: string[]) =>
-    ids?.map((citation) => <Source key={citation} {...source} citation={citation} />)
+  const citations = (ids?: string[]) => (
+    <ComparisonRead.Provider value={observe}>
+      {ids?.map((citation) => (
+        <Source key={citation} {...source} citation={citation} />
+      ))}
+    </ComparisonRead.Provider>
+  )
   return (
     <div className="recap-verification">
       <div className="recap-controls">

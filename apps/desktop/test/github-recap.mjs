@@ -36,10 +36,19 @@ async function linkedCollection({ home, app }) {
           'b'.repeat(40) +
           ')',
         '- **Check** [Output](evidence.md)',
-        '  - `passed` `covers=walk` Caught the early train.',
+        '  - `passed` `covers=walk` `id=earlier` Caught the early train.',
+        '## 2026-02-17',
+        '### `patch` `for=transfer`',
+        '- **Reuse** `build=preview-b`',
+        '  - `covers=walk` `from=earlier`',
+        '  - [Comparison](evidence.md#scope)',
       ].join('\n'),
     )
-    await writeFile(join(folder, 'evidence.md'), '# Test\n\nTransfer at 05:10 succeeded.')
+    await writeFile(
+      join(folder, 'evidence.md'),
+      '# Test\n\nTransfer at 05:10 succeeded.' +
+        (fix ? '\n\n## Scope\n\nOnly the label changed.' : ''),
+    )
   }
   await writeFile(
     join(root, 'records.json'),
@@ -60,7 +69,22 @@ export function registerRecap(fixture) {
       const { app } = ctx
       const button = (name) => page.getByRole('button', { name, exact: true })
       await linkedCollection(ctx)
+      // The watcher reconciles its initial scan with a fresh set of citation IDs.
+      await page.evaluate(() => {
+        window.reconciled = new Promise((resolve) => {
+          const off = window.kiroku.onCollectionChanged(({ viewId }) => {
+            off()
+            const unwatch = window.kiroku.onWatchStatus((next) => {
+              if (next.viewId !== viewId) {
+                unwatch()
+                resolve()
+              }
+            })
+          })
+        })
+      })
       await button('Open Existing Collection').click()
+      await page.evaluate(() => window.reconciled)
       await page.locator('.toolbar .work-entry').click()
       await page.locator('.work-row').filter({ hasText: '#81' }).click()
       await page.getByText('Please include a case across midnight.').waitFor()
@@ -100,6 +124,19 @@ export function registerRecap(fixture) {
       assert.match(await first.locator('.recap-pair').innerText(), /Assume four minutes/)
       await first.getByRole('button', { name: 'Needs confirmation' }).click()
       assert.match(await first.locator('.recap-verification').innerText(), /five minute window/)
+      const second = pair.locator('.recap-record').last()
+      const comparison = (card) =>
+        card.locator('.recap-verification').getByRole('button', { name: 'Comparison', exact: true })
+      await comparison(second).click()
+      await page.locator('.recap-preview [role="alert"]').waitFor()
+      await button('Back to conversation').click()
+      await page.locator('.recap-preview').waitFor({ state: 'detached' })
+      await comparison(first).click()
+      await page.locator('.recap-preview h2[data-cited]').waitFor()
+      await button('Back to conversation').click()
+      await first.getByRole('button', { name: 'Needs confirmation' }).click()
+      await first.locator('.recap-case-result').filter({ hasText: 'Reused' }).waitFor()
+      assert.match(await second.innerText(), /Open the cited comparison/)
       await button('Hide').click()
       await button('Refresh conversation').click()
       await page.waitForFunction(() => !document.querySelector('.work-loading'))
