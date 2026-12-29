@@ -261,6 +261,28 @@ export function registerReview(fixture) {
         await dialog.getByText('src/route.ts · ' + position, { exact: true }).waitFor()
         await dialog.getByRole('button', { name: 'Cancel' }).click()
       }
+      await inline.first().click()
+      await context.app.evaluate(() => {
+        const pr = globalThis.reviewPR
+        pr.headRefOid = 'e'.repeat(40)
+        pr.commits.nodes[1].commit.oid = pr.headRefOid
+        pr.reviewThreads.nodes[0].line = 42
+      })
+      await button('Refresh review').click()
+      await page
+        .locator('.rv-discussion')
+        .getByText('src/route.ts · New 42', { exact: true })
+        .waitFor()
+      const selected = page.locator('.rv-code [data-target="true"]')
+      assert.equal(await selected.getAttribute('data-pos'), 'RIGHT42')
+      await context.app.evaluate(() => {
+        const threads = globalThis.reviewPR.reviewThreads
+        threads.nodes.shift()
+        threads.totalCount--
+      })
+      await button('Refresh review').click()
+      await page.locator('.rv-discussion').waitFor({ state: 'detached' })
+      assert.equal(await selected.count(), 0)
       assert.deepEqual(await context.app.evaluate(() => globalThis.reviewWrites), [])
     },
   )

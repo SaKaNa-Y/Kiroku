@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
@@ -113,8 +113,8 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
   const [excerpt, setExcerpt] = useState(false)
   const [layout, setLayout] = useState<Layout>('auto')
   const [useInterval, setUseInterval] = useState(true)
-  const [path, setPath] = useState('')
-  const [focus, setFocus] = useState<FocusLine>()
+  const [filePath, setPath] = useState('')
+  const [selection, setFocus] = useState<{ thread: string } | (FocusLine & { snapshot: string })>()
   const [sidebar, setSidebar] = useState<'review' | 'discussion' | 'comment'>()
   const [discussion, setDiscussion] = useState<string>()
   const [moving, setMoving] = useState<string>()
@@ -131,6 +131,20 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
   }, [onFocusChange])
   const pr = item.repo + ' #' + item.number
   const thread = data?.threads.find((row) => row.id === discussion)
+  // Thread IDs survive new commits. The file, side and line may all move.
+  // A local draft stays tied to its original snapshot until explicitly moved.
+  const focus = useMemo<FocusLine | undefined>(() => {
+    if (!selection) return
+    if ('snapshot' in selection)
+      return selection.snapshot === data?.snapshot ? selection : undefined
+    if (thread && selection.thread === thread.id)
+      return {
+        path: thread.path,
+        side: thread.diffSide,
+        line: thread.isOutdated ? null : thread.line,
+      }
+  }, [selection, thread, data?.snapshot])
+  const path = focus?.path ?? filePath
   const relocating = data?.local.lines.find((line) => line.id === moving)
   const interval = useInterval && data?.interval?.kind === 'changes' ? data.interval : undefined
   const files = interval?.files ?? data?.files ?? []
@@ -190,7 +204,7 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
     setPath(row.path)
     setMoving(undefined)
     setDiscussion(row.id)
-    setFocus({ path: row.path, line: row.isOutdated ? null : row.line, side: row.diffSide })
+    setFocus({ thread: row.id })
     setSidebar('discussion')
     enter(row.id)
   }
@@ -561,7 +575,7 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
                         inspect={(draft) => {
                           setUseInterval(false)
                           setPath(draft.path)
-                          setFocus({ ...draft, draft })
+                          setFocus({ ...draft, draft, snapshot: data.snapshot })
                         }}
                       />
                     ) : sidebar === 'comment' ? (
