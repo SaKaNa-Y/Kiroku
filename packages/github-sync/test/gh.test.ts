@@ -359,6 +359,28 @@ test('desktop verification distinguishes rejected credentials from denied access
   assert.equal(isCredentialRejected(new TypeError('offline')), false)
 })
 
+test('honors a REST limit reported while the CLI is resolving a token', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  const client = await verifyCliAccount('alice')
+  let until = 0
+  client.bindSession?.({
+    retryAt: () => until,
+    limited: async () => {},
+    rejected: async () => {},
+    rotated: () => {},
+  })
+  const check = client.recheck()
+  const preview = verifyCliAccount('alice', false, undefined, () => until)
+  until = Date.now() + 90_000
+  await Promise.all([
+    assert.rejects(check, { status: 429 }),
+    assert.rejects(preview, { status: 429 }),
+  ])
+  assert.equal(f.requests.length, 1)
+  assert.equal(client.isPaused(), false)
+})
+
 test('explicit rechecks cannot replace a credential with unknown scopes', async (t) => {
   const f = fixture(t)
   f.scopes = ''

@@ -74,7 +74,7 @@ export class VerificationLimit extends RateLimitedError {
 }
 
 interface AccountSession {
-  retryAt(): number
+  retryAt(resource: 'core' | 'graphql'): number
   limited(until: number): Promise<void>
   rejected(): Promise<void>
   rotated(): void
@@ -254,6 +254,7 @@ export async function verifyCliAccount(
   login: string,
   restoring = false,
   signal?: AbortSignal,
+  restDeadline?: () => number,
 ): Promise<
   Account & {
     provider: GitHubProvider
@@ -263,7 +264,7 @@ export async function verifyCliAccount(
   }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, 'desktop', restoring).verifyAccount(signal)
+  return cliClient('github.com', login, 'desktop', restoring, restDeadline).verifyAccount(signal)
 }
 
 function cliClient(
@@ -271,6 +272,7 @@ function cliClient(
   user: string | undefined,
   mode: 'desktop' | 'standalone',
   restoring = false,
+  restDeadline?: () => number,
 ) {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
@@ -281,14 +283,16 @@ function cliClient(
   let verifyAfter = 0
   let session: AccountSession | undefined
 
-  const restRetryAt = () => Math.max(verifyAfter, session?.retryAt() ?? 0)
-  async function resolve(signal?: AbortSignal) {
-    const until = restRetryAt()
+  function checkRestLimit() {
+    const until = Math.max(verifyAfter, session?.retryAt('core') ?? restDeadline?.() ?? 0)
     if (until > Date.now()) {
       // A rejected CLI token must be paused even if we cannot probe its replacement.
       if (rejected) throw new RecoveryLimited(until)
       throw new VerificationLimit(until)
     }
+  }
+  async function resolve(signal?: AbortSignal) {
+    checkRestLimit()
     const login = account?.login ?? user
     const env =
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
@@ -297,6 +301,7 @@ function cliClient(
     if (rejected?.token === token) throw unauthorized()
     let next: Account
     try {
+      checkRestLimit()
       next = await verify(baseUrl, token, login, mode === 'desktop', signal)
     } catch (error) {
       // Only a real 401 on the bound login can spend the single recovery attempt.
@@ -312,6 +317,7 @@ function cliClient(
         const replacement = await cliToken(host, login, env, true)
         if (token === replacement) throw error
         token = replacement
+        checkRestLimit()
         next = await verify(baseUrl, token, login, true, signal)
       } catch (failure) {
         signal?.throwIfAborted()
@@ -400,10 +406,14 @@ function cliClient(
       for (let attempt = 0; ; attempt++) {
         const credential = await acquire()
         options?.signal?.throwIfAborted()
-        // Renewing the token can use the last REST point. GraphQL has its own budget.
-        if (method === 'GET' && mode === 'desktop') {
-          const until = restRetryAt()
-          if (until > Date.now()) throw new VerificationLimit(until)
+        // Either budget can change while this request waits for the CLI.
+        if (method === 'GET') checkRestLimit()
+        else {
+          const until = session?.retryAt('graphql') ?? 0
+          if (until > Date.now())
+            throw new RateLimitedError('GitHub rate limit reached.', 429, '', {
+              resetAt: new Date(until),
+            })
         }
         if (credential.token === denied) throw unauthorized()
         if (options?.signal) credentials.set(options.signal, credential)

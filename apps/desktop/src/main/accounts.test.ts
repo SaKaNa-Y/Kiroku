@@ -978,6 +978,90 @@ it.each([200, 429])(
   },
 )
 
+it.each([200, 429])(
+  'keeps a REST deadline from a replaced token recheck (HTTP %i)',
+  async (status) => {
+    const { accounts, api, dir } = await cliFixture()
+    const token = await accounts.run({
+      action: 'verify-token',
+      token: 'ghp_fixture',
+      remember: false,
+    })
+    if (token.kind !== 'preview') throw new Error(token.kind)
+    const version = token.next.version
+    await accounts.run({ action: 'confirm', preview: version })
+    const preview = await accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+    if (preview.kind !== 'preview') throw new Error(preview.kind)
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const check = accounts.run({ action: 'recheck', version })
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(4))
+    const next = preview.next.version
+    expect(await accounts.run({ action: 'confirm', preview: next })).toMatchObject({
+      accounts: [{ version: next }],
+    })
+    const retryAt = Date.now() + 90_000
+    response.resolve(restLimitResponse(status, retryAt))
+    expect(await check).toEqual({ kind: 'stale' })
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ version: next, state: 'connected', retryAt }],
+    })
+  },
+)
+
+it('checks the GraphQL deadline again after a shared CLI renewal', async () => {
+  const { accounts, clock, api, version } = await cliFixture()
+  const response = deferred<Response>()
+  api.mockReturnValueOnce(response.promise)
+  const first = accounts.readWork(version, { kind: 'overview' })
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+  clock.mockReturnValue(Date.now() + 125_000)
+  const identity = deferred<Response>()
+  api.mockReturnValueOnce(identity.promise)
+  const second = accounts.readWork(version, { kind: 'overview' })
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+  response.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  const limited = { kind: 'error', reason: 'limited' }
+  expect(await first).toEqual(limited)
+  identity.resolve(
+    Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } }),
+  )
+  expect(await second).toEqual(limited)
+  expect(api).toHaveBeenCalledTimes(3)
+})
+
+it.each(['REST', 'GraphQL'])(
+  'keeps a %s limit received during a replacement save',
+  async (resource) => {
+    const { accounts, version, api, dir } = await cliFixture()
+    const preview = await accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+    if (preview.kind !== 'preview') throw new Error(preview.kind)
+    const next = preview.next.version
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const lookup = (account: Accounts, id: string) =>
+      resource === 'REST'
+        ? account.destination(id, 'demo/map')
+        : account.readWork(id, { kind: 'overview' })
+    const pending = lookup(accounts, version)
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+    const save = delayAccountSave()
+    const confirm = accounts.run({ action: 'confirm', preview: next })
+    await save.started
+    response.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+    await new Promise((resolve) => setImmediate(resolve))
+    save.release()
+    expect(await confirm).toMatchObject({ accounts: [{ version: next }] })
+    await pending
+    await lookup(accounts, next)
+    expect(api).toHaveBeenCalledTimes(3)
+    await lookup(new Accounts(dir), next)
+    expect(api.mock.calls.slice(3).map(([url]) => new URL(String(url)).pathname)).toEqual(
+      resource === 'REST' ? [] : ['/user'],
+    )
+  },
+)
+
 for (const source of ['work', 'status', 'preview', 'destination'] as const) {
   it('shares the CLI verification deadline after a REST limit in ' + source, async () => {
     const { accounts, dir, file, version, clock, api, limit } = await cliFixture()
