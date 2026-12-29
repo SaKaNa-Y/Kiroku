@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readGitHubWork, type RequestProvider } from '@kiroku/github-sync'
+import type { WorkRequest } from '@kiroku/github-sync/work'
+
+const viewer = { databaseId: 56 }
+const oid = 'e'.repeat(40)
+const updatedAt = '2026-03-12T12:30:00Z'
+const pull = {
+  __typename: 'PullRequest',
+  id: 'one',
+  number: 81,
+  title: 'Update the route',
+  url: 'https://github.com/Demo/Transit/pull/81',
+  updatedAt,
+  viewerDidAuthor: true,
+  author: { login: 'me' },
+  repository: { nameWithOwner: 'Demo/Transit', viewerPermission: 'WRITE' },
+  pullState: 'OPEN',
+  isDraft: true,
+  isInMergeQueue: false,
+  reviewDecision: null,
+  reviewRequests: { totalCount: 0 },
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  headRefOid: oid,
+  commits: { nodes: [{ commit: { oid, statusCheckRollup: { state: 'SUCCESS' } } }] },
+}
+const issue = {
+  __typename: 'Issue',
+  id: 'two',
+  number: 27,
+  title: 'Missing date',
+  url: 'https://github.com/Demo/Transit/issues/27',
+  updatedAt,
+  viewerDidAuthor: false,
+  author: null,
+  repository: pull.repository,
+  issueState: 'OPEN',
+}
+function page(...nodes: unknown[]) {
+  return { nodes, pageInfo: { hasNextPage: false, endCursor: null } }
+}
+const overview = { authored: page(pull), reviews: page(), assigned: page(issue) }
+const thread = {
+  ...pull,
+  bodyText: 'Please review',
+  comments: {
+    nodes: [{ author: null, bodyText: 'Looks good', createdAt: updatedAt, privateField: 'secret' }],
+    pageInfo: { hasPreviousPage: true },
+  },
+}
+
+function setup(data: Record<string, unknown>, errors: unknown[] = [], status = 200) {
+  const calls: Parameters<RequestProvider['request']>[] = []
+  const deadlines: number[] = []
+  const budgets: number[] = []
+  const provider: RequestProvider = {
+    async request(...args) {
+      calls.push(args)
+      return { status, headers: new Headers(), data: { data: { viewer, ...data }, errors } }
+    },
+  }
+  const read = (input: WorkRequest = { kind: 'overview' }) =>
+    readGitHubWork(provider, 56, input, {
+      signal: new AbortController().signal,
+      onLimit: (t) => deadlines.push(t),
+      onBudget: (b) => budgets.push(b.remaining),
+    })
+  return { read, calls, deadlines, budgets }
+}
+
+test('requests three open role lists without conversation text and preserves independent PR evidence', async () => {
+  const { read, calls } = setup(overview)
+  const result = await read()
+  assert.equal(calls.length, 1)
+  const [[method, path, options]] = calls
+  assert.deepEqual([method, path, options?.mutates], ['POST', '/graphql', false])
+  const body = options?.body as { query: string; variables: Record<string, string> }
+  assert.match(body.query, /^query WorkOverview/)
+  assert.doesNotMatch(body.query, /bodyText|comments|mutation/)
+  assert.deepEqual(body.variables, {
+    authored: 'is:open is:pr author:@me sort:updated-desc',
+    reviews: 'is:open is:pr review-requested:@me sort:updated-desc',
+    assigned: 'is:open is:issue assignee:@me sort:updated-desc',
+  })
+  assert.equal(result.kind, 'overview')
+  assert.equal(result.partial, false)
+  assert.deepEqual(
+    result.pages.map((p) => [p.role, p.items.length]),
+    [
+      ['authored', 1],
+      ['reviews', 0],
+      ['assigned', 1],
+    ],
+  )
+  assert.deepEqual(result.pages[0].items[0].pull, {
+    draft: true,
+    queued: false,
+    review: 'NONE',
+    requested: 0,
+    mergeable: 'MERGEABLE',
+    mergeState: 'CLEAN',
+    permission: 'write',
+    checks: 'SUCCESS',
+  })
+  assert.equal(result.pages[2].items[0].pull, null)
+})
+
+test('continues only the requested role and binds even opaque cursors as variables', async () => {
+  const cursor = 'x") { something }'
+  const { read, calls } = setup({
+    reviews: { ...page(pull), pageInfo: { hasNextPage: true, endCursor: 'next' } },
+  })
+  const result = await read({ kind: 'more', role: 'reviews', cursor })
+  assert.equal(result.kind, 'overview')
+  assert.equal(result.pages.length, 1)
+  assert.equal(result.pages[0].next, 'next')
+  const body = calls[0][2]?.body as { query: string; variables: Record<string, string> }
+  assert.equal(body.variables.cursor, cursor)
+  assert.doesNotMatch(body.query, /something|authored|assigned/)
+  assert.match(body.query, /after: \$cursor/)
+})
+
+test('does not report old checks, missing approvals, forged links or inaccessible roles as complete', async () => {
+  const changed = {
+    ...pull,
+    headRefOid: 'a'.repeat(40),
+    reviewDecision: undefined,
+    reviewRequests: null,
+  }
+  const { read } = setup(
+    {
+      ...overview,
+      authored: page(changed, null, { ...pull, url: issue.url }, { ...pull, pullState: 'MERGED' }),
+    },
+    [{ path: ['assigned', 'nodes', 0], message: 'secret' }],
+  )
+  const result = await read()
+  assert.equal(result.kind, 'overview')
+  assert.equal(result.partial, true)
+  assert.deepEqual(
+    result.pages.map((p) => p.role),
+    ['authored', 'reviews'],
+  )
+  assert.equal(result.pages[0].items.length, 1)
+  const state = result.pages[0].items[0].pull
+  assert.equal(state?.checks, 'UNKNOWN')
+  assert.equal(state?.review, 'UNKNOWN')
+  assert.equal(state?.requested, null)
+  assert.doesNotMatch(JSON.stringify(result), /secret/)
+})
+
+test('reads only the requested thread with canonical variables and bounded recent comments', async () => {
+  const { read, calls } = setup({ repository: { issueOrPullRequest: thread } })
+  for (const target of [pull.url + '/files?token=secret', 'Demo/Transit#81']) {
+    const result = await read({ kind: 'read', target })
+    assert.equal(result.kind, 'thread')
+    assert.equal(result.item.url, pull.url)
+    assert.equal(result.body, 'Please review')
+    assert.equal(result.partial, true)
+    assert.deepEqual(result.comments, [
+      { author: null, body: 'Looks good', createdAt: '2026-03-12T12:30:00.000Z' },
+    ])
+    assert.doesNotMatch(JSON.stringify(result), /secret/)
+  }
+  const body = calls[0][2]?.body as { query: string; variables: unknown }
+  assert.deepEqual(body.variables, { owner: 'demo', name: 'transit', number: 81 })
+  assert.match(body.query, /comments\(last: 10\)/)
+  assert.doesNotMatch(body.query, /secret|mutation|search\(/)
+  for (const target of [issue.url, pull.url.replace('/pull/', '/issues/'), 'other/repo#81']) {
+    assert.equal((await read({ kind: 'read', target })).kind, 'error')
+  }
+})
+
+test('rejects foreign hosts, credentials and invalid identifiers before dispatch', async () => {
+  const { read, calls } = setup({})
+  for (const target of [
+    'https://other.example/Demo/Transit/pull/81',
+    'https://user@github.com/demo/transit/pull/81',
+    'demo/transit#0',
+    'demo/transit#2147483648',
+    'not a link',
+  ]) {
+    assert.deepEqual(await read({ kind: 'read', target }), { kind: 'error', reason: 'invalid' })
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('withholds all data after viewer mismatch, unscoped errors or revocation', async () => {
+  for (const [fixture, reason] of [
+    [setup({ ...overview, viewer: { databaseId: 57 } }), 'account'],
+    [setup(overview, [{ message: 'secret' }]), 'unavailable'],
+    [setup(overview, [], 401), 'account'],
+    [setup(overview, [], 403), 'inaccessible'],
+  ] as const)
+    assert.deepEqual(await fixture.read(), { kind: 'error', reason })
+})
+
+test('keeps the last funded page and returns throttling without replay', async () => {
+  const resetAt = new Date(Date.now() + 120000).toISOString()
+  const { read, deadlines, budgets } = setup({
+    ...overview,
+    rateLimit: { cost: 1, remaining: 0, resetAt },
+  })
+  assert.equal((await read()).kind, 'overview')
+  assert.deepEqual(deadlines, [Date.parse(resetAt)])
+  assert.deepEqual(budgets, [0])
+  const blocked = setup(overview, [{ type: 'RATE_LIMITED', message: 'secret' }])
+  assert.deepEqual(await blocked.read(), { kind: 'error', reason: 'limited' })
+  assert.equal(blocked.calls.length, 1)
+  assert.equal(blocked.deadlines.length, 1)
+})
+
+test('discards a response after caller cancellation even when a provider ignores its signal', async () => {
+  const controller = new AbortController()
+  const provider: RequestProvider = {
+    async request() {
+      controller.abort()
+      return { status: 200, headers: new Headers(), data: { data: { viewer, ...overview } } }
+    },
+  }
+  await assert.rejects(
+    readGitHubWork(provider, 56, { kind: 'overview' }, { signal: controller.signal }),
+    { name: 'AbortError' },
+  )
+})

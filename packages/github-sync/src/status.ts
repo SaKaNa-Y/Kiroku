@@ -30,11 +30,11 @@ function statusQuery(targets: readonly TargetRef[]) {
   return { query, variables }
 }
 
-function object(value: unknown): value is Record<string, unknown> {
+export function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function timestamp(value: unknown) {
+export function timestamp(value: unknown) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value))
     return undefined
   const date = new Date(value)
@@ -46,7 +46,7 @@ function invalid(): SyncError {
   return { code: 'provider_error', message: 'Invalid GitHub status response.' }
 }
 
-function secondaryLimit(error: unknown) {
+export function secondaryLimit(error: unknown) {
   return (
     object(error) &&
     typeof error.message === 'string' &&
@@ -154,7 +154,7 @@ function endpoint(provider: RequestProvider) {
   return '/graphql'
 }
 
-function allowance(
+export function allowance(
   { headers, rateLimit }: ForgeResponse<unknown>,
   budget?: Record<string, unknown>,
 ) {
