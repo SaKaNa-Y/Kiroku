@@ -295,6 +295,7 @@
   padding: 4px 6px;
 }
 .rv-diff {
+  container: diff / inline-size;
   padding-bottom: 40px;
 }
 .rv-header {
@@ -375,6 +376,14 @@
   background: var(--soft);
   border: 1px solid var(--line);
   gap: 10px;
+}
+@container diff (width >= 560px) {
+  .rv .rv-inline[data-column] {
+    max-width: calc(50% - 28px);
+  }
+  .rv .rv-inline[data-column='RIGHT'] {
+    margin-left: calc(50% + 14px);
+  }
 }
 .rv-inline span {
   flex: 1;

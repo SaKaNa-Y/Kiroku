@@ -319,6 +319,7 @@ export function Diff({
                     <button
                       key={note.id}
                       className="rv-inline"
+                      data-column={split ? note.side : undefined}
                       onClick={() => setComposing({ line: note, hunk })}
                     >
                       <strong>
@@ -330,7 +331,12 @@ export function Diff({
                     </button>
                   ))}
                 {placed.map((thread) => (
-                  <button key={thread.id} className="rv-inline" onClick={() => inspect(thread)}>
+                  <button
+                    key={thread.id}
+                    className="rv-inline"
+                    data-column={split ? thread.diffSide : undefined}
+                    onClick={() => inspect(thread)}
+                  >
                     <strong>
                       @{thread.comments[0].author} · {lineLabel(thread)} · {thread.comments.length}
                     </strong>

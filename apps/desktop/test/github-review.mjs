@@ -250,6 +250,22 @@ export function registerReview(fixture) {
       await page.getByRole('combobox', { name: 'Diff layout' }).selectOption('split')
       const inline = page.locator('.rv-inline')
       await inline.first().waitFor()
+      await context.app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].setContentSize(1350, 820),
+      )
+      await page.waitForFunction(() => document.querySelector('.rv-diff').clientWidth > 750)
+      const columns = await inline.evaluateAll((notes) =>
+        notes.map((note) => {
+          const { left, width } = note.closest('.rv-hunk').getBoundingClientRect()
+          const box = note.getBoundingClientRect()
+          return box.left >= left + width / 2
+            ? 'RIGHT'
+            : box.right <= left + width / 2
+              ? 'LEFT'
+              : 'both'
+        }),
+      )
+      assert.deepEqual(columns, ['RIGHT', 'LEFT', 'RIGHT'])
       const positions = ['New 41', 'Old 41', 'Old 40 → New 41']
       for (const [index, position] of positions.entries()) {
         assert.ok((await inline.nth(index).innerText()).includes(position), position)
