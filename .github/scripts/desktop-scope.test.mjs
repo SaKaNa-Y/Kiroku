@@ -20,6 +20,11 @@ test('a diagnostic or empty list cannot certify a change as portable', () => {
 test('Ubuntu covers documentation, library tests, portable desktop suites and profile tests', () => {
   const paths = [
     'README.md',
+    'CONTRIBUTING.md',
+    'TESTING.md',
+    '.github/ISSUE_TEMPLATE/bug_report.yml',
+    '.github/ISSUE_TEMPLATE/feature_request.yml',
+    '.github/pull_request_template.md',
     'packages/records/test/archive-plan.test.ts',
     'packages/github-sync/test/gh.test.ts',
     'apps/desktop/src/main/accounts.test.ts',
@@ -36,6 +41,7 @@ test('one native, unknown or deleted desktop path keeps macOS in the run', () =>
     'packages/records/src/archive-plan.ts',
     'packages/records/test/nested/unlisted.test.ts',
     'packages/github-sync/test/unlisted.mjs',
+    '.github/workflows/ci.yml',
     'vite.config.ts',
     'unknown',
   ]) {
