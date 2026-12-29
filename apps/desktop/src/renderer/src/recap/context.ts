@@ -2,9 +2,12 @@ import type { WorkItem } from '@kiroku/github-sync/work'
 import type { CollectionView, Reading, RecordDetail, RecordLink } from '../../../shared/bridge'
 import { statusFor } from '../../../shared/records/progress'
 
-const roles = ['fix', 'wait', 'alternative', 'reproduction', 'reference']
+const roles = ['fix', 'alternative', 'reproduction', 'wait', 'reference']
 
-export function related(view: CollectionView, item: Pick<WorkItem, 'repo' | 'number' | 'pull'>) {
+export function related(
+  view: Pick<CollectionView, 'connectionId' | 'collection' | 'recordLinks' | 'projects'>,
+  item: Pick<WorkItem, 'repo' | 'number' | 'pull'>,
+) {
   return (view.recordLinks ?? [])
     .filter(
       (link) =>
@@ -14,6 +17,11 @@ export function related(view: CollectionView, item: Pick<WorkItem, 'repo' | 'num
     )
     .map((link) => ({
       ...link,
+      // resolveInventory removes duplicate UUIDs. Never carry an ambiguous
+      // choice across scans or use a display number as its identity.
+      selection: link.uuid
+        ? JSON.stringify([view.connectionId, view.collection.sourceId, link.uuid])
+        : link.recordRef,
       project: view.projects.find((p) => p.projectId === link.projectId)?.label ?? link.projectId,
       primary: roles.find((role) => link.roles.some((row) => row.role === role)) ?? 'reference',
     }))

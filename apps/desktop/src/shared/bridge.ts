@@ -67,6 +67,7 @@ export interface ConnectionList {
 export type ResumeRequest = { connectionId: string; locate: boolean; language: Language }
 
 export interface RecordLink {
+  uuid?: string
   projectId: string
   recordRef: string
   number: string

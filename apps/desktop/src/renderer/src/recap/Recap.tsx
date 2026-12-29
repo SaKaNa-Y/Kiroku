@@ -159,24 +159,29 @@ export function Recap({
   item,
   view,
   reply,
+  choice,
+  chooseLevel,
 }: {
   item: WorkItem
   view: CollectionView
   reply?: string
+  choice?: Level
+  chooseLevel?: (level: Level) => void
 }) {
   const { t } = useTranslation()
   const labels = useLabels()
   const records = related(view, item)
-  const [manual, choose] = useState<Level>()
-  const level = manual ?? (reply ? preference() : 'closed')
+  const [direct, setDirect] = useState<Level>()
+  const choose = chooseLevel ?? setDirect
+  const level = reply ? (choice ?? preference()) : (direct ?? 'closed')
   const [mode, setMode] = useState<'group' | 'single' | 'pair'>('group')
   const [limit, extend] = useState(6)
   const [left, selectLeft] = useState('')
   const [right, selectRight] = useState('')
   if (!records.length) return null
-  const first = records.find((r) => r.recordRef === left) ?? records[0]
+  const first = records.find((r) => r.selection === left) ?? records[0]
   const second =
-    records.find((r) => r.recordRef === right && r !== first) ?? records.find((r) => r !== first)
+    records.find((r) => r.selection === right && r !== first) ?? records.find((r) => r !== first)
   const card = (link: Linked) => (
     <Record
       key={view.viewId + link.recordRef}
@@ -190,12 +195,12 @@ export function Recap({
     <div>
       <select
         aria-label={side === 'left' ? t('recap.first') : t('recap.second')}
-        value={detail.recordRef}
+        value={detail.selection}
         onChange={(event) => {
           const value = event.target.value
           if (side === 'right') selectRight(value)
           else {
-            if (second?.recordRef === value) selectRight(first.recordRef)
+            if (second?.selection === value) selectRight(first.selection)
             selectLeft(value)
           }
         }}
@@ -203,7 +208,7 @@ export function Recap({
         {records
           .filter((r) => r !== except)
           .map((r) => (
-            <option key={r.recordRef} value={r.recordRef}>
+            <option key={r.recordRef} value={r.selection}>
               {r.project} · {r.number} · {r.title}
             </option>
           ))}

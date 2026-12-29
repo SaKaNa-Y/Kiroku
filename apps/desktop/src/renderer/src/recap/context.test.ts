@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { prior, verification } from './context'
+import { prior, related, verification } from './context'
 import type { Reading } from '../../../shared/bridge'
 import type { PullFacts } from '@kiroku/github-sync/work'
 
@@ -67,4 +67,37 @@ it('leaves a target unknown even with a historical pass and passing CI', () => {
     pending: false,
     result: 'passed',
   })
+})
+
+it('groups each delivery ahead of a wait and preserves only unambiguous record choices across scans', () => {
+  const item = { repo: 'sample/route', number: 4, pull: {} as PullFacts }
+  const links = (viewId: string, sourceId = 'trips') =>
+    related(
+      {
+        collection: { sourceId, label: 'Transit' },
+        projects: [],
+        recordLinks: ['reference', 'fix', 'reproduction', 'alternative'].map((role, line) => ({
+          number: '008',
+          projectId: 'route',
+          recordRef: viewId + line,
+          uuid: line ? 'id-' + line : undefined,
+          archived: false,
+          repo: item.repo,
+          pull: true,
+          target: 4,
+          roles: [
+            { role: 'wait', line: 1 },
+            { role, line: 2 },
+          ],
+        })),
+      },
+      item,
+    )
+  const before = links('one')
+  expect(before.map((r) => r.primary)).toEqual(['fix', 'alternative', 'reproduction', 'wait'])
+  const next = links('two')
+  expect(next[2].selection).toBe(before[2].selection)
+  expect(next[2].recordRef).not.toBe(before[2].recordRef)
+  expect(next[3].selection).not.toBe(before[3].selection)
+  expect(links('two', 'other')[2].selection).not.toBe(before[2].selection)
 })

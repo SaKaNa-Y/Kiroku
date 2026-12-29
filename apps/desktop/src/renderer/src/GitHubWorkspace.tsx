@@ -1,4 +1,5 @@
 import type { CollectionView } from '../../shared/bridge'
+import type { Level } from './recap/context'
 import { Recap } from './recap/Recap'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState } from 'react'
@@ -290,7 +291,8 @@ function Overview({ session }: { session: Session }) {
 }
 
 function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
-  const [reply, selectReply] = useState<string>()
+  const [selected, selectReply] = useState<{ id: string; level?: Level }>()
+  const reply = selected?.id
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
   const { thread } = session
@@ -372,13 +374,28 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
                   <button
                     className="recap-anchor"
                     aria-pressed={reply === comment.id}
-                    onClick={() => selectReply(reply === comment.id ? undefined : comment.id)}
+                    onClick={() =>
+                      selectReply(
+                        !comment.id || reply === comment.id ? undefined : { id: comment.id },
+                      )
+                    }
                   >
                     {t('recap.open')}
                   </button>
                 )}
                 {linked && collection && comment.id && reply === comment.id && (
-                  <Recap key={comment.id} reply={comment.id} item={item} view={collection} />
+                  <Recap
+                    key={comment.id}
+                    reply={comment.id}
+                    item={item}
+                    view={collection}
+                    choice={selected?.level}
+                    chooseLevel={(level) =>
+                      selectReply((current) =>
+                        current?.id === comment.id && current ? { ...current, level } : current,
+                      )
+                    }
+                  />
                 )}
               </section>
             ))}

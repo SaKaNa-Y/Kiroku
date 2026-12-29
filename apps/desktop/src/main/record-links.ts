@@ -24,6 +24,7 @@ export function recordLinks(inventory: ActiveCollection['inventory']) {
         link = {
           projectId,
           recordRef,
+          uuid: record.uuid,
           number: record.number,
           title: record.title,
           archived: record.directory === 'archive',

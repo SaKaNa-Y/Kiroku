@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { prepareWork } from './github-work.mjs'
@@ -137,6 +137,19 @@ export function registerRecap(fixture) {
       await first.getByRole('button', { name: 'Needs confirmation' }).click()
       await first.locator('.recap-case-result').filter({ hasText: 'Reused' }).waitFor()
       assert.match(await second.innerText(), /Open the cited comparison/)
+      await pair.getByRole('combobox', { name: 'First record' }).selectOption({ index: 1 })
+      await first.getByText(/Keep an extra minute/).waitFor()
+      const path = join(ctx.home, 'Transit', 'planner', 'findings', '008-walk', 'record.md')
+      await writeFile(
+        path,
+        (await readFile(path, 'utf8')).replace('Allow enough time to walk', 'Leave time to walk'),
+      )
+      await second
+        .getByText(/Leave time to walk/)
+        .first()
+        .waitFor()
+      await first.getByText(/Keep an extra minute/).waitFor()
+      await second.getByText(/Open the cited comparison/).waitFor()
       await button('Hide').click()
       await button('Refresh conversation').click()
       await page.waitForFunction(() => !document.querySelector('.work-loading'))
