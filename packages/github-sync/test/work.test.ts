@@ -153,6 +153,32 @@ test('does not report old checks, missing approvals, forged links or inaccessibl
   assert.doesNotMatch(JSON.stringify(result), /secret/)
 })
 
+test('keeps a stable comment identity and accepts only links to that conversation', async () => {
+  const comment = thread.comments.nodes[0]
+  const value = {
+    ...thread,
+    comments: {
+      ...thread.comments,
+      nodes: [
+        { ...comment, id: 'IC_one', url: pull.url + '#issuecomment-123' },
+        { ...comment, id: 'IC_two', url: issue.url + '#issuecomment-123' },
+      ],
+    },
+  }
+  const result = await setup({ repository: { issueOrPullRequest: value } }).read({
+    kind: 'read',
+    target: pull.url,
+  })
+  assert.equal(result.kind, 'thread')
+  assert.deepEqual(
+    result.comments.map((c) => [c.id, c.url]),
+    [
+      ['IC_one', pull.url + '#issuecomment-123'],
+      ['IC_two', undefined],
+    ],
+  )
+})
+
 test('reads only the requested thread with canonical variables and bounded recent comments', async () => {
   const { read, calls } = setup({ repository: { issueOrPullRequest: thread } })
   for (const target of [pull.url + '/files?token=secret', 'Demo/Transit#81']) {

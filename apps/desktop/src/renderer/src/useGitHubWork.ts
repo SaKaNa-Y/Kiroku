@@ -194,10 +194,11 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     if (!list) void load({ kind: 'overview' })
   }
 
-  function toggle(visible: boolean) {
+  function toggle(visible: boolean, target?: string) {
     setOpen(visible)
     if (visible) {
       if (offline) setDestination({ version })
+      else if (target) void load({ kind: 'read', target })
       else void load({ kind: 'overview' })
     } else {
       invalidate()

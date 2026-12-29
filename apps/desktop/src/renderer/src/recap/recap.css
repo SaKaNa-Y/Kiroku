@@ -1,0 +1,179 @@
+.open-work-item {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--fg);
+  background: var(--plate);
+  border-radius: 6px;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.recap-settings,
+.recap-controls,
+.recap-roles,
+.recap-case-result,
+.recap-preview > header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.recap-settings {
+  margin: 16px 0;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.recap-settings select,
+.recap select {
+  background: var(--base);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  max-width: 100%;
+  padding: 5px 8px;
+}
+.recap {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 15px;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 12px 0 20px;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.recap-controls strong:first-of-type {
+  flex: 1 1 125px;
+}
+.recap-controls {
+  margin-block: 4px;
+}
+.github-work .recap button,
+.recap-preview button {
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.github-work .recap button[aria-pressed='true'],
+.recap-preview button {
+  background: var(--fg);
+  color: var(--base);
+}
+.recap button.recap-source {
+  color: var(--sub);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 400;
+  padding: 1px 4px;
+}
+.recap-record {
+  border: 1px solid var(--line);
+  background: var(--base);
+  padding: 10px 13px;
+  margin-top: 8px;
+  border-radius: 9px;
+  user-select: text;
+}
+.recap-group {
+  margin: 14px 0 4px;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 550;
+}
+.recap-roles {
+  color: var(--sub);
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+.github-work .recap p {
+  white-space: pre-wrap;
+  margin: 4px 0 9px;
+}
+.recap-event p {
+  max-height: 22rem;
+  overflow: auto;
+}
+.work-reader {
+  scroll-padding-top: 74px;
+}
+.github-work .recap-anchor[aria-pressed='true'] {
+  background: var(--plate);
+  color: var(--fg);
+}
+.recap-verification,
+.recap-case,
+.recap-step {
+  padding-top: 9px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.recap-case-result {
+  font-size: 12px;
+  font-weight: 550;
+  margin: 5px 0;
+}
+.recap-former,
+.recap-attempt {
+  margin-block: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+  color: var(--sub);
+}
+.recap-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.recap-pair > * {
+  min-width: 0;
+}
+.recap details > summary {
+  padding: 4px 0;
+  font-size: 13px;
+}
+.recap-preview {
+  position: fixed;
+  inset: 7% 6%;
+  max-width: 900px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--base);
+  color: var(--fg);
+  overflow: hidden;
+}
+.recap-preview > header {
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.recap-preview h2 {
+  font-size: 15px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.recap-body {
+  padding: 20px;
+  overflow: auto;
+  user-select: text;
+}
+.recap-body pre {
+  font:
+    13px/1.7 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.recap-body mark {
+  background: var(--fg);
+  color: var(--base);
+}
+@container (width < 510px) {
+  .recap-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

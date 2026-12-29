@@ -1,3 +1,4 @@
+import { OpenGitHubWork } from './GitHubWorkspace'
 import { WebLink } from './WebLink'
 import { WarningSection, WarningBadge } from './FieldWarnings'
 import Body from './Body'
@@ -6,7 +7,7 @@ import type { EvidenceCitation, RecordDetail, Reading } from '../../shared/bridg
 import { useState, useMemo } from 'react'
 import { Button } from '@base-ui/react/button'
 import { useTranslation } from 'react-i18next'
-import { actionGroups, actionPreview, purposeOf, isHistory } from '../../shared/records/outline'
+import { actionGroups, actionPreview, purposeOf, timeline } from '../../shared/records/outline'
 
 function Actions({
   label,
@@ -100,10 +101,8 @@ export function RecordSections({
   }
   const byLine = (line: number) => links(lineIds.get(line))
   const { dated, history, descriptionRange, optionsRange } = useMemo(() => {
-    const dated = headings.filter((h) => isHistory(h.title))
-    const history = headings.flatMap((h, i) =>
-      isHistory(h.title) ? [{ start: h.start, end: headings[i + 1]?.start }] : [],
-    )
+    const dated = timeline(headings)
+    const history = dated.map(({ start, until }) => ({ start, end: until }))
     return {
       dated,
       history,
@@ -269,7 +268,9 @@ export function RecordSections({
                 {connections
                   .filter((link) => outline.owners[link.at.start] === item.line)
                   .map((link) => (
-                    <p key={link.at.start}>{connection(link)}</p>
+                    <p key={link.at.start}>
+                      {connection(link)} <OpenGitHubWork target={link.url} />
+                    </p>
                   ))}
                 <Button onClick={() => source(item.line)}>{t('implementationSource')}</Button>
               </div>

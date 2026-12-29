@@ -1,3 +1,4 @@
+import { RecapSettings } from './recap/Recap'
 import type { ReactNode } from 'react'
 import type { PreferenceState } from '../../shared/preferences'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
@@ -66,6 +67,7 @@ export function Settings({
             <>
               <Dialog.Title>{t('settings')}</Dialog.Title>
               {children}
+              <RecapSettings />
               <GitHubSettings />
               {problem && (
                 <div className={'notice ' + problem} role="alert">

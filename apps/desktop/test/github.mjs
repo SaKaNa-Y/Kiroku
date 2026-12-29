@@ -1,4 +1,5 @@
 import { registerSync } from './sync.mjs'
+import { registerRecap } from './github-recap.mjs'
 import { registerWork } from './github-work.mjs'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -50,6 +51,7 @@ async function fixture(t) {
 
 export function registerGitHub() {
   registerWork(fixture)
+  registerRecap(fixture)
   registerSync(fixture)
   test(
     'chooses a named CLI login and keeps it through method changes',

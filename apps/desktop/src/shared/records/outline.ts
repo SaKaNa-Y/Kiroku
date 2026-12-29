@@ -11,7 +11,7 @@ type Purpose =
   | 'history'
   | 'actions'
 
-export function isHistory(title: string) {
+function isHistory(title: string) {
   return /^\d{4}-\d\d-\d\d$|^Undated$/.test(title)
 }
 
@@ -60,14 +60,20 @@ export function projectOutline(record: RecordFacts) {
     }
     purposes[link.at.start] ??= isHistory(link.at.section ?? '') ? 'history' : 'background'
   }
-  const decisions = record.decisions.map(({ day, choice, at, description, id, effective }) => ({
-    day,
-    choice,
-    line: at.line,
-    text: description,
-    id,
-    effective,
-  }))
+  const decisions = record.decisions.map(
+    ({ day, choice, at, description, id, effective, scope, by, replaces, predecessor }) => ({
+      day,
+      choice,
+      line: at.line,
+      text: description,
+      id,
+      effective,
+      scope,
+      by,
+      replaces,
+      predecessor: predecessor?.line,
+    }),
+  )
   return {
     purposes,
     owners,
@@ -90,6 +96,12 @@ export function projectOutline(record: RecordFacts) {
 }
 
 export type Outline = ReturnType<typeof projectOutline>
+
+export function timeline(headings: Outline['headings']) {
+  return headings.flatMap((heading, index) =>
+    isHistory(heading.title) ? [{ ...heading, until: headings[index + 1]?.start }] : [],
+  )
+}
 
 export function purposeOf(outline: Outline, item: EvidenceCitation): Purpose {
   if (item.recordRef) return 'relatedWork'

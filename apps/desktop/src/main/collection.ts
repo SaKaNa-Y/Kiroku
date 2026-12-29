@@ -1,3 +1,4 @@
+import { recordLinks } from './record-links'
 import type { ParseCache } from './parse-cache'
 import type { CollectionView, WebLink, EvidenceCitation, Progress } from '../shared/bridge'
 import type { ParseBatch, resolveInventory } from '@kiroku/records'
@@ -62,6 +63,12 @@ export async function importCollection(
     inventory,
     files,
     publishCache,
-    view: { viewId: randomUUID(), collection: { sourceId, label: report.root }, projects, report },
+    view: {
+      viewId: randomUUID(),
+      recordLinks: recordLinks(inventory),
+      collection: { sourceId, label: report.root },
+      projects,
+      report,
+    },
   }
 }

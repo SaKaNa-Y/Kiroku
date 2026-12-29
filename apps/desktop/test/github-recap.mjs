@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { prepareWork } from './github-work.mjs'
+
+async function linkedCollection({ home, app }) {
+  const root = join(home, 'Transit')
+  const projects = ['planner', 'guide'].map((id) => ({ id, path: id, name: id }))
+  for (const { id } of projects) {
+    const fix = id === 'planner'
+    const folder = join(root, id, 'findings', '008-walk')
+    await mkdir(folder, { recursive: true })
+    await writeFile(
+      join(folder, 'record.md'),
+      [
+        '# ' + (fix ? 'Allow enough time to walk' : 'Display the transfer window'),
+        '## Current summary',
+        '- **ID** `' +
+          (fix ? '52e0298e-ec54-49bb-b2bc-bff7b019f649' : 'f3be0f65-ee36-469e-8e56-cd56350d5567') +
+          '`',
+        '- **Assessment** `confirmed` Check a transfer.',
+        '- **Delivery** `' +
+          (fix ? 'fix' : 'reference') +
+          '` `ours` [Transit](https://github.com/demo/transit/pull/81)',
+        '- **Next action** `now` `build=preview-b` Check the boundary.',
+        '## 2026-02-14',
+        '- **Decision** `selected` `id=old` Assume four minutes.',
+        '## 2026-02-16',
+        '- **Decision** `selected` `id=transfer` `replaces=old` ' +
+          (fix
+            ? 'Use seven minutes because the platform changed.'
+            : 'Keep an extra minute for boarding.'),
+        '  - **Case** `walk` Check a five minute window.',
+        '### `patch` `for=transfer` [Tested](https://github.com/demo/transit/commit/' +
+          'b'.repeat(40) +
+          ')',
+        '- **Check** [Output](evidence.md)',
+        '  - `passed` `covers=walk` Caught the early train.',
+      ].join('\n'),
+    )
+    await writeFile(join(folder, 'evidence.md'), '# Test\n\nTransfer at 05:10 succeeded.')
+  }
+  await writeFile(
+    join(root, 'records.json'),
+    JSON.stringify({ type: 'records', schemaVersion: 1, id: 'transit', projects }),
+  )
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, root)
+}
+
+export function registerRecap(fixture) {
+  test(
+    'keeps the selected reply while comparing linked records and historical checks',
+    { timeout: 30000 },
+    async (t) => {
+      const ctx = await fixture(t)
+      const page = await prepareWork(ctx)
+      const { app } = ctx
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await linkedCollection(ctx)
+      await button('Open Existing Collection').click()
+      await page.locator('.toolbar .work-entry').click()
+      await page.locator('.work-row').filter({ hasText: '#81' }).click()
+      await page.getByText('Please include a case across midnight.').waitFor()
+      await button('Read with context').click()
+      const recap = page.locator('.work-reader section .recap')
+      await recap.getByText(/Use seven minutes because/).waitFor()
+      await recap.getByText(/Keep an extra minute/).waitFor()
+      assert.equal(await recap.locator('.recap-record').count(), 2)
+      assert.doesNotMatch(await recap.innerText(), /Assume four minutes/)
+      const requests = await app.evaluate(() => globalThis.lookups.length)
+      await button('Full context').click()
+      await button('Compare two').click()
+      const pair = recap.locator('.recap-pair').first()
+      await pair
+        .getByText(/Assume four minutes/)
+        .first()
+        .waitFor()
+      assert.match(await pair.innerText(), /preview-b/)
+      assert.match(await pair.innerText(), /PR head · No check recorded/)
+      assert.match(await pair.innerText(), /Passed · demo\/transit@b{40}/)
+      await pair.locator('.recap-choice .recap-source').first().click()
+      await page
+        .locator('.recap-preview mark')
+        .filter({ hasText: /Use seven minutes/ })
+        .waitFor()
+      await button('Back to conversation').click()
+      assert.equal(await app.evaluate(() => globalThis.lookups.length), requests)
+      const first = pair.locator('.recap-record').first()
+      await first.getByRole('button', { name: 'Timeline', exact: true }).click()
+      await first
+        .locator('.recap-event')
+        .filter({ hasText: /Caught the early train/ })
+        .waitFor()
+      await first.getByRole('checkbox', { name: 'Selected decisions only' }).check()
+      assert.equal(await first.locator('.recap-event').count(), 0)
+      await first.getByRole('button', { name: 'Compare options' }).click()
+      assert.match(await first.locator('.recap-pair').innerText(), /Assume four minutes/)
+      await first.getByRole('button', { name: 'Needs confirmation' }).click()
+      assert.match(await first.locator('.recap-verification').innerText(), /five minute window/)
+      await button('Hide').click()
+      await button('Refresh conversation').click()
+      await page.waitForFunction(() => !document.querySelector('.work-loading'))
+      assert.equal(await recap.locator('.recap-record').count(), 0)
+      assert.equal(await button('Read with context').getAttribute('aria-pressed'), 'true')
+      await page.keyboard.press('Escape')
+      await page.locator('.github-work').waitFor({ state: 'hidden' })
+      await page.locator('.gear').click()
+      await page
+        .getByRole('combobox', { name: 'Records under a GitHub reply' })
+        .selectOption('closed')
+      await page.keyboard.press('Escape')
+      await page.locator('.toolbar .work-entry').click()
+      await page.locator('.work-row').filter({ hasText: '#81' }).click()
+      await button('Read with context').click()
+      await recap.getByRole('button', { name: 'Summary' }).waitFor()
+      assert.equal(await recap.locator('.recap-record').count(), 0)
+    },
+  )
+}

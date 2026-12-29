@@ -136,6 +136,8 @@ esac
               comments: {
                 nodes: [
                   {
+                    id: 'IC_reply',
+                    url: entry.url + '#issuecomment-121',
                     author: { login: 'sam' },
                     createdAt: entry.updatedAt,
                     bodyText: 'Please include a case across midnight.',
