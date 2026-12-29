@@ -112,6 +112,7 @@ async function cliToken(
 interface Account {
   id: number
   login: string
+  restRetryAt?: number
   name?: string
   avatarUrl?: string
   scopes: string | undefined
@@ -177,7 +178,7 @@ async function verify(
         : undefined,
     })
   // Keep the REST budget of a lazy identity check separate from the status query.
-  const { data, headers } =
+  const { data, headers, rateLimit } =
     desktop || budget.getStore() ? await withRecordsLimits(request) : await request()
   if (!data || typeof data !== 'object' || !('id' in data) || !('login' in data))
     throw unauthorized()
@@ -206,7 +207,8 @@ async function verify(
     'avatar_url' in data && typeof data.avatar_url === 'string' && data.avatar_url.length <= 2048
       ? data.avatar_url
       : undefined
-  return { id, login, scopes, name, avatarUrl }
+  const restRetryAt = rateLimit?.remaining === 0 ? rateLimit.resetAt?.getTime() : undefined
+  return { id, login, scopes, name, avatarUrl, restRetryAt }
 }
 
 function validLogin(user: string) {
@@ -255,6 +257,12 @@ function cliClient(
   let session: CliSession | undefined
 
   async function resolve(signal?: AbortSignal) {
+    const until = Math.max(verifyAfter, session?.retryAt() ?? 0)
+    if (until > Date.now()) {
+      // A rejected CLI token must be paused even if we cannot probe its replacement.
+      if (rejected) throw new RecoveryLimited(until)
+      throw new VerificationLimit(until)
+    }
     const login = account?.login ?? user
     const env =
       mode === 'desktop' ? githubCliEnvironment() : { ...process.env, GH_PROMPT_DISABLED: '1' }
@@ -295,6 +303,10 @@ function cliClient(
     )
       throw unauthorized()
     if (account && cached?.token !== token) session?.rotated()
+    if (mode === 'desktop' && next.restRetryAt && next.restRetryAt > Date.now()) {
+      verifyAfter = next.restRetryAt
+      await session?.limited(verifyAfter)
+    }
     account = next
     if (cached?.token !== token) cached = { token, expires: 0 }
     cached.expires = Date.now() + 120_000
@@ -306,8 +318,6 @@ function cliClient(
     if (paused) throw unauthorized()
     if (pending) return pending
     if (cached && Date.now() < cached.expires) return cached
-    const until = Math.max(verifyAfter, session?.retryAt() ?? 0)
-    if (until > Date.now()) throw new VerificationLimit(until)
     pending = resolve(signal)
       .catch(async (error) => {
         // A desktop binding needs explicit recovery after a rejected token fails to renew.

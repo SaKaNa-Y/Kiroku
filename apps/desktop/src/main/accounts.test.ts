@@ -911,3 +911,98 @@ it('keeps the REST deadline if CLI recovery must pause a workspace login', async
   })
   expect(api).toHaveBeenCalledTimes(3)
 })
+
+it('pauses a rejected CLI credential when a prior REST limit prevents recovery', async () => {
+  const { accounts, dir, version, api, limit } = await cliFixture()
+  const ended = vi.fn()
+  accounts.onSessionEnded(ended)
+  limit()
+  await accounts.destination(version, 'demo/map')
+  const retryAt = Date.now() + 90_000
+  const read = () => accounts.readWork(version, { kind: 'overview' })
+  expect(await read()).toMatchObject({ kind: 'overview' })
+  expect(ended).not.toHaveBeenCalled()
+  api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  expect(await read()).toEqual({ kind: 'error', reason: 'account' })
+  expect(ended).toHaveBeenCalledExactlyOnceWith(version)
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'list' })).toMatchObject({
+    accounts: [{ state: 'paused', retryAt }],
+  })
+  expect(await restart.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'rate-limited',
+    retryAt,
+  })
+  expect(api).toHaveBeenCalledTimes(4)
+})
+
+it('keeps the longest server delay across a late recheck and a pending replacement', async () => {
+  const { accounts, dir, version, api } = await cliFixture()
+  const preview = await accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+  if (preview.kind !== 'preview') throw new Error(preview.kind)
+  const repo = deferred<Response>()
+  api.mockReturnValueOnce(repo.promise)
+  const lookup = accounts.destination(version, 'demo/map')
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+  const pending = deferred<Response>()
+  api.mockReturnValueOnce(pending.promise)
+  const check = accounts.run({ action: 'recheck', version })
+  await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(4))
+  repo.resolve(new Response(null, { status: 429, headers: { 'retry-after': '90' } }))
+  await lookup
+  const retryAt = Date.now() + 90_000
+  pending.resolve(
+    Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } }),
+  )
+  expect(await check).toMatchObject({ accounts: [{ status: 'rate-limited', retryAt }] })
+  expect(await accounts.run({ action: 'confirm', preview: preview.next.version })).toMatchObject({
+    accounts: [{ version: preview.next.version, retryAt }],
+  })
+  const restart = new Accounts(dir)
+  expect(await restart.run({ action: 'recheck', version: preview.next.version })).toEqual({
+    kind: 'unavailable',
+  })
+  expect(api).toHaveBeenCalledTimes(4)
+})
+
+it('extends the rate limit when reconnecting a paused login', async () => {
+  const { accounts, dir, api, version, limit, clock } = await cliFixture()
+  api.mockResolvedValueOnce(new Response(null, { status: 401 }))
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+    reason: 'account',
+  })
+  const preview = { action: 'verify-cli', login: 'work' } as const
+  for (let attempt = 0; attempt < 2; attempt++) {
+    limit()
+    const limited = { kind: 'rate-limited', retryAt: Date.now() + 90_000 }
+    expect(await accounts.run(preview)).toEqual(limited)
+    expect(await new Accounts(dir).run(preview)).toEqual(limited)
+    expect(api).toHaveBeenCalledTimes(attempt + 3)
+    clock.mockReturnValue(limited.retryAt)
+  }
+})
+
+it('keeps the workspace page when CLI renewal consumes the final REST request', async () => {
+  const { accounts, dir, api, version, clock } = await cliFixture()
+  clock.mockReturnValue(Date.now() + 125_000)
+  const retryAt = Date.now() + 360_000
+  api.mockResolvedValueOnce(
+    Response.json(
+      { id: 1, login: 'work' },
+      {
+        headers: {
+          'x-oauth-scopes': 'repo',
+          'x-ratelimit-resource': 'core',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(retryAt / 1000),
+          'x-ratelimit-limit': '5000',
+        },
+      },
+    ),
+  )
+  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
+  const preview = { action: 'verify-cli', login: 'work', replacing: version } as const
+  expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+  expect(await new Accounts(dir).run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+  expect(api).toHaveBeenCalledTimes(3)
+})

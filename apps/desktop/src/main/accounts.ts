@@ -49,7 +49,11 @@ function describe(identity: Verified, method: Account['method']): Binding {
       version: randomUUID(),
       method,
       state: 'connected',
-      status: 'connected',
+      status:
+        identity.restRetryAt && identity.restRetryAt > Date.now() ? 'rate-limited' : 'connected',
+      ...(identity.restRetryAt && identity.restRetryAt > Date.now()
+        ? { retryAt: identity.restRetryAt }
+        : {}),
       verifiedAt: Date.now(),
       notifications,
     },
@@ -58,6 +62,17 @@ function describe(identity: Verified, method: Account['method']): Binding {
 }
 
 const manualReserve = 10
+
+// A response already in flight cannot shorten a later restriction for this user.
+function withRestLimit(info: Account, previous = 0): Account {
+  const retryAt = Math.max(previous, info.retryAt ?? 0)
+  if (retryAt <= Date.now()) return info
+  return {
+    ...info,
+    status: info.state === 'connected' ? 'rate-limited' : info.status,
+    retryAt,
+  }
+}
 
 export class Accounts {
   onPaused?: (version: string) => void
@@ -173,11 +188,11 @@ export class Accounts {
   private async limitRest(row: Binding, until: number) {
     if (
       !this.rows.includes(row) ||
-      row.info.state !== 'connected' ||
+      row.info.state === 'removing' ||
       until <= (row.info.retryAt ?? 0)
     )
       return
-    row.info = { ...row.info, status: 'rate-limited', retryAt: until }
+    row.info = withRestLimit(row.info, until)
     if (!row.info.sessionOnly) {
       // A storage error must not replace a credential rejection during CLI recovery.
       await this.persist(this.rows).catch(() => {})
@@ -228,7 +243,8 @@ export class Accounts {
     const id = next.info.id
     const current = this.rows[0]
     if (current && current.info.id !== id) return { kind: 'wrong-account' }
-    // A replacement for the same GitHub.com account inherits only its deadline.
+    // A replacement for the same GitHub.com account inherits only its deadlines.
+    next.info = withRestLimit(next.info, current?.info.retryAt)
     const until = current && this.graphQLCooldown(current).until
     next.graphQLRetryAt = until && until > Date.now() ? until : undefined
     if (current && current.info.sessionOnly !== next.info.sessionOnly) await this.avatars.clear()
@@ -338,6 +354,10 @@ export class Accounts {
             ? 'deactivation-not-saved'
             : 'cleanup-incomplete',
         }
+      if (previous && next.info.retryAt) {
+        const until = next.info.retryAt
+        await this.exclusive(() => this.limitRest(rows[0], until))
+      }
       if (input.action === 'verify-token') {
         if (input.remember === false) next.info.sessionOnly = true
         else {
@@ -377,6 +397,7 @@ export class Accounts {
           row.info.login.toLowerCase() === input.login.toLowerCase()
         ) {
           await this.exclusive(() => this.limitRest(row, failure.retryAt))
+          return { kind: 'rate-limited', retryAt: Math.max(row.info.retryAt ?? 0, failure.retryAt) }
         }
         return { kind: 'rate-limited', retryAt: failure.retryAt }
       }
@@ -570,7 +591,7 @@ export class Accounts {
         ...row.info,
         state: 'paused' as const,
         status,
-        retryAt,
+        retryAt: Math.max(row.info.retryAt ?? 0, retryAt ?? 0) || undefined,
         version: randomUUID(),
       },
     }
@@ -633,7 +654,10 @@ export class Accounts {
         if (failure.status === 'rejected' || failure.status === 'cli-missing')
           return this.pause(row, failure.status, 'retryAt' in failure ? failure.retryAt : undefined)
         // No change of credential. Keep any authorized reads and the last verified identity.
-        row.info = { ...row.info, state: 'connected', retryAt: undefined, ...failure }
+        row.info = withRestLimit(
+          { ...row.info, state: 'connected', retryAt: undefined, ...failure },
+          row.info.retryAt,
+        )
         this.plan = nextVerification(row.info, manual, this.plan)
         if (failure.status === 'rate-limited' && !row.info.sessionOnly)
           await this.persist(this.rows)
@@ -643,16 +667,19 @@ export class Accounts {
     return this.exclusive(async () => {
       if (!this.rows.includes(row)) return { kind: 'stale' }
       if (verified && verified.id === row.info.id && verified.scopes === row.scopes) {
-        const info: Account = {
-          ...row.info,
-          state: 'connected',
-          status: 'connected',
-          verifiedAt: Date.now(),
-          login: verified.login,
-          name: verified.name,
-          avatarUrl: verified.avatarUrl,
-          retryAt: undefined,
-        }
+        const info = withRestLimit(
+          {
+            ...row.info,
+            state: 'connected',
+            status: 'connected',
+            verifiedAt: Date.now(),
+            login: verified.login,
+            name: verified.name,
+            avatarUrl: verified.avatarUrl,
+            retryAt: verified.restRetryAt,
+          },
+          row.info.retryAt,
+        )
         if (!info.sessionOnly) await this.persist([{ ...row, ciphertext, info }])
         row.ciphertext = ciphertext
         row.info = info
