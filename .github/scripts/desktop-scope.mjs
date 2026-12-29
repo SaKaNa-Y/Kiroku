@@ -50,7 +50,7 @@ export function needsMacOS(paths, portable) {
 }
 
 if (import.meta.main) {
-  let macos = true
+  let macos
   try {
     // Include both sides of a rename, even when the destination runs on Ubuntu.
     const diff = execFileSync(
@@ -62,5 +62,6 @@ if (import.meta.main) {
   } catch {
     console.warn('Could not determine the changed paths or portable suites. Running macOS checks.')
   }
-  console.log(`macos=${macos}`)
+  console.log(`macos=${macos ?? true}`)
+  console.log(`fallback=${macos === undefined}`)
 }

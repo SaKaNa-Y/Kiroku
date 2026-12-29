@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       macos: ${{ steps.scope.outputs.macos }}
+      fallback: ${{ steps.scope.outputs.fallback }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -69,6 +70,10 @@ jobs:
     if: needs.portable.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
+    outputs:
+      unit: ${{ steps.unit.outcome }}
+      launch: ${{ steps.launch.outcome }}
+      native: ${{ steps.native.outcome }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -83,10 +88,13 @@ jobs:
         with:
           name: desktop-bundle
           path: apps/desktop/out
-      - run: pnpm test:macos
-      - run: node --test test/launch.test.mjs
+      - id: unit
+        run: pnpm test:macos
+      - id: launch
+        run: node --test test/launch.test.mjs
         working-directory: apps/desktop
-      - run: pnpm test:e2e:native
+      - id: native
+        run: pnpm test:e2e:native
       - name: Check for unexpected files or edits
         run: |
           changes=$(git status --porcelain)
@@ -107,7 +115,38 @@ jobs:
           PORTABLE: ${{ needs.portable.result }}
           NATIVE: ${{ needs.macos.result }}
           REQUIRED: ${{ needs.portable.outputs.macos }}
+          FALLBACK: ${{ needs.portable.outputs.fallback }}
+          UNIT: ${{ needs.macos.outputs.unit }}
+          LAUNCH: ${{ needs.macos.outputs.launch }}
+          INTERACTION: ${{ needs.macos.outputs.native }}
         run: |
+          {
+            echo '### Desktop checks'
+            echo
+            echo '| Check | Result |'
+            echo '| --- | --- |'
+            echo "| Ubuntu | $PORTABLE |"
+            echo "| macOS | $NATIVE |"
+            if [ "$REQUIRED" = true ]; then
+              echo "| macOS unit tests | ${UNIT:-no result} |"
+              echo "| Window and collection tests | ${LAUNCH:-no result} |"
+              echo "| Native interaction tests | ${INTERACTION:-no result} |"
+            fi
+            echo
+            if [ "$PORTABLE" != success ]; then
+              echo 'Check the portable job first. The macOS job depends on it.'
+            elif [ "$FALLBACK" = true ]; then
+              echo 'CI requested macOS because it could not read the diff or list portable tests.'
+            elif [ "$REQUIRED" = false ]; then
+              echo 'The changed paths only require Ubuntu.'
+            elif [ "$REQUIRED" != true ]; then
+              echo 'The portable job did not report a valid macOS decision.'
+            fi
+            if [ "$PORTABLE:$REQUIRED" = success:true ] && [ "$NATIVE" != success ] && [ -z "$UNIT" ]; then
+              echo 'No macOS test results arrived. Check the runner and setup annotations before retrying.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
           test "$PORTABLE" = success
           case "$REQUIRED:$NATIVE" in
             true:success|false:skipped) exit 0 ;;
