@@ -26,8 +26,8 @@ function amount(value: number) {
       : (value / 1048576).toFixed(1) + ' MiB'
 }
 
-type Bookmark = {
-  line: number
+type Position = { line: number; tail: boolean }
+type Bookmark = Position & {
   rows: LogRow[]
   excerpt: Excerpt
   top: number
@@ -54,7 +54,7 @@ export function LogReader({
   const [manual, setManual] = useState(tab.manual)
   const [paused, setPaused] = useState(false)
   const [line, setLine] = useState<number>()
-  const [back, setBack] = useState<number>()
+  const [back, setBack] = useState<Position>()
   const [expanded, setExpanded] = useState<Record<number, Excerpt>>({})
   const [full, setFull] = useState(false)
   const [page, setPage] = useState<Page>()
@@ -158,6 +158,8 @@ export function LogReader({
 
   const selected = data ? focusLine(data, line) : 1
   const excerpt = expanded[selected] ?? nearby
+  // At EOF the selection represents the last ten lines. Pinning its first line
+  // as a search hit would replace the tail with a five-line radius.
   const tail = !!data && !line && data.phase === 'complete' && !data.errors.length
   const group = data && selectedGroup(data, selected, excerpt.groupStart)
   const inGroup = !full && excerpt.mode === 'group' && !!group
@@ -219,7 +221,7 @@ export function LogReader({
   }, [rows])
 
   const jump = useCallback(
-    (n: number) => {
+    (n: number, returnToTail = false) => {
       setPending(undefined)
       setInvalid(false)
       setLookback(undefined)
@@ -227,14 +229,14 @@ export function LogReader({
         setLookback(n)
         return
       }
-      setBack(selected)
-      setLine(n)
+      setBack({ line: selected, tail })
+      setLine(returnToTail ? undefined : n)
       anchor.current = null
       setPage(undefined)
       scroll.current = undefined
       displayed.current = { first: 0, focus: 0 }
     },
-    [first, selected],
+    [first, selected, tail],
   )
 
   useEffect(() => {
@@ -288,7 +290,7 @@ export function LogReader({
       boundary && current && rows.length
         ? { first: rows[0].number, top: current.getBoundingClientRect().top }
         : null
-    setLine(selected)
+    if (!tail) setLine(selected)
     setPage(boundary)
     setPending(undefined)
     setExpanded((map) => ({ ...map, [selected]: { ...excerpt, ...values } }))
@@ -297,6 +299,7 @@ export function LogReader({
   function retry(fromStart: boolean, through?: number) {
     const mark = {
       line: selected,
+      tail,
       rows,
       excerpt,
       page,
@@ -323,7 +326,7 @@ export function LogReader({
 
   function browse(next: Page) {
     setPending(undefined)
-    setLine(selected)
+    if (!tail) setLine(selected)
     setLookback(undefined)
     anchor.current = null
     scroll.current = undefined
@@ -331,7 +334,7 @@ export function LogReader({
   }
 
   function returnToMark(mark: Bookmark) {
-    jump(mark.line)
+    jump(mark.line, mark.tail)
     setExpanded((map) => ({ ...map, [mark.line]: mark.excerpt }))
     scroll.current = mark.top
     setPage(mark.page)
@@ -532,8 +535,8 @@ export function LogReader({
                 />
                 <button>{t('ciReader.go')}</button>
                 {back && (
-                  <button type="button" onClick={() => jump(back)}>
-                    {t('ciReader.back', { line: back })}
+                  <button type="button" onClick={() => jump(back.line, back.tail)}>
+                    {t('ciReader.back', { line: back.line })}
                   </button>
                 )}
                 {pending && (
@@ -647,7 +650,7 @@ export function LogReader({
                 )}
                 <button
                   onClick={() => {
-                    setLine(selected)
+                    if (!tail) setLine(selected)
                     setPage(undefined)
                     setFull(!full)
                     anchor.current = null

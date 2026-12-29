@@ -70,6 +70,13 @@ export async function prepareChecks(context) {
       const auth = new Headers(init?.headers).get('authorization')
       if (address === location) {
         globalThis.checks.push(auth ? 'leak' : 'download')
+        if (globalThis.tailOnly)
+          return new Response(
+            [
+              ...Array.from({ length: 31 }, (_, i) => 'Step ' + (i + 1)),
+              'Process completed with exit code 1.',
+            ].join('\n'),
+          )
         return new Response(
           [
             'Loading routes',
@@ -168,6 +175,33 @@ export async function prepareChecks(context) {
 }
 
 export function registerChecks(fixture) {
+  test('keeps the final exit code while expanding and returning from the full step', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    await context.app.evaluate(() => {
+      globalThis.tailOnly = true
+    })
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Checks and logs').click()
+    await button('Jobs and steps').click()
+    await button('View log').click()
+    await page.getByText('End of step confirmed', { exact: true }).waitFor()
+    const lines = page.locator('.ci-log [data-line]')
+    const visible = () => lines.evaluateAll((rows) => rows.map((row) => Number(row.dataset.line)))
+    await page.locator('.ci-log [data-line="23"]').waitFor()
+    const tail = (count) => Array.from({ length: count }, (_, i) => 33 - count + i)
+    assert.deepEqual(await visible(), tail(10))
+    await button('Show earlier lines · 22 above').click()
+    await page.locator('.ci-log [data-line="13"]').waitFor()
+    assert.deepEqual(await visible(), tail(20))
+    await button('Browse full step').click()
+    await page.locator('.ci-log [data-line="1"]').waitFor()
+    await button('Return to excerpt').click()
+    await page.locator('.ci-log [data-line="1"]').waitFor({ state: 'detached' })
+    assert.deepEqual(await visible(), tail(20))
+    await page.locator('.ci-log').getByText('Process completed with exit code 1.').waitFor()
+  })
+
   test(
     'opens a completed step and compares an exact log match with the annotated commit',
     { timeout: 30000 },
