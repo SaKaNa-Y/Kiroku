@@ -640,6 +640,43 @@ it.each(['repository', 'pullRequest'] as const)(
   },
 )
 
+it('withdraws a passing summary if another page confirms a different PR head', async () => {
+  const { list, graphql, envelope, check } = await fixture()
+  const page = (oid: string) =>
+    envelope({
+      pullRequest: {
+        number: target.number,
+        headRefOid: oid,
+        commits: {
+          nodes: [
+            {
+              commit: {
+                oid,
+                statusCheckRollup: {
+                  state: 'SUCCESS',
+                  contexts: {
+                    nodes: [{ ...check, id: oid, conclusion: 'SUCCESS' }],
+                    pageInfo: { hasNextPage: oid === sha, endCursor: 'second' },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    })
+  const moved = '7'.repeat(40)
+  graphql.mockResolvedValueOnce(page(sha)).mockResolvedValueOnce(page(moved))
+  expect(await list()).toEqual({
+    kind: 'overview',
+    sha: moved,
+    checks: [],
+    state: 'unknown',
+    partial: true,
+  })
+  expect(graphql).toHaveBeenCalledTimes(2)
+})
+
 it('cannot show a passing summary after a later page reports a failure for the same head', async () => {
   const { list, graphql, envelope, check } = await fixture()
   function page(failed: boolean) {

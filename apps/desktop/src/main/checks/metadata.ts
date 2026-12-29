@@ -327,13 +327,13 @@ export async function overview(
     const commit = revision
       ? fields(repository.object)
       : fields(fields(Array.isArray(nodes) && nodes[0]).commit)
-    if (
-      (!revision && pr.number !== target.number) ||
-      !isCommit(head) ||
-      head !== commit.oid ||
-      (output && output.sha !== head)
-    ) {
+    if ((!revision && pr.number !== target.number) || !isCommit(head) || head !== commit.oid) {
       throw new GitHubFailure(409)
+    }
+    if (output && output.sha !== head) {
+      // Both identifiers on the later page agree, but its cursor belonged to
+      // the previous head. Withdraw the old verdict until a fresh first page.
+      return { kind: 'overview', sha: head, checks: [], state: 'unknown', partial: true }
     }
     const rollup = fields(commit.statusCheckRollup)
     const contexts = fields(rollup.contexts)
