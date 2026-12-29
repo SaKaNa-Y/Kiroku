@@ -1460,3 +1460,74 @@ it('shares REST throttling, keeps GraphQL independent and pauses after rejection
   expect(controller.signal.aborted).toBe(true)
   expect(await accounts.run({ action: 'list' })).toMatchObject({ accounts: [{ state: 'paused' }] })
 })
+
+it('shares secondary limits without treating ordinary access failures as throttling', async () => {
+  const { accounts, api, version, clock } = await cliFixture()
+  const session = () => accounts.session(version, new AbortController().signal, () => true)
+  const work = (await session())!
+  api.mockClear()
+  api.mockResolvedValueOnce(Response.json({ message: 'Forbidden' }, { status: 403 }))
+  await expect(work.read('/notifications')).rejects.toMatchObject({ status: 403, dispatched: true })
+  api.mockResolvedValueOnce(
+    Response.json(
+      { message: 'You have exceeded a secondary rate limit.' },
+      {
+        status: 403,
+        headers: { 'x-ratelimit-remaining': '803' },
+      },
+    ),
+  )
+  await expect(work.read('/notifications')).rejects.toMatchObject({ status: 429, dispatched: true })
+  await expect((await session())!.read('/notifications')).rejects.toMatchObject({
+    status: 429,
+    dispatched: false,
+  })
+  const query = 'query Who { viewer { login } }'
+  const limited = { errors: [{ extensions: { code: 'RATE_LIMITED' } }] }
+  api.mockResolvedValueOnce(Response.json(limited))
+  expect(await work.graphql(query, {})).toEqual(limited)
+  await expect((await session())!.graphql(query, {})).rejects.toMatchObject({
+    status: 429,
+    dispatched: false,
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+  clock.mockReturnValue(Date.now() + 61_000)
+  api.mockResolvedValueOnce(Response.json([]))
+  expect(await work.read('/notifications')).toEqual([])
+})
+
+it.each([
+  ['PATCH', 205, true],
+  ['DELETE', 204, true],
+  ['DELETE', 202, false],
+  ['PATCH', 200, false],
+] as const)(
+  'requires the notification response for %s when GitHub returns %i',
+  async (method, status, accepted) => {
+    const { accounts, version, api } = await cliFixture()
+    const work = (await accounts.session(version, new AbortController().signal, () => true))!
+    api.mockImplementation(async (url) => {
+      if (String(url).endsWith('/user'))
+        return Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+      return new Response(null, { status })
+    })
+    const attempt = work.write(method, '/notifications/threads/71')
+    if (accepted) await expect(attempt).resolves.toBeNull()
+    else await expect(attempt).rejects.toMatchObject({ status: 0, dispatched: true })
+  },
+)
+
+it('keeps a dispatched write uncertain when its session ends before the response arrives', async () => {
+  const { accounts, api, version } = await cliFixture()
+  const owner = new AbortController()
+  const work = (await accounts.session(version, owner.signal, () => true))!
+  api.mockImplementation(async (url) => {
+    if (String(url).endsWith('/user'))
+      return Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+    owner.abort()
+    return Response.json({ data: { addComment: { id: 'new' } } })
+  })
+  await expect(
+    work.write('POST', '/graphql', { query: 'mutation Post { addComment { id } }' }),
+  ).rejects.toMatchObject({ status: 0, dispatched: true })
+})

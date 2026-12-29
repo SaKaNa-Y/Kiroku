@@ -1,4 +1,4 @@
-import type { verifyCliAccount } from '@kiroku/github-sync'
+import { isWorkThrottled, type verifyCliAccount } from '@kiroku/github-sync'
 import type { TokenStorage } from './token-storage'
 import type { Account } from '../shared/accounts'
 
@@ -55,9 +55,9 @@ async function discard(response: Response) {
   await response.body?.cancel().catch(() => {})
 }
 
-async function decode(response: Response): Promise<unknown> {
+async function decode(response: Response, maxBytes = maxPage): Promise<unknown> {
   if (!response.body) return null
-  if (Number(response.headers.get('content-length')) > maxPage) {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
     await discard(response)
     throw new GitHubFailure(0, true)
   }
@@ -70,7 +70,7 @@ async function decode(response: Response): Promise<unknown> {
       const { done, value } = await reader.read()
       if (done) break
       total += value.byteLength
-      if (total > maxPage) throw new GitHubFailure(0, true)
+      if (total > maxBytes) throw new GitHubFailure(0, true)
       data += decoder.decode(value, { stream: true })
     }
     data += decoder.decode()
@@ -90,24 +90,6 @@ function deadline(response: Response) {
   return (
     Math.max(valid(after), exhausted ? valid(reset) : 0) ||
     (status === 429 || exhausted ? Date.now() + 60000 : 0)
-  )
-}
-
-function throttled(data: unknown) {
-  return (
-    data !== null &&
-    typeof data === 'object' &&
-    'errors' in data &&
-    Array.isArray(data.errors) &&
-    data.errors.some(
-      (entry: unknown) =>
-        !!entry &&
-        typeof entry === 'object' &&
-        (('type' in entry && entry.type === 'RATE_LIMITED') ||
-          ('message' in entry &&
-            typeof entry.message === 'string' &&
-            /rate limit|abuse detection|submitted too quickly/i.test(entry.message))),
-    )
   )
 }
 
@@ -153,7 +135,11 @@ export function githubSession(options: SessionOptions): GitHubSession {
         dispatched,
       )
     }
-    const until = deadline(response)
+    let until = deadline(response)
+    if (!until && response.status === 403 && current() && !request.signal.aborted) {
+      const detail = await decode(response, 64 * 1024).catch(() => undefined)
+      if (isWorkThrottled(detail)) until = Date.now() + 60000
+    }
     if (until) await options.limit(resource, until)
     if (response.status === 401) await options.retireRejected()
     if (
@@ -165,7 +151,14 @@ export function githubSession(options: SessionOptions): GitHubSession {
     ) {
       await discard(response)
       const status = response.status === 403 && until ? 429 : response.status
-      throw new GitHubFailure(current() ? status : 401, dispatched)
+      throw new GitHubFailure(
+        dispatched && request.mutation && (!current() || request.signal.aborted)
+          ? 0
+          : current()
+            ? status
+            : 401,
+        dispatched,
+      )
     }
     return response
   }
@@ -174,7 +167,11 @@ export function githubSession(options: SessionOptions): GitHubSession {
     const data = await decode(response).catch(() => {
       throw new GitHubFailure(0, true)
     })
-    if (request.path === '/graphql' && throttled(data))
+    if (request.mutation && request.path.startsWith('/notifications/threads/')) {
+      const expected = request.method === 'PATCH' ? 205 : 204
+      if (response.status !== expected || data !== null) throw new GitHubFailure(0, true)
+    }
+    if (request.path === '/graphql' && isWorkThrottled(data))
       await options.limit('graphql', Date.now() + 60000)
     if (!current() || signal.aborted) throw new GitHubFailure(0, true)
     return { response, data }
