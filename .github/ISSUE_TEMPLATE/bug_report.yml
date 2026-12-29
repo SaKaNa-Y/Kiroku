@@ -9,8 +9,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Kiroku version and how you started it
-      description: For a checkout, run `git rev-parse --short HEAD` and include the command you used to start the app.
+      label: Kiroku version, installation method and launch command
+      description: For a checkout, include `git rev-parse --short HEAD` output and the commands you used. If setup stopped early, say which step failed.
     validations:
       required: true
   - type: input
@@ -30,7 +30,7 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
-      description: Start from a fresh window. For Records problems, use a copy of the Calendar example and describe any edits.
+      description: List the steps up to the failure. For Records problems, use a copy of the Calendar example and describe any edits.
     validations:
       required: true
   - type: textarea

@@ -2,7 +2,7 @@
 
 ## Reproduce a problem
 
-Search [existing issues](https://github.com/SaKaNa-Y/Kiroku/issues) for the same action and result. If you can reproduce the problem, include the Kiroku revision, how you started it, your macOS version and your Mac's architecture. Run `git rev-parse --short HEAD` to identify a checkout.
+Search [existing issues](https://github.com/SaKaNa-Y/Kiroku/issues) for the same action and result. Include the Kiroku version, your macOS version and your Mac's architecture. Describe how you installed and started Kiroku, or which step failed. For a checkout, run `git rev-parse --short HEAD` to identify the revision and list the commands you used.
 
 Use a copy of the [fictional Calendar collection](examples/records/README.md) for Records problems. Keep the folder containing `records.json` and its subfolders together. For example, open **Findings → 002** and describe what happens when you select a verification attempt. Give the smallest edit that triggers the problem and what you expected to see.
 
