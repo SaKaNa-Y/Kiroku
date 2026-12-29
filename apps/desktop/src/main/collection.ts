@@ -65,7 +65,7 @@ export async function importCollection(
     publishCache,
     view: {
       viewId: randomUUID(),
-      recordLinks: recordLinks(inventory),
+      ...recordLinks(inventory),
       collection: { sourceId, label: report.root },
       projects,
       report,

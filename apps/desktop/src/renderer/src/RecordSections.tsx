@@ -269,7 +269,7 @@ export function RecordSections({
                   .filter((link) => outline.owners[link.at.start] === item.line)
                   .map((link) => (
                     <p key={link.at.start}>
-                      {connection(link)} <OpenGitHubWork target={link.url} />
+                      {connection(link)} {link.target && <OpenGitHubWork target={link.target} />}
                     </p>
                   ))}
                 <Button onClick={() => source(item.line)}>{t('implementationSource')}</Button>

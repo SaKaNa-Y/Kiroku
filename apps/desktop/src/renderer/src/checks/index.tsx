@@ -11,6 +11,7 @@ import type {
   ChecksOutput,
 } from '../../../shared/checks'
 import { LogReader } from './LogReader'
+import { useCodeLines } from '../code/lines'
 import { useLabels } from './labels'
 import {
   compareJob,
@@ -26,6 +27,35 @@ import './checks.css'
 
 type Source = Extract<ChecksOutput, { kind: 'source' }> & {
   request: Extract<Request, { kind: 'source' }>
+}
+
+function SourceLines({ source }: { source: Source }) {
+  const { t } = useLabels()
+  const container = useRef<HTMLDivElement>(null)
+  const lines = useCodeLines(
+    container,
+    source.path,
+    source.rows.map((row) => row.text),
+  )
+  return (
+    <div
+      ref={container}
+      className="ci-lines"
+      role="region"
+      aria-label={t('ciReader.pinned')}
+      tabIndex={0}
+    >
+      {source.rows.map((row, index) => (
+        <div key={row.number} data-focus={row.number >= source.line && row.number <= source.end}>
+          <span>{row.number}</span>
+          <code>
+            {lines[index]}
+            {row.truncated && <small> {t('ciReader.shortLine')}</small>}
+          </code>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 type Props = {
@@ -716,25 +746,7 @@ function ConnectedReader({
                   <span className="icon i-lucide-arrow-up-right" aria-hidden />
                 </button>
                 <code title={source.sha}>{source.sha.slice(0, 7)}</code>
-                <div
-                  className="ci-lines"
-                  role="region"
-                  aria-label={t('ciReader.pinned')}
-                  tabIndex={0}
-                >
-                  {source.rows.map((row) => (
-                    <div
-                      key={row.number}
-                      data-focus={row.number >= source.line && row.number <= source.end}
-                    >
-                      <span>{row.number}</span>
-                      <code>
-                        {row.text}
-                        {row.truncated && <small> {t('ciReader.shortLine')}</small>}
-                      </code>
-                    </div>
-                  ))}
-                </div>
+                <SourceLines source={source} />
               </aside>
             )}
           </div>

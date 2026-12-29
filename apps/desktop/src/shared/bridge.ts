@@ -82,12 +82,18 @@ export interface RecordLink {
   archived: boolean
   repo: string
   target: number
+  url: string
   pull: boolean
   roles: { role: string; line: number }[]
 }
 
 export interface CollectionView {
   recordLinks?: RecordLink[]
+  unresolvedTargets?: {
+    recordRef: string
+    line: number
+    reason: 'missing-fix' | 'ambiguous-fixes' | 'unavailable-target'
+  }[]
   example?: true
   initialRecord?: RecordSummary
   connectionId?: string
