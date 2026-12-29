@@ -102,6 +102,22 @@ export async function prepareChecks(context) {
             },
             errors: [{ type: 'FORBIDDEN', path: ['repository', 'pullRequest'] }],
           })
+        if (globalThis.nextHead && query.startsWith('query PullChecks')) {
+          const oid = 'b'.repeat(40)
+          return Response.json({
+            data: {
+              viewer: { databaseId: 42 },
+              repository: {
+                nameWithOwner: repo,
+                pullRequest: {
+                  number: 81,
+                  headRefOid: oid,
+                  commits: { nodes: [{ commit: { oid, statusCheckRollup: null } }] },
+                },
+              },
+            },
+          })
+        }
         const data = query.startsWith('query CheckSource')
           ? {
               object: {
@@ -183,6 +199,25 @@ export function registerChecks(fixture) {
         await page.evaluate(() => JSON.stringify(localStorage)),
         /Received 5 minutes|sig=fixture/,
       )
+      await context.app.evaluate(() => {
+        globalThis.nextHead = true
+      })
+      await button('Refresh checks').click()
+      await page.locator('.work-facts [data-checks="NONE"]').waitFor()
+      const oid = 'b'.repeat(40)
+      for (const block of ['.work-facts', '.ci-head']) {
+        assert.equal(
+          await page
+            .locator(block + ' code')
+            .first()
+            .getAttribute('title'),
+          oid,
+        )
+      }
+      await page
+        .locator('.ci-source')
+        .getByText(/return 5/)
+        .waitFor()
       await context.app.evaluate(() => {
         globalThis.denyCheckRead = true
       })

@@ -1,5 +1,6 @@
 {
   "ciReader": {
+    "headMoved": "The PR head changed. Refresh the conversation to read any new replies.",
     "heading": "Checks and logs",
     "current": "Current commit",
     "checking": "Checking…",

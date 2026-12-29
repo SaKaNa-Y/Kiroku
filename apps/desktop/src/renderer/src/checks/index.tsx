@@ -31,6 +31,8 @@ type Source = Extract<ChecksOutput, { kind: 'source' }> & {
 type Props = {
   item: WorkItem
   account: Account
+  evidenceVersion: number
+  observeHead(id: string, ticket: number, head: ChecksOverview): void
   renderRun?: (input: { reader: string; run: RunRef; jobs: Job[] }) => ReactNode
 }
 
@@ -139,6 +141,8 @@ function ConnectedReader({
   item,
   account,
   renderRun,
+  evidenceVersion,
+  observeHead,
   foreground,
 }: Props & { foreground: boolean }) {
   const { t, errors, status } = useLabels()
@@ -149,7 +153,8 @@ function ConnectedReader({
   const [issue, setIssue] = useState<Issue>()
   const [limited, setLimited] = useState(false)
   const [denied, setDenied] = useState(false)
-  const [head, setHead] = useState<ChecksOverview>()
+  const [loaded, setHead] = useState<{ ticket: number; data: ChecksOverview }>()
+  const head = loaded?.ticket === evidenceVersion ? loaded.data : undefined
   const [older, setOlder] = useState<ChecksOverview>()
   const [history, setHistory] = useState<{ commits: string[]; partial: boolean }>()
   const [pending, setPending] = useState(false)
@@ -160,7 +165,7 @@ function ConnectedReader({
   const [active, setActive] = useState('')
   const [showPassed, setShowPassed] = useState(false)
   const [filter, setFilter] = useState('')
-  const started = useRef(false)
+  const started = useRef<number | undefined>(undefined)
   const loading = useRef(new Set<string>())
   const [source, setSource] = useState<Source>()
   const [unavailable, setUnavailable] = useState<string[]>([])
@@ -168,7 +173,7 @@ function ConnectedReader({
   const last = useRef(0)
   const busy = useRef(false)
   const version = account.version
-  const { number, repo } = item
+  const { id, number, repo } = item
   const call = useCallback<Call>(
     async (request) => {
       const result = await invoke(version, { ...request, reader })
@@ -184,11 +189,12 @@ function ConnectedReader({
   const refresh = useCallback(async () => {
     if (busy.current) return
     busy.current = true
-    started.current = true
+    started.current = evidenceVersion
     setPending(true)
     const data = await call({ kind: 'overview', repo, number })
     if (data.kind === 'overview') {
-      setHead(data)
+      setHead({ ticket: evidenceVersion, data })
+      observeHead(id, evidenceVersion, data)
       setLimited(false)
       setIssue(undefined)
     }
@@ -198,7 +204,7 @@ function ConnectedReader({
     }
     busy.current = false
     setPending(false)
-  }, [call, number, repo])
+  }, [call, id, number, repo, evidenceVersion, observeHead])
 
   useEffect(() => {
     const stop = window.kiroku.onGitHubSessionEnded((value) => {
@@ -212,7 +218,8 @@ function ConnectedReader({
 
   useEffect(() => {
     if (
-      started.current ||
+      started.current === evidenceVersion ||
+      pending ||
       denied ||
       limited ||
       account.status === 'rate-limited' ||
@@ -221,7 +228,7 @@ function ConnectedReader({
       return
     const first = window.setTimeout(() => void refresh(), 0)
     return () => window.clearTimeout(first)
-  }, [denied, limited, refresh, account.status])
+  }, [denied, limited, refresh, account.status, evidenceVersion, pending])
 
   useEffect(() => {
     if (

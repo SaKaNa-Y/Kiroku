@@ -358,7 +358,15 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
           </div>
         ) : (
           <>
-            {account && <ChecksPanel account={account} item={item} />}
+            {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
+            {account && (
+              <ChecksPanel
+                account={account}
+                item={item}
+                evidenceVersion={session.evidenceVersion}
+                observeHead={session.observeHead}
+              />
+            )}
             <p>{thread.body || t('work.noBody')}</p>
             {missing && <small role="status">{t('recap.lost')}</small>}
             {collection && linked && (!reply || missing) && (

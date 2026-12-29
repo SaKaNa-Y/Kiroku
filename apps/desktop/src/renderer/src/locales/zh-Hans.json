@@ -1,5 +1,6 @@
 {
   "ciReader": {
+    "headMoved": "PR 的最新提交已变化。刷新对话可查看新回复。",
     "heading": "检查与日志",
     "current": "当前提交",
     "checking": "检查中…",

@@ -1,3 +1,4 @@
+import type { ChecksOverview } from '../../shared/checks'
 import type { WorkScope } from '../../shared/bridge'
 import type { WorkItem, WorkRequest, WorkResult } from '@kiroku/github-sync/work'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -7,6 +8,7 @@ import {
   lastGitHubDestination,
   rememberGitHubDestination,
   latestItem,
+  observedChecks,
   mergeWork,
   updateListed,
   type Observation,
@@ -14,7 +16,7 @@ import {
 } from './github-work'
 
 type WorkError = Extract<WorkResult, { kind: 'error' }>['reason']
-type Reader = Extract<WorkResult, { kind: 'thread' }> & Observation
+type Reader = Extract<WorkResult, { kind: 'thread' }> & Observation & { headMoved?: boolean }
 type Results = { list?: WorkList; recent: Observation[] }
 
 // A repository downgrade affects other PRs too. It never confirms access to their content.
@@ -195,6 +197,21 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }
   }
 
+  const observeHead = useCallback((id: string, ticket: number, head: ChecksOverview) => {
+    const update = <T extends Observation>(entry: T): T =>
+      entry.item.id === id && entry.confirmed <= ticket
+        ? { ...entry, item: observedChecks(entry.item, head) }
+        : entry
+    setResults(({ list, recent }) => ({
+      list: list && { ...list, rows: list.rows.map(update), deferred: list.deferred.map(update) },
+      recent: recent.map(update),
+    }))
+    setThread((old) => {
+      if (!old || old.confirmed > ticket || old.item.id !== id) return old
+      return { ...update(old), headMoved: old.headMoved || old.item.pull?.head !== head.sha }
+    })
+  }, [])
+
   function toggleWait({ id, updatedAt, state }: WorkItem) {
     if (thread?.item.id !== id || state !== 'OPEN') return
     setWaits((previous) => {
@@ -240,6 +257,12 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     open,
     waits,
     toggleWait,
+    observeHead,
+    evidenceVersion: Math.max(
+      thread?.confirmed ?? 0,
+      list?.rows.find((row) => row.item.id === thread?.item.id)?.confirmed ?? 0,
+      recent.find((row) => row.item.id === thread?.item.id)?.confirmed ?? 0,
+    ),
     offline,
     toggle,
     destination,
