@@ -97,6 +97,18 @@ function cacheKey(session: Session) {
   // Polls cover waits only. A blocked full save can also contain manual references.
   return !session.manual && session.manualRetry ? 'pollUnsaved' : 'unsaved'
 }
+function publicPreview(session: Session) {
+  const { preview } = session.state
+  if (!preview) return false
+  // A save can also install evidence for targets whose snapshot did not change.
+  const results = session[cacheKey(session)]?.results
+  if (results && Object.values(results).some((value) => value.visibility !== 'public')) return false
+  return preview.changes.every((change) =>
+    change.targets.every(
+      (url) => (results?.[url] ?? session.observations[url])?.visibility === 'public',
+    ),
+  )
+}
 function scheduleBusy(state: SyncState) {
   return state.stage === 'blocked' && state.problems?.[0]?.reason === 'schedule-busy'
 }
@@ -151,7 +163,8 @@ export class RecordsSync {
         try {
           if (
             session.state.grants.privateSources.length &&
-            (session.running || session.state.preview)
+            (session.running || session.state.preview) &&
+            !publicPreview(session)
           )
             this.invalidate(session, session.state.destination, 'credential')
           else if (discardPrivate(session)) this.save(session)

@@ -1675,12 +1675,25 @@ it('withdraws a private preview on CLI rotation and checks the new credential be
   unsubscribe()
 })
 
-it('preserves a public-only preview when a CLI renewal keeps the same account', async () => {
-  const { start, renew, status, decide } = await setup()
-  await start()
-  await vi.advanceTimersByTimeAsync(0)
-  const id = (await status()).preview!.id
-  renew()
-  expect((await status(id)).preview?.changes.length).toBeGreaterThan(0)
-  await decide('cancel')
-})
+it.each(
+  [[], ['https://github.com/example/unrelated'], ['https://github.com/example/calendar']].map(
+    (privateSources) => ({ privateSources }),
+  ),
+)(
+  'keeps a public preview through CLI renewal with grants $privateSources',
+  async ({ privateSources }) => {
+    const { start, renew, status, configure, decide, save } = await setup()
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    await decide('cancel')
+    await configure('15', undefined, { privateSources })
+    await start()
+    await vi.advanceTimersByTimeAsync(0)
+    const id = (await status()).preview!.id
+    renew()
+    expect((await status(id)).preview?.changes.length).toBeGreaterThan(0)
+    await decide('confirm')
+    expect(save).toHaveBeenCalledOnce()
+    expect((await status()).grants.privateSources).toEqual(privateSources)
+  },
+)
