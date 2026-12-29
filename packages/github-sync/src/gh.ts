@@ -59,7 +59,7 @@ export function isCredentialRejected(error: unknown) {
 class RecoveryLimited extends ForgeApiError {
   readonly retryAt: number
   constructor(retryAt: number) {
-    super('CLI recovery rate limited.', 401, '')
+    super('GitHub account recovery rate limited.', 401, '')
     this.retryAt = retryAt
   }
 }
@@ -146,6 +146,16 @@ interface Account {
 interface Credential {
   token: string
   expires: number
+}
+
+function checkBinding(previous: Account, next: Account, rotated = false) {
+  if (previous.id !== next.id) throw unauthorized()
+  if (previous.scopes !== next.scopes || (!next.scopes && rotated)) {
+    // The same user spent the last REST point even if their access changed.
+    if (next.restRetryAt && next.restRetryAt > Date.now())
+      throw new RecoveryLimited(next.restRetryAt)
+    throw unauthorized()
+  }
 }
 
 // forges normally sleeps and replays short Retry-After responses. Records
@@ -326,13 +336,7 @@ function cliClient(
         throw unauthorized()
       }
     }
-    if (
-      account &&
-      (account.id !== next.id ||
-        account.scopes !== next.scopes ||
-        (!next.scopes && cached?.token !== token))
-    )
-      throw unauthorized()
+    if (account) checkBinding(account, next, cached?.token !== token)
     if (mode === 'desktop' && next.restRetryAt && next.restRetryAt > Date.now()) {
       verifyAfter = next.restRetryAt
       await session?.limited(verifyAfter)
@@ -508,7 +512,7 @@ export async function verifyTokenAccount(token: string) {
     async recheck() {
       if (paused) throw unauthorized()
       const next = await verify(baseUrl, token)
-      if (next.id !== identity.id || next.scopes !== identity.scopes) throw unauthorized()
+      checkBinding(identity, next)
       Object.assign(result, next)
     },
   }

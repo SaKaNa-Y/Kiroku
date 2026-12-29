@@ -655,10 +655,16 @@ export class Accounts {
           })
         }
         if (!this.rows.includes(row)) return { kind: 'stale' }
+        if ((row.info.retryAt ?? 0) > Date.now()) return { kind: 'unavailable' }
         verified = await verifyTokenAccount(unlocked.token)
         ciphertext = unlocked.ciphertext
       } else if (row.info.method === 'cli' && row.scopes) {
-        verified = await this.verify(row.info.login, true, controller.signal)
+        verified = await this.verify(
+          row.info.login,
+          true,
+          controller.signal,
+          () => row.info.retryAt ?? 0,
+        )
       }
     } catch (error) {
       const failure = verificationFailure(error)
@@ -707,7 +713,11 @@ export class Accounts {
         this.install(row, verified)
         return this.list()
       }
-      return this.pause(row)
+      return this.pause(
+        row,
+        'rejected',
+        verified?.id === row.info.id ? verified.restRetryAt : undefined,
+      )
     })
   }
 }

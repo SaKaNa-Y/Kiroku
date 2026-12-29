@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { createGitHubSync, type verifyCliAccount } from '@kiroku/github-sync'
+import { createGitHubSync, verifyCliAccount } from '@kiroku/github-sync'
 import writeFileAtomic from 'write-file-atomic'
 import { Accounts } from './accounts'
 
@@ -69,7 +69,12 @@ it('pins the confirmed identity across restart and pauses a reassigned login', a
     kind: 'stale',
   })
   expect(verify).toHaveBeenCalledTimes(4)
-  expect(verify).toHaveBeenLastCalledWith('work', true, expect.any(AbortSignal))
+  expect(verify).toHaveBeenLastCalledWith(
+    'work',
+    true,
+    expect.any(AbortSignal),
+    expect.any(Function),
+  )
   expect(await new Accounts(dir, verify).run({ action: 'list' })).toMatchObject({
     accounts: [{ id: 1, state: 'paused' }],
   })
@@ -938,10 +943,10 @@ function delayAccountSave() {
   return { started: started.promise, release: () => release.resolve() }
 }
 
-function restLimitResponse(status: number, retryAt: number) {
+function restLimitResponse(status: number, retryAt: number, id = 1) {
   if (status === 429) return new Response(null, { status, headers: { 'retry-after': '90' } })
   return Response.json(
-    { id: 1, login: 'work' },
+    { id, login: 'work' },
     {
       headers: {
         'x-oauth-scopes': 'repo',
@@ -953,6 +958,60 @@ function restLimitResponse(status: number, retryAt: number) {
     },
   )
 }
+
+it('checks the current REST deadline when restoring a saved CLI login', async () => {
+  const { dir, api, version } = await cliFixture()
+  const started = deferred<void>()
+  const release = deferred<void>()
+  const restored = new Accounts(dir, async (...args) => {
+    if (args[1]) {
+      started.resolve()
+      await release.promise
+    }
+    return verifyCliAccount(...args)
+  })
+  const check = restored.run({ action: 'recheck', version })
+  await started.promise
+  const retryAt = Date.now() + 90_000
+  api.mockResolvedValueOnce(restLimitResponse(429, retryAt))
+  expect(await restored.run({ action: 'verify-cli', login: 'work' })).toEqual({
+    kind: 'rate-limited',
+    retryAt,
+  })
+  release.resolve()
+  expect(await check).toEqual({ kind: 'unavailable' })
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it.each(['cli', 'restored', 'token', 'different user'])(
+  'keeps the final REST deadline only for the same user after a scope change: %s',
+  async (source) => {
+    const { accounts, dir, api, version } = await cliFixture()
+    let active = version
+    if (source === 'token') {
+      const token = await accounts.run({
+        action: 'verify-token',
+        token: 'ghp_fixture',
+        remember: false,
+      })
+      if (token.kind !== 'preview') throw new Error(token.kind)
+      active = token.next.version
+      await accounts.run({ action: 'confirm', preview: active })
+    }
+    const client = source === 'restored' ? new Accounts(dir) : accounts
+    const retryAt = Date.now() + 90_000
+    const other = source === 'different user'
+    const response = restLimitResponse(200, retryAt, other ? 2 : 1)
+    response.headers.set('x-oauth-scopes', 'notifications')
+    api.mockResolvedValueOnce(response)
+    await client.run({ action: 'recheck', version: active })
+    const saved = source === 'token' ? client : new Accounts(dir)
+    expect(await saved.run({ action: 'list' })).toMatchObject({ accounts: [{ state: 'paused' }] })
+    const reconnect = await saved.run({ action: 'verify-cli', login: 'work' })
+    if (other) expect(reconnect.kind).toBe('preview')
+    else expect(reconnect).toEqual({ kind: 'rate-limited', retryAt })
+  },
+)
 
 it.each([200, 429])(
   'honors a concurrent 401 while saving a REST deadline from HTTP %i',
@@ -1210,20 +1269,7 @@ it.each(['workspace', 'destination'])(
     const { accounts, dir, api, version, clock } = await cliFixture()
     clock.mockReturnValue(Date.now() + 125_000)
     const retryAt = Date.now() + 360_000
-    api.mockResolvedValueOnce(
-      Response.json(
-        { id: 1, login: 'work' },
-        {
-          headers: {
-            'x-oauth-scopes': 'repo',
-            'x-ratelimit-resource': 'core',
-            'x-ratelimit-remaining': '0',
-            'x-ratelimit-reset': String(retryAt / 1000),
-            'x-ratelimit-limit': '5000',
-          },
-        },
-      ),
-    )
+    api.mockResolvedValueOnce(restLimitResponse(200, retryAt))
     if (source === 'destination') {
       expect(await accounts.destination(version, 'demo/map')).toBeUndefined()
       expect(api.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
