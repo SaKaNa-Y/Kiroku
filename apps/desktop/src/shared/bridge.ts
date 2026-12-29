@@ -6,6 +6,7 @@ import type {
   ProjectDeclaration,
 } from '@kiroku/records/report'
 import type { AccountRequest, AccountResult } from './accounts'
+import type { ChecksInput, ChecksOutput } from './checks'
 import type { WorkInput, WorkOutput } from './github-work'
 import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
@@ -31,6 +32,7 @@ export type GitHubCliHint =
 export interface GitHubApi {
   openTokenForm(input: { type: 'classic' | 'fine-grained' }): Promise<Result<null, CommonError>>
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
+  githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>
   githubWork(input: WorkInput): Promise<Result<WorkOutput, CommonError>>
   onGitHubSessionEnded(listener: (version: string) => void): () => void
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
@@ -106,6 +108,7 @@ type CancelResult = Result<{ accepted: boolean }, CommonError>
 export const channels = {
   sync: 'kiroku:sync',
   githubAccounts: 'kiroku:github-accounts',
+  githubChecks: 'kiroku:github-checks',
   githubWork: 'kiroku:github-work',
   githubSessionEnded: 'kiroku:github-session-ended',
   openTokenForm: 'kiroku:open-token-form',
@@ -153,6 +156,7 @@ export interface ImportApi {
 export interface Requests extends ReaderApi {
   sync: DesktopBridge['sync']
   githubAccounts: GitHubApi['githubAccounts']
+  githubChecks: GitHubApi['githubChecks']
   githubWork: GitHubApi['githubWork']
   openTokenForm: GitHubApi['openTokenForm']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>

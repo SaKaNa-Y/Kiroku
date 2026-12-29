@@ -2,6 +2,8 @@ import type { RecordsSync } from './sync'
 import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
+import { runChecks } from './checks'
+import { checksInput } from '../shared/checks'
 import { workInput } from '../shared/github-work'
 import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import type { WebContents, WebFrameMain } from 'electron'
@@ -122,8 +124,29 @@ export function registerImports(
       throw error
     }
   })
+  // Only this exact frame and account can reuse an open reader. Rotation
+  // retires the old lifetime even when GitHub keeps the account identity.
+  let githubFrame: { frame: WebFrameMain; version: string; controller: AbortController } | undefined
+  function endSession() {
+    githubFrame?.controller.abort()
+    githubFrame = undefined
+  }
+  async function session(frame: WebFrameMain, version: string, gesture = false) {
+    const current = () =>
+      !contents.isDestroyed() &&
+      !frame.detached &&
+      frame === contents.mainFrame &&
+      frame.url === entry
+    if (!accounts || (gesture && !(await activated())) || !current()) return
+    if (githubFrame && (githubFrame.frame !== frame || githubFrame.version !== version)) return
+    const active = (githubFrame ??= { frame, version, controller: new AbortController() })
+    const result = await accounts.session(version, active.controller.signal, current)
+    if (!result && githubFrame === active) endSession()
+    return result
+  }
   if (accounts) {
     const unsubscribe = accounts.onSessionEnded((version) => {
+      if (githubFrame?.version === version) endSession()
       try {
         if (contents.isDestroyed()) return
         const frame = contents.mainFrame
@@ -134,6 +157,19 @@ export function registerImports(
     })
     contents.once('destroyed', unsubscribe)
   }
+  handle('githubChecks', checksInput, async ({ version, request }, frame) => {
+    const gesture =
+      request.kind === 'browser' ||
+      request.kind === 'source' ||
+      request.kind === 'open' ||
+      request.kind === 'retry' ||
+      (request.kind === 'advance' && !!request.approve) ||
+      (request.kind === 'preference' && request.memoryOnly !== undefined)
+    const active = await session(frame, version, gesture)
+    if (!active) return fail('ACCESS_DENIED')
+    const data = await runChecks(active, request, openExternal)
+    return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+  })
   handle('githubWork', workInput, async ({ version, request }, frame) => {
     const current = () =>
       !contents.isDestroyed() &&
@@ -292,6 +328,7 @@ export function registerImports(
     (input) => workspace.openEvidence(input),
   )
   const reset = () => {
+    endSession()
     calendar?.reset()
     workspace.reset()
   }

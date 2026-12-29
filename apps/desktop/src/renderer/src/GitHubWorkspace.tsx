@@ -1,5 +1,6 @@
 import type { CollectionView } from '../../shared/bridge'
 import type { Level } from './recap/context'
+import { ChecksPanel } from './checks'
 import { Recap } from './recap/Recap'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState } from 'react'
@@ -293,6 +294,7 @@ function Overview({ session }: { session: Session }) {
 function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
   const [selected, selectReply] = useState<{ id: string; level?: Level }>()
   const reply = selected?.id
+  const { account } = useGitHub()
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
   const { thread } = session
@@ -356,6 +358,7 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
           </div>
         ) : (
           <>
+            {account && <ChecksPanel account={account} item={item} />}
             <p>{thread.body || t('work.noBody')}</p>
             {missing && <small role="status">{t('recap.lost')}</small>}
             {collection && linked && (!reply || missing) && (

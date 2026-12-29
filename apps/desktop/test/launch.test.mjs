@@ -61,6 +61,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'saveLayout',
     'sync',
     'githubAccounts',
+    'githubChecks',
     'githubWork',
     'onGitHubSessionEnded',
     'openTokenForm',

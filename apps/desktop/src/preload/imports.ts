@@ -33,6 +33,7 @@ export function importBridge(
   return {
     sync: (...args) => invoke('sync', ...args),
     githubAccounts: (...args) => invoke('githubAccounts', ...args),
+    githubChecks: (...args) => invoke('githubChecks', ...args),
     githubWork: (...args) => invoke('githubWork', ...args),
     onGitHubSessionEnded(listener) {
       const forward = (_event: IpcRendererEvent, version: string) => listener(version)

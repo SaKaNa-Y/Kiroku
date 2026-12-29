@@ -1,0 +1,494 @@
+import type {
+  Annotation,
+  Attempt,
+  CheckRow,
+  ChecksOverview,
+  CheckState,
+  Job,
+  RunRef,
+  Step,
+} from '../../shared/checks'
+import { GitHubFailure, type GitHubSession } from '../github-session'
+
+type Fields = Record<string, unknown>
+export type Target = { repo: string; number: number }
+
+function fields(value: unknown): Fields {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : {}
+}
+function positive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+function isCommit(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
+}
+function sameRepo(value: unknown, target: Target) {
+  return typeof value === 'string' && value.toLowerCase() === target.repo.toLowerCase()
+}
+function text(value: unknown, length = 256) {
+  return typeof value === 'string' ? value.slice(0, length) : ''
+}
+function state(conclusion: unknown, status?: unknown): CheckState {
+  switch (String(conclusion ?? status).toUpperCase()) {
+    case 'FAILURE':
+    case 'ERROR':
+    case 'TIMED_OUT':
+    case 'ACTION_REQUIRED':
+    case 'STARTUP_FAILURE':
+      return 'failed'
+    case 'CANCELLED':
+    case 'STALE':
+      return 'cancelled'
+    case 'QUEUED':
+    case 'REQUESTED':
+    case 'IN_PROGRESS':
+    case 'PENDING':
+    case 'WAITING':
+    case 'EXPECTED':
+      return 'running'
+    case 'SUCCESS':
+      return 'passed'
+    case 'SKIPPED':
+    case 'NEUTRAL':
+      return 'skipped'
+    default:
+      return 'unknown'
+  }
+}
+
+// A check annotation names a line in a file. Nothing in the public annotation
+// response ties that line to a step or to a byte offset in a log.
+export function validPath(path: string) {
+  return (
+    path.length <= 1024 &&
+    !/\p{Cs}/u.test(path) &&
+    !/[\\:\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(path) &&
+    path.split('/').every((part) => !!part && part !== '.' && part !== '..')
+  )
+}
+
+function annotation(raw: unknown): Annotation {
+  const value = fields(raw)
+  const location = fields(value.location)
+  const start = fields(location.start).line
+  const last = fields(location.end).line
+  const path = text(value.path, 1025)
+  const line = positive(start) ? start : 0
+  const end = positive(last) ? last : line
+  return {
+    path,
+    line,
+    end,
+    message: text(value.message || value.title, 1200),
+    level:
+      value.annotationLevel === 'FAILURE'
+        ? 'failure'
+        : value.annotationLevel === 'WARNING'
+          ? 'warning'
+          : 'notice',
+    source: validPath(path) && line > 0 && end >= line && end <= 2147483647,
+  }
+}
+
+function linkedRun(raw: unknown, target: Target, sha: string): RunRef | undefined {
+  const record = fields(raw)
+  const match = /^\/([^/]+\/[^/]+)\/actions\/runs\/([1-9]\d*)(?:\/attempts\/[1-9]\d*)?$/.exec(
+    text(record.resourcePath),
+  )
+  if (
+    !match ||
+    !sameRepo(match[1], target) ||
+    !positive(Number(match[2])) ||
+    !positive(record.runAttempt) ||
+    !positive(record.runNumber)
+  )
+    return
+  return {
+    id: Number(match[2]),
+    number: record.runNumber,
+    attempt: record.runAttempt,
+    name: text(fields(record.workflow).name),
+    sha,
+  }
+}
+
+function check(raw: unknown, target: Target, sha: string): CheckRow | undefined {
+  const node = fields(raw)
+  if (typeof node.id !== 'string' || !node.id || node.id.length > 256) return
+  if (node.__typename === 'StatusContext') {
+    if (fields(node.commit).oid !== sha || typeof node.context !== 'string') return
+    return {
+      id: node.id,
+      name: text(node.context),
+      provider: text(fields(node.creator).login),
+      description: text(node.description, 2048),
+      state: state(node.state),
+      annotations: [],
+      partial: false,
+    }
+  }
+  const suite = fields(node.checkSuite)
+  if (
+    node.__typename !== 'CheckRun' ||
+    typeof node.name !== 'string' ||
+    !sameRepo(fields(node.repository).nameWithOwner, target) ||
+    fields(suite.commit).oid !== sha
+  )
+    return
+  const run = linkedRun(suite.workflowRun, target, sha)
+  const job =
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)\/job\/(\d+)(?:\?[^#]*)?$/.exec(
+      text(node.detailsUrl, 2048),
+    )
+  const annotations = fields(node.annotations)
+  const values = Array.isArray(annotations.nodes) ? annotations.nodes : []
+  return {
+    id: node.id,
+    name: text(node.name),
+    provider: text(fields(suite.app).name),
+    description: text(node.title || node.summary, 2048),
+    state: state(node.conclusion, node.status),
+    annotations: values.slice(0, 5).filter(Boolean).map(annotation),
+    partial:
+      !Array.isArray(annotations.nodes) ||
+      fields(annotations.pageInfo).hasNextPage !== false ||
+      values.includes(null),
+    run,
+    job:
+      run &&
+      job &&
+      sameRepo(job[1], target) &&
+      Number(job[2]) === run.id &&
+      positive(Number(job[3]))
+        ? Number(job[3])
+        : undefined,
+  }
+}
+
+const commitFields = `
+  oid statusCheckRollup {
+    state contexts(first: 25, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        __typename
+        ... on CheckRun {
+          id name status conclusion title summary detailsUrl repository { nameWithOwner }
+          checkSuite { app { name } commit { oid } workflowRun { resourcePath runAttempt runNumber workflow { name } } }
+          annotations(first: 5) { pageInfo { hasNextPage } nodes {
+            annotationLevel path title message location { start { line } end { line } }
+          } }
+        }
+        ... on StatusContext { id context state creator { login } description commit { oid } }
+      }
+    }
+  }`
+
+const currentQuery = `query PullChecks($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  viewer { databaseId }
+  repository(owner: $owner, name: $repo) {
+    nameWithOwner pullRequest(number: $number) {
+      number headRefOid commits(last: 1) { nodes { commit { ${commitFields} } } }
+    }
+  }
+}`
+const revisionQuery = `query RevisionChecks($owner: String!, $repo: String!, $sha: GitObjectID!, $after: String) {
+  viewer { databaseId }
+  repository(owner: $owner, name: $repo) {
+    nameWithOwner object(oid: $sha) { ... on Commit { ${commitFields} } }
+  }
+}`
+const historyQuery = `query CheckHistory($owner: String!, $repo: String!, $number: Int!) {
+  viewer { databaseId }
+  repository(owner: $owner, name: $repo) {
+    nameWithOwner pullRequest(number: $number) {
+      number commits(last: 50) { nodes { commit { oid } } pageInfo { hasPreviousPage } }
+    }
+  }
+}`
+
+async function query(session: GitHubSession, target: Target, document: string, variables: Fields) {
+  const [owner, repo] = target.repo.split('/')
+  const result = fields(await session.graphql(document, { owner, repo, ...variables }))
+  const data = fields(result.data)
+  const repository = fields(data.repository)
+  const errors = Array.isArray(result.errors) ? result.errors : []
+  if (errors.some((item) => fields(item).type === 'RATE_LIMITED')) throw new GitHubFailure(429)
+  if (
+    !session.current() ||
+    fields(data.viewer).databaseId !== session.account.id ||
+    !sameRepo(repository.nameWithOwner, target)
+  )
+    throw new GitHubFailure(403)
+  return { repository, partial: errors.length > 0 }
+}
+
+export async function history(session: GitHubSession, target: Target) {
+  const { repository, partial } = await query(session, target, historyQuery, {
+    number: target.number,
+  })
+  const pr = fields(repository.pullRequest)
+  const list = fields(pr.commits)
+  if (pr.number !== target.number || !Array.isArray(list.nodes)) throw new GitHubFailure(404)
+  const commits = list.nodes
+    .map((node) => fields(fields(node).commit).oid)
+    .filter(isCommit)
+    .reverse()
+  return {
+    kind: 'history' as const,
+    commits,
+    partial:
+      partial ||
+      commits.length !== list.nodes.length ||
+      fields(list.pageInfo).hasPreviousPage !== false,
+  }
+}
+
+// A later page may be missing even when earlier results are usable.
+// Permission and rate failures must still reach the account coordinator.
+function incompletePage(error: unknown) {
+  if (error instanceof GitHubFailure && error.status > 0 && error.status < 500) throw error
+  return undefined
+}
+
+// Each page confirms the same head. Never attach page two of a new head to
+// page one of the previous head. Keep a failed or incomplete page visible.
+export async function overview(
+  session: GitHubSession,
+  target: Target,
+  revision?: string,
+): Promise<ChecksOverview> {
+  let output: ChecksOverview | undefined
+  let after: string | null = null
+  const seen = new Set<string>()
+  for (let page = 0; page < 10; page++) {
+    const response = await query(
+      session,
+      target,
+      revision ? revisionQuery : currentQuery,
+      revision ? { sha: revision, after } : { number: target.number, after },
+    ).catch((error) => {
+      if (!output) throw error
+      return incompletePage(error)
+    })
+    if (!response) break
+    const { repository, partial } = response
+    const pr = fields(repository.pullRequest)
+    const nodes = fields(pr.commits).nodes
+    const head = revision ?? pr.headRefOid
+    const commit = revision
+      ? fields(repository.object)
+      : fields(fields(Array.isArray(nodes) && nodes[0]).commit)
+    if (
+      (!revision && pr.number !== target.number) ||
+      !isCommit(head) ||
+      head !== commit.oid ||
+      (output && output.sha !== head)
+    ) {
+      throw new GitHubFailure(409)
+    }
+    const rollup = fields(commit.statusCheckRollup)
+    const contexts = fields(rollup.contexts)
+    const info = fields(contexts.pageInfo)
+    output ??= {
+      kind: 'overview',
+      sha: head,
+      checks: [],
+      partial: false,
+      state: commit.statusCheckRollup === null && !partial ? 'none' : state(rollup.state),
+    }
+    if (commit.statusCheckRollup === null && !partial && page === 0) return output
+    output.partial ||= partial || !Array.isArray(contexts.nodes)
+    for (const node of Array.isArray(contexts.nodes) ? contexts.nodes : []) {
+      const row = check(node, target, head)
+      if (!row || seen.has(row.id)) {
+        output.partial = true
+        continue
+      }
+      seen.add(row.id)
+      output.checks.push(row)
+    }
+    if (info.hasNextPage === false) return output
+    if (typeof info.endCursor !== 'string' || info.endCursor === after) break
+    after = info.endCursor
+  }
+  if (!output) throw new GitHubFailure(502)
+  output.partial = true
+  return output
+}
+
+function parseJob(raw: unknown, run: RunRef, target: Target): Job | undefined {
+  const job = fields(raw)
+  if (
+    !positive(job.id) ||
+    typeof job.name !== 'string' ||
+    job.run_id !== run.id ||
+    job.head_sha !== run.sha ||
+    (job.run_attempt !== undefined && job.run_attempt !== run.attempt) ||
+    text(job.run_url).toLowerCase() !==
+      `https://api.github.com/repos/${target.repo}/actions/runs/${run.id}`.toLowerCase()
+  )
+    return
+  const steps: Step[] = []
+  const numbers = new Set<number>()
+  for (const item of Array.isArray(job.steps) ? job.steps : []) {
+    const step = fields(item)
+    if (!positive(step.number) || typeof step.name !== 'string' || numbers.has(step.number)) return
+    numbers.add(step.number)
+    steps.push({
+      name: text(step.name),
+      number: step.number,
+      completed: step.status === 'completed',
+      state: state(step.conclusion, step.status),
+    })
+  }
+  return {
+    id: job.id,
+    name: text(job.name),
+    labels: Array.isArray(job.labels)
+      ? job.labels
+          .map((label) => text(label))
+          .filter(Boolean)
+          .sort()
+      : [],
+    state: state(job.conclusion, job.status),
+    steps,
+  }
+}
+
+export async function attempt(
+  session: GitHubSession,
+  target: Target,
+  run: RunRef,
+): Promise<Attempt> {
+  const base = `/repos/${target.repo}/actions/runs/${run.id}/attempts/${run.attempt}`
+  const meta = fields(await session.read(base))
+  if (
+    meta.id !== run.id ||
+    meta.head_sha !== run.sha ||
+    meta.run_attempt !== run.attempt ||
+    meta.run_number !== run.number ||
+    !sameRepo(fields(meta.repository).full_name, target)
+  )
+    throw new GitHubFailure(409)
+  const output: Attempt = {
+    kind: 'attempt',
+    run,
+    jobs: [],
+    state: state(meta.conclusion, meta.status),
+    partial: false,
+  }
+  const seen = new Set<number>()
+  let total: number | undefined
+  for (let page = 1; page <= 10; page++) {
+    const result = fields(
+      await session.read(`${base}/jobs?per_page=100&page=${page}`).catch((error) => {
+        if (page === 1) throw error
+        return incompletePage(error)
+      }),
+    )
+    if (!Array.isArray(result.jobs) || !Number.isSafeInteger(result.total_count)) break
+    if (typeof result.total_count !== 'number' || result.total_count < 0) break
+    total ??= result.total_count
+    if (result.total_count !== total) output.partial = true
+    for (const item of result.jobs) {
+      const job = parseJob(item, run, target)
+      if (!job || seen.has(job.id)) {
+        output.partial = true
+        continue
+      }
+      seen.add(job.id)
+      output.jobs.push(job)
+    }
+    if (seen.size === total && result.total_count === total) return output
+    if (result.jobs.length < 100) break
+  }
+  output.partial = true
+  return output
+}
+
+export async function stepStream(
+  session: GitHubSession,
+  target: Target,
+  run: RunRef,
+  jobId: number,
+  step: number,
+  signal: AbortSignal,
+) {
+  const path = `/repos/${target.repo}/actions/jobs/${jobId}`
+  const job = parseJob(await session.read(path), run, target)
+  if (job?.id !== jobId || !job.steps.some((entry) => entry.number === step && entry.completed))
+    throw new GitHubFailure(409)
+  signal.throwIfAborted()
+  if (!session.current() || session.lifetime.aborted) throw new GitHubFailure(401)
+  return session.stream(`${path}/steps/${step}/logs`, signal)
+}
+
+const sourceQuery = `query CheckSource($owner: String!, $repo: String!, $sha: GitObjectID!, $path: String!) {
+  viewer { databaseId }
+  repository(owner:$owner, name:$repo) {
+    nameWithOwner object(oid:$sha) { ... on Commit {
+      oid file(path:$path) { path mode object { __typename ... on Blob { isBinary isTruncated text } } }
+    } }
+  }
+}`
+
+// An annotation refers to a file on the check commit. Resolve that exact
+// tree entry before offering source. Symlinks, submodules and shortened
+// blobs cannot confirm that the reported line exists.
+export async function sourceFile(
+  session: GitHubSession,
+  target: Target,
+  sha: string,
+  note: Annotation,
+) {
+  if (!note.source || !isCommit(sha) || !validPath(note.path)) return
+  const { repository, partial } = await query(session, target, sourceQuery, {
+    sha,
+    path: note.path,
+  })
+  const commit = fields(repository.object)
+  const entry = fields(commit.file)
+  const file = fields(entry.object)
+  if (
+    partial ||
+    commit.oid !== sha ||
+    entry.path !== note.path ||
+    (entry.mode !== 0o100644 && entry.mode !== 0o100755) ||
+    file.__typename !== 'Blob' ||
+    file.isBinary !== false ||
+    file.isTruncated !== false ||
+    typeof file.text !== 'string' ||
+    file.text.length > 1048576
+  )
+    return
+  const rows = []
+  let start = 0
+  let number = 0
+  while (start < file.text.length && number < Math.max(note.line + 5, note.end)) {
+    number++
+    const newline = file.text.indexOf('\n', start)
+    if (number >= note.line - 5 && number <= note.line + 5) {
+      const text = file.text
+        .slice(start, newline < 0 ? undefined : newline)
+        .replace(/\r$/, '')
+        .replace(/[\u202a-\u202e\u2066-\u2069]/gu, '\uFFFD')
+      rows.push({ number, text: text.slice(0, 4096), truncated: text.length > 4096 })
+    }
+    if (newline < 0) break
+    start = newline + 1
+  }
+  if (number < note.end) return
+  const path = note.path.split('/').map(encodeURIComponent).join('/')
+  const range = '#L' + note.line + (note.end > note.line ? '-L' + note.end : '')
+  return {
+    url: 'https://github.com/' + target.repo + '/blob/' + sha + '/' + path + range,
+    preview: {
+      kind: 'source' as const,
+      path: note.path,
+      sha,
+      line: note.line,
+      end: note.end,
+      rows,
+    },
+  }
+}

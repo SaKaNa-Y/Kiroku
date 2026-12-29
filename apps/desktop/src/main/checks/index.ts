@@ -1,0 +1,386 @@
+import { lstat, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import writeFileAtomic from 'write-file-atomic'
+import type {
+  Attempt,
+  ChecksOutput,
+  ChecksRequest,
+  ChecksOverview,
+  RunRef,
+} from '../../shared/checks'
+import { GitHubFailure, type GitHubSession } from '../github-session'
+import { LogPool } from './body'
+import { attempt, history, overview, sourceFile, stepStream, type Target } from './metadata'
+import { Transfer } from './transfer'
+
+const pool = new LogPool()
+
+async function preference(session: GitHubSession, value?: boolean) {
+  const path = join(session.directory, 'log-storage.json')
+  if (value !== undefined) {
+    await writeFileAtomic(path, JSON.stringify({ version: 1, memoryOnly: value }), { mode: 0o600 })
+    return value
+  }
+  try {
+    const file = await lstat(path)
+    if (!file.isFile() || file.size > 128) return true
+    const saved = JSON.parse(await readFile(path, 'utf8'))
+    return !(saved?.version === 1 && saved.memoryOnly === false)
+  } catch (error) {
+    // A damaged or inaccessible preference must not silently enable disk use.
+    return (error as NodeJS.ErrnoException)?.code !== 'ENOENT'
+  }
+}
+
+interface OpenStep {
+  key: string
+  run: RunRef
+  job: number
+  step: number
+  transfer: Transfer
+  readers: number
+  ready: boolean
+}
+
+class Reader {
+  readonly target: Target
+  readonly revisions = new Set<string>()
+  readonly snapshots = new Map<string, ChecksOverview>()
+  readonly runs = new Map<number, RunRef>()
+  readonly attempts = new Map<string, Attempt>()
+  readonly views = new Map<string, OpenStep>()
+  readonly pending = new Map<string, object>()
+  generation = 0
+  constructor(target: Target) {
+    this.target = target
+  }
+
+  remember(data: ChecksOverview) {
+    this.revisions.add(data.sha)
+    this.snapshots.set(data.sha, data)
+    if (this.snapshots.size > 8) this.snapshots.delete(this.snapshots.keys().next().value!)
+    for (const { run } of data.checks) {
+      if (!run) continue
+      const prior = this.runs.get(run.id)
+      if (!prior || (prior.sha === run.sha && run.attempt > prior.attempt))
+        this.runs.set(run.id, run)
+    }
+  }
+
+  run(id: number, attempt: number) {
+    const ref = this.runs.get(id)
+    if (!ref || attempt > ref.attempt) throw new GitHubFailure(409)
+    return { ...ref, attempt }
+  }
+}
+
+// Nothing is keyed by a renderer-supplied handle alone. The host owns this
+// lifetime and ends it on frame replacement or credential retirement.
+class Scope {
+  readonly readers = new Map<string, Reader>()
+  readonly open = new Map<string, OpenStep>()
+  private readonly totals = new Map<string, number>()
+  readonly version: string
+  constructor(session: GitHubSession) {
+    this.version = session.account.version
+    session.lifetime.addEventListener(
+      'abort',
+      () => {
+        for (const id of this.readers.keys()) void this.release(id)
+        this.totals.clear()
+      },
+      { once: true },
+    )
+  }
+
+  async close(reader: Reader, view: string) {
+    reader.pending.delete(view)
+    const step = reader.views.get(view)
+    if (!step) return
+    reader.views.delete(view)
+    if (--step.readers) return
+    this.open.delete(step.key)
+    this.totals.set(step.key, step.transfer.progress().cumulative)
+    if (this.totals.size > 128) this.totals.delete(this.totals.keys().next().value!)
+    await step.transfer.close()
+  }
+
+  async release(id: string) {
+    const reader = this.readers.get(id)
+    if (!reader) return
+    this.readers.delete(id)
+    reader.pending.clear()
+    await Promise.all([...reader.views.keys()].map((view) => this.close(reader, view)))
+  }
+
+  async revoke(run: RunRef, selected?: OpenStep) {
+    const closes = []
+    for (const reader of this.readers.values()) {
+      if (!selected) reader.attempts.delete(run.id + '/' + run.attempt)
+      for (const [view, step] of reader.views) {
+        if (
+          selected ? step === selected : step.run.id === run.id && step.run.attempt === run.attempt
+        )
+          closes.push(this.close(reader, view))
+      }
+    }
+    await Promise.all(closes)
+  }
+
+  async start(
+    session: GitHubSession,
+    reader: Reader,
+    request: Extract<ChecksRequest, { kind: 'open' }>,
+  ): Promise<ChecksOutput> {
+    const { view, job, step } = request
+    const run = reader.run(request.run, request.attempt)
+    const verified = reader.attempts.get(run.id + '/' + run.attempt)
+    if (
+      !verified?.jobs
+        .find((item) => item.id === job)
+        ?.steps.some((item) => item.number === step && item.completed)
+    )
+      throw new GitHubFailure(409)
+    if (
+      reader.views.has(view) ||
+      reader.pending.has(view) ||
+      reader.views.size + reader.pending.size >= 8
+    )
+      return { kind: 'error', reason: 'busy' }
+    const ticket = {}
+    reader.pending.set(view, ticket)
+    try {
+      const memoryOnly = await preference(session)
+      if (reader.pending.get(view) !== ticket || !session.current()) throw new GitHubFailure(409)
+      const key = [reader.target.repo.toLowerCase(), run.sha, run.id, run.attempt, job, step].join(
+        '/',
+      )
+      const existing = this.open.get(key)
+      if (existing) {
+        if (!existing.ready) return { kind: 'error', reason: 'busy' }
+        existing.readers++
+        reader.views.set(view, existing)
+        try {
+          const result = await existing.transfer.serial(async () => existing.transfer.progress())
+          if (reader.views.get(view) !== existing) throw new GitHubFailure(409)
+          return result
+        } catch (error) {
+          await this.close(reader, view)
+          throw error
+        }
+      }
+      const body = pool.allocate(memoryOnly)
+      if (!body) return { kind: 'error', reason: 'busy' }
+      const transfer = new Transfer(body, pool.limits, memoryOnly, this.totals.get(key))
+      const opened = { key, run, job, step, transfer, readers: 1, ready: false }
+      this.open.set(key, opened)
+      reader.views.set(view, opened)
+      try {
+        const result = await transfer.serial(() =>
+          transfer.begin((signal) => stepStream(session, reader.target, run, job, step, signal)),
+        )
+        opened.ready = true
+        return result
+      } catch (error) {
+        await this.close(reader, view)
+        throw error
+      }
+    } finally {
+      if (reader.pending.get(view) === ticket) reader.pending.delete(view)
+    }
+  }
+}
+
+const scopes = new WeakMap<AbortSignal, Scope>()
+export function verifiedRun(
+  session: GitHubSession,
+  reader: string,
+  runId: number,
+  attempt: number,
+) {
+  const scope = scopes.get(session.lifetime)
+  if (
+    !session.current() ||
+    session.lifetime.aborted ||
+    session.account.state !== 'connected' ||
+    scope?.version !== session.account.version
+  )
+    return
+  const active = scope.readers.get(reader)
+  const data = active?.attempts.get(runId + '/' + attempt)
+  if (!active || !data) return
+  // The caller must check the latest GitHub state again before any write.
+  return { ...active.target, run: data.run, jobs: data.jobs }
+}
+
+type OpenExternal = (url: string) => Promise<void>
+
+async function dispatch(
+  scope: Scope,
+  session: GitHubSession,
+  reader: Reader,
+  request: Exclude<ChecksRequest, { kind: 'preference' | 'release' }>,
+  openExternal?: OpenExternal,
+): Promise<ChecksOutput> {
+  const { target } = reader
+  switch (request.kind) {
+    case 'overview':
+    case 'revision': {
+      const revision = request.kind === 'revision' ? request.sha : undefined
+      if (revision && !reader.revisions.has(revision)) throw new GitHubFailure(409)
+      const generation = revision ? undefined : ++reader.generation
+      const data = await overview(session, target, revision)
+      if (generation !== undefined && generation !== reader.generation) throw new GitHubFailure(409)
+      reader.remember(data)
+      return data
+    }
+    case 'history': {
+      const data = await history(session, target)
+      for (const sha of data.commits) reader.revisions.add(sha)
+      return data
+    }
+    case 'attempt': {
+      const run = reader.run(request.run, request.attempt)
+      const data = await attempt(session, target, run).catch(async (error) => {
+        if (accessChanged(error)) await scope.revoke(run)
+        throw error
+      })
+      reader.attempts.set(run.id + '/' + run.attempt, data)
+      if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
+      return data
+    }
+    case 'browser':
+    case 'source': {
+      let url: string | undefined
+      if (request.kind === 'browser') {
+        const run = reader.run(request.run, request.attempt)
+        url =
+          'https://github.com/' +
+          target.repo +
+          '/actions/runs/' +
+          run.id +
+          '/attempts/' +
+          run.attempt
+      } else {
+        const note = reader.snapshots
+          .get(request.sha)
+          ?.checks.find((check) => check.id === request.check)?.annotations[request.index]
+        if (note?.path !== request.path || note.line !== request.line)
+          return { kind: 'error', reason: 'source' }
+        const file = await sourceFile(session, target, request.sha, note)
+        if (!file) return { kind: 'error', reason: 'source' }
+        if (!request.browse) return file.preview
+        url = file.url
+      }
+      if (!url || !openExternal) return { kind: 'error', reason: 'source' }
+      if (
+        !session.current() ||
+        session.lifetime.aborted ||
+        scope.readers.get(request.reader) !== reader
+      )
+        throw new GitHubFailure(401)
+      await openExternal(url)
+      return { kind: 'done' }
+    }
+    case 'open':
+      return scope.start(session, reader, request)
+    case 'close':
+      await scope.close(reader, request.view)
+      return { kind: 'done' }
+  }
+  const step = reader.views.get(request.view)
+  if (!step) throw new GitHubFailure(409)
+  const { transfer, run, job } = step
+  if (request.kind === 'cancel') return transfer.cancel()
+  const result = await transfer
+    .serial<ChecksOutput>(async () => {
+      if (reader.views.get(request.view) !== step) throw new GitHubFailure(409)
+      switch (request.kind) {
+        case 'advance':
+          return transfer.advance(request.approve === true, session.signal)
+        case 'rows':
+          return transfer.index.rows(request.start, request.count, session.signal)
+        case 'find':
+          return transfer.index.find(request.query, request.start, session.signal)
+        case 'retry':
+          return transfer.begin(
+            (signal) => stepStream(session, target, run, job, step.step, signal),
+            request.fromStart,
+          )
+      }
+    })
+    .catch(async (error) => {
+      // If the step can no longer be verified, invalidate every lease of
+      // this body without removing the still-authorized check summary.
+      if (request.kind === 'retry' && accessChanged(error)) await scope.revoke(run, step)
+      throw error
+    })
+  if (reader.views.get(request.view) !== step) throw new GitHubFailure(409)
+  return result
+}
+
+function accessChanged(error: unknown) {
+  return error instanceof GitHubFailure && [403, 404, 409].includes(error.status)
+}
+
+export async function runChecks(
+  session: GitHubSession,
+  request: ChecksRequest,
+  openExternal?: OpenExternal,
+): Promise<ChecksOutput> {
+  const denied = { kind: 'error', reason: 'account' } as const
+  if (!session.current() || session.lifetime.aborted || session.account.state !== 'connected')
+    return denied
+  let scope = scopes.get(session.lifetime)
+  if (!scope) {
+    scope = new Scope(session)
+    scopes.set(session.lifetime, scope)
+  }
+  if (scope.version !== session.account.version) return denied
+  try {
+    if (request.kind === 'preference')
+      return { kind: 'preference', memoryOnly: await preference(session, request.memoryOnly) }
+    const id = request.reader
+    if (request.kind === 'release') {
+      await scope.release(id)
+      return { kind: 'done' }
+    }
+    let reader = scope.readers.get(id)
+    if (request.kind === 'overview') {
+      if (
+        reader &&
+        (reader.target.repo !== request.repo || reader.target.number !== request.number)
+      )
+        return denied
+      if (!reader) {
+        if (scope.readers.size >= 8) return { kind: 'error', reason: 'busy' }
+        reader = new Reader({ repo: request.repo, number: request.number })
+        scope.readers.set(id, reader)
+      }
+    }
+    if (!reader) return denied
+    const result = await dispatch(scope, session, reader, request, openExternal)
+    return session.current() && !session.lifetime.aborted && scope.readers.get(id) === reader
+      ? result
+      : denied
+  } catch (error) {
+    if (!session.current() || session.lifetime.aborted) return denied
+    const status = error instanceof GitHubFailure ? error.status : 0
+    if (status === 429) return { kind: 'error', reason: 'limited' }
+    if (
+      request.kind !== 'preference' &&
+      (status === 401 ||
+        ((status === 403 || status === 404) &&
+          (request.kind === 'overview' ||
+            request.kind === 'history' ||
+            request.kind === 'revision')))
+    ) {
+      await scope.release(request.reader)
+      return denied
+    }
+    if (request.kind === 'source' && status === 404) return { kind: 'error', reason: 'source' }
+    if ((request.kind === 'retry' || request.kind === 'attempt') && accessChanged(error))
+      return { kind: 'error', reason: 'access' }
+    return { kind: 'error', reason: status === 403 ? 'access' : 'unavailable' }
+  }
+}

@@ -1,0 +1,527 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { checksInput, type ChecksRequest } from '../../shared/checks'
+import { GitHubFailure, type GitHubSession } from '../github-session'
+import { runChecks, verifiedRun } from './index'
+import { validPath } from './metadata'
+
+const repo = 'demo/transit'
+const sha = 'a'.repeat(40)
+const previous = 'b'.repeat(40)
+const job = {
+  id: 902,
+  run_id: 428,
+  run_attempt: 2,
+  head_sha: sha,
+  run_url: 'https://api.github.com/repos/demo/transit/actions/runs/428',
+  name: 'Tests (macOS)',
+  labels: ['macos-latest'],
+  status: 'completed',
+  conclusion: 'failure',
+  steps: [
+    { number: 1, name: 'Prepare', status: 'completed', conclusion: 'success' },
+    { number: 3, name: 'Verify', status: 'completed', conclusion: 'failure' },
+    { number: 8, name: 'Deploy', status: 'queued', conclusion: null },
+  ],
+}
+const target = { reader: randomUUID(), repo, number: 86 }
+const { reader } = target
+const view = randomUUID()
+const run = { reader, run: 428, attempt: 2 }
+const open = { kind: 'open', ...run, view, job: 902, step: 3 } as const
+const resources: (() => Promise<void>)[] = []
+afterEach(async () => {
+  await Promise.all(resources.splice(0).map((release) => release()))
+})
+
+async function fixture() {
+  const directory = await mkdtemp(join(tmpdir(), 'kiroku-ci-test-'))
+  const owner = new AbortController()
+  resources.push(async () => {
+    owner.abort()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const annotation = {
+    path: 'src/猫 #?.ts',
+    annotationLevel: 'FAILURE',
+    message: 'Expected 5',
+    location: { start: { line: 42 }, end: { line: 43 } },
+  }
+  const check = {
+    __typename: 'CheckRun',
+    id: 'check-id',
+    repository: { nameWithOwner: repo },
+    name: job.name,
+    status: 'COMPLETED',
+    conclusion: 'FAILURE',
+    checkSuite: {
+      app: { name: 'GitHub Actions' },
+      commit: { oid: sha },
+      workflowRun: {
+        resourcePath: '/demo/transit/actions/runs/428',
+        runNumber: 94,
+        runAttempt: 2,
+        workflow: { name: 'CI' },
+      },
+    },
+    detailsUrl: 'https://github.com/demo/transit/actions/runs/428/job/902',
+    annotations: { pageInfo: { hasNextPage: false }, nodes: [annotation] },
+  }
+  const external = {
+    __typename: 'StatusContext',
+    id: 'external',
+    creator: { login: 'other' },
+    state: 'PENDING',
+    context: 'Preview',
+    description: 'Building',
+    commit: { oid: sha },
+  }
+  const contexts = {
+    nodes: [check, external],
+    pageInfo: { hasNextPage: false, endCursor: 'cursor' },
+  }
+  const commit = { oid: sha, statusCheckRollup: { state: 'FAILURE', contexts } }
+  const pullRequest = { number: 86, headRefOid: sha, commits: { nodes: [{ commit }] } }
+  function envelope(row: object) {
+    return { data: { viewer: { databaseId: 15 }, repository: { nameWithOwner: repo, ...row } } }
+  }
+  const graphql = vi.fn(
+    async (query: string, _variables: Record<string, unknown>): Promise<unknown> => {
+      if (query.includes('CheckSource'))
+        return envelope({
+          object: {
+            oid: sha,
+            file: {
+              path: annotation.path,
+              mode: 0o100644,
+              object: {
+                __typename: 'Blob',
+                isBinary: false,
+                isTruncated: false,
+                text: 'example\n'.repeat(50),
+              },
+            },
+          },
+        })
+      if (query.includes('CheckHistory'))
+        return envelope({
+          pullRequest: {
+            number: 86,
+            commits: {
+              nodes: [{ commit: { oid: previous } }, { commit }],
+              pageInfo: { hasPreviousPage: false },
+            },
+          },
+        })
+      if (query.includes('RevisionChecks'))
+        return envelope({ object: { oid: previous, statusCheckRollup: null } })
+      return envelope({ pullRequest })
+    },
+  )
+  const read = vi.fn(async (path: string): Promise<unknown> => {
+    if (path === '/repos/demo/transit/actions/runs/428/attempts/2')
+      return {
+        id: 428,
+        repository: { full_name: repo },
+        head_sha: sha,
+        run_attempt: 2,
+        run_number: 94,
+        status: 'completed',
+        conclusion: 'failure',
+      }
+    if (path === '/repos/demo/transit/actions/runs/428/attempts/2/jobs?per_page=100&page=1')
+      return { total_count: 1, jobs: [job] }
+    if (path === '/repos/demo/transit/actions/jobs/902') return job
+    throw new GitHubFailure(404)
+  })
+  const stream = vi.fn(
+    async (_path: string): Promise<ReadableStream<Uint8Array>> =>
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            Buffer.from('reading\n##[error]input differs\nExpected 5\nReceived 7\n  at test.ts:42'),
+          )
+          controller.close()
+        },
+      }),
+  )
+  const browser = vi.fn(async (_url: string) => {})
+  const write = vi.fn(async () => {
+    throw new Error('No writes')
+  })
+  const session: GitHubSession = {
+    account: {
+      host: 'github.com',
+      id: 15,
+      login: 'demo',
+      version: randomUUID(),
+      state: 'connected',
+      method: 'cli',
+      notifications: 'unknown',
+    },
+    signal: new AbortController().signal,
+    lifetime: owner.signal,
+    current: () => !owner.signal.aborted,
+    read,
+    graphql,
+    stream,
+    write,
+    directory,
+  }
+  const call = (request: ChecksRequest) =>
+    runChecks(
+      session,
+      checksInput.parse({ version: session.account.version, request }).request,
+      browser,
+    )
+  const list = () => call({ kind: 'overview', ...target })
+  const jobs = () => call({ kind: 'attempt', ...run })
+  return {
+    call,
+    list,
+    jobs,
+    session,
+    graphql,
+    read,
+    browser,
+    stream,
+    write,
+    check,
+    envelope,
+    owner,
+    contexts,
+    pullRequest,
+    directory,
+  }
+}
+
+it('lists check and provider evidence, opens only a confirmed completed step and leaves notifications and reruns alone', async () => {
+  const { call, list, jobs, stream, write, session } = await fixture()
+  expect(await list()).toMatchObject({
+    sha,
+    state: 'failed',
+    partial: false,
+    checks: [
+      {
+        job: 902,
+        state: 'failed',
+        run: { id: 428, number: 94, attempt: 2, sha },
+        annotations: [{ path: 'src/猫 #?.ts', line: 42, source: true }],
+      },
+      { state: 'running', description: 'Building', provider: 'other', annotations: [] },
+    ],
+  })
+  expect(await call(open)).toEqual({ kind: 'error', reason: 'unavailable' })
+  expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+  expect(await jobs()).toMatchObject({ kind: 'attempt', partial: false, jobs: [{ id: 902 }] })
+  expect(verifiedRun(session, reader, 428, 2)).toMatchObject({
+    repo,
+    number: 86,
+    run: { id: 428, attempt: 2 },
+  })
+  expect(await call({ ...open, step: 8 })).toMatchObject({ kind: 'error' })
+  expect(await call({ ...open, job: 998 })).toMatchObject({ kind: 'error' })
+  expect(stream).not.toHaveBeenCalled()
+  expect(await call(open)).toMatchObject({ kind: 'progress', bytes: 0 })
+  expect(stream).toHaveBeenCalledWith(
+    '/repos/demo/transit/actions/jobs/902/steps/3/logs',
+    expect.any(AbortSignal),
+  )
+  expect(await call({ kind: 'advance', view, reader })).toMatchObject({
+    phase: 'complete',
+    lines: 5,
+    errors: [{ start: 2, end: 5 }],
+  })
+  expect(await call({ kind: 'rows', view, reader, start: 4, count: 1 })).toMatchObject({
+    rows: [{ number: 4, text: 'Received 7' }],
+  })
+  expect(await call({ kind: 'find', view, reader, start: 1, query: 'test.ts:42' })).toMatchObject({
+    hits: [5],
+    partial: false,
+  })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('rejects an arbitrary revision, an old head, a changed job and an incomplete job listing', async () => {
+  const { list, call, jobs, read, stream, pullRequest } = await fixture()
+  await list()
+  expect(await call({ kind: 'revision', reader, sha: previous })).toMatchObject({ kind: 'error' })
+  expect(await call({ kind: 'history', reader })).toMatchObject({ commits: [sha, previous] })
+  expect(await call({ kind: 'revision', reader, sha: previous })).toMatchObject({
+    sha: previous,
+    state: 'none',
+  })
+  read
+    .mockResolvedValueOnce({
+      id: 428,
+      repository: { full_name: repo },
+      head_sha: sha,
+      run_attempt: 2,
+      run_number: 94,
+    })
+    .mockResolvedValueOnce({ total_count: 2, jobs: [job] })
+  expect(await jobs()).toMatchObject({ partial: true })
+  read.mockResolvedValueOnce({ ...job, run_attempt: 1 })
+  expect(await call(open)).toMatchObject({ kind: 'error' })
+  expect(stream).not.toHaveBeenCalled()
+  pullRequest.headRefOid = previous
+  expect(await list()).toEqual({ kind: 'error', reason: 'unavailable' })
+})
+
+it('rejects misbound workflow links and limits the renderer to trusted routes', async () => {
+  const { list, call, jobs, check, session, browser } = await fixture()
+  check.checkSuite.workflowRun.resourcePath = '/other/repo/actions/runs/428'
+  expect(await list()).toMatchObject({
+    checks: [{ run: undefined, job: undefined }, { provider: 'other' }],
+  })
+  expect(await jobs()).toMatchObject({ kind: 'error' })
+  expect(await call({ kind: 'browser', ...run })).toMatchObject({ kind: 'error' })
+  expect(browser).not.toHaveBeenCalled()
+  for (const request of [
+    { ...open, apiPath: '/user' },
+    { ...open, job: -1 },
+    { ...open, step: 0 },
+    { kind: 'overview', ...target, repo: 'demo/..' },
+    { kind: 'overview', ...target, repo: 'demo/name?x' },
+    { kind: 'rows', view, reader, start: 1, count: 201 },
+    { kind: 'source', reader, check: 'x', sha, index: 0, url: 'file:///tmp' },
+  ]) {
+    expect(checksInput.safeParse({ version: session.account.version, request }).success).toBe(false)
+  }
+})
+
+it('opens the original annotation only on a pinned text blob, with path segments encoded once', async () => {
+  const { list, call, graphql, browser, check } = await fixture()
+  await list()
+  const source = {
+    kind: 'source',
+    reader,
+    sha,
+    check: check.id,
+    index: 0,
+    path: check.annotations.nodes[0].path,
+    line: 42,
+    browse: true,
+  } as const
+  expect(await call({ ...source, browse: false })).toMatchObject({
+    kind: 'source',
+    sha,
+    line: 42,
+    rows: expect.arrayContaining([{ number: 42, text: 'example', truncated: false }]),
+  })
+  expect(browser).not.toHaveBeenCalled()
+  expect(await call({ ...source, path: 'not-the-annotation' })).toMatchObject({ kind: 'error' })
+  await call(source)
+  expect(browser).toHaveBeenCalledWith(
+    'https://github.com/demo/transit/blob/' + sha + '/src/%E7%8C%AB%20%23%3F.ts#L42-L43',
+  )
+  graphql.mockResolvedValueOnce({
+    data: { viewer: { databaseId: 15 }, repository: { nameWithOwner: repo, object: null } },
+  })
+  expect(await call(source)).toEqual({ kind: 'error', reason: 'source' })
+  expect(await call({ ...source, sha: previous })).toEqual({ kind: 'error', reason: 'source' })
+  expect(browser).toHaveBeenCalledTimes(1)
+  for (const path of [
+    '',
+    '..',
+    'src/../../../../settings',
+    '/root',
+    'a//b',
+    'a/./b',
+    'C:\\file',
+    'a\nb',
+    'a\u202eb',
+    '\uD800',
+  ])
+    expect(validPath(path)).toBe(false)
+  expect(await call({ kind: 'browser', ...run })).toMatchObject({ kind: 'done' })
+  expect(browser).toHaveBeenLastCalledWith(
+    'https://github.com/demo/transit/actions/runs/428/attempts/2',
+  )
+})
+
+it('shares one authorized transfer through the last close, then starts cold and charges repeated bytes', async () => {
+  const { list, call, jobs, stream } = await fixture()
+  await list()
+  await jobs()
+  const other = randomUUID()
+  await call(open)
+  const result = await call({ kind: 'advance', view, reader })
+  if (result.kind !== 'progress') throw new Error('No log')
+  await call({ ...open, view: other })
+  await call({ kind: 'close', reader, view })
+  expect(await call({ kind: 'rows', reader, view: other, start: 1, count: 1 })).toMatchObject({
+    rows: [{ text: 'reading' }],
+  })
+  await call({ kind: 'close', reader, view: other })
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+    kind: 'error',
+  })
+  expect(await call(open)).toMatchObject({ bytes: 0, lines: 0, cumulative: result.bytes })
+  expect(stream).toHaveBeenCalledTimes(2)
+})
+
+it('clears private output and pending actions on credential replacement', async () => {
+  const { list, jobs, call, owner, session, stream } = await fixture()
+  await list()
+  await jobs()
+  let cancelled = false
+  stream.mockResolvedValueOnce(
+    new ReadableStream({
+      cancel() {
+        cancelled = true
+      },
+    }),
+  )
+  await call(open)
+  const waiting = call({ kind: 'advance', reader, view })
+  owner.abort()
+  expect(await waiting).toEqual({ kind: 'error', reason: 'account' })
+  expect(cancelled).toBe(true)
+  expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 2 })).toMatchObject({
+    reason: 'account',
+  })
+  const newFrame = { ...session, lifetime: new AbortController().signal, current: () => true }
+  expect(
+    await runChecks(newFrame, { kind: 'rows', reader, view, start: 1, count: 2 }),
+  ).toMatchObject({ reason: 'account' })
+})
+
+it('keeps the result and annotations when a step is unavailable, without exposing the signed URL', async () => {
+  const { list, jobs, call, stream, session } = await fixture()
+  await list()
+  await jobs()
+  stream.mockRejectedValueOnce(new Error('https://untrusted.invalid/?signature=private'))
+  expect(await call(open)).toEqual({ kind: 'error', reason: 'unavailable' })
+  stream.mockRejectedValueOnce(new GitHubFailure(403))
+  expect(await call(open)).toEqual({ kind: 'error', reason: 'access' })
+  expect(verifiedRun(session, reader, 428, 2)).toBeDefined()
+  expect(await list()).toMatchObject({ state: 'failed' })
+  stream.mockRejectedValueOnce(new GitHubFailure(429))
+  expect(await call(open)).toEqual({ kind: 'error', reason: 'limited' })
+})
+
+it('stores only the storage preference and applies it to fresh downloads', async () => {
+  const { list, jobs, call, directory } = await fixture()
+  expect(await call({ kind: 'preference' })).toMatchObject({ memoryOnly: false })
+  await call({ kind: 'preference', memoryOnly: true })
+  await list()
+  await jobs()
+  expect(await call(open)).toMatchObject({ storage: 'memory' })
+  expect(JSON.parse(await readFile(join(directory, 'log-storage.json'), 'utf8'))).toEqual({
+    version: 1,
+    memoryOnly: true,
+  })
+})
+
+it('revokes both leases on denied retry and clears unconfirmed run identities without erasing the check', async () => {
+  const { list, jobs, call, session, stream, read } = await fixture()
+  await list()
+  await jobs()
+  const other = randomUUID()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  await call({ ...open, view: other })
+  stream.mockRejectedValueOnce(new GitHubFailure(404))
+  expect(await call({ kind: 'retry', reader, view, fromStart: false })).toEqual({
+    kind: 'error',
+    reason: 'access',
+  })
+  for (const id of [view, other])
+    expect(await call({ kind: 'rows', reader, view: id, start: 1, count: 1 })).toMatchObject({
+      kind: 'error',
+    })
+  expect(await list()).toMatchObject({ state: 'failed' })
+  expect(await call(open)).toMatchObject({ bytes: 0, lines: 0 })
+  read.mockRejectedValueOnce(new GitHubFailure(403))
+  expect(await jobs()).toMatchObject({ reason: 'access' })
+  expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+  expect(await call({ kind: 'advance', reader, view })).toMatchObject({ kind: 'error' })
+  expect(await call(open)).toMatchObject({ kind: 'error' })
+})
+
+it('retains confirmed first-page evidence on transport failure but rejects evidence from a mixed head or account', async () => {
+  const { list, graphql, pullRequest, contexts, envelope } = await fixture()
+  contexts.pageInfo.hasNextPage = true
+  graphql
+    .mockResolvedValueOnce(envelope({ pullRequest }))
+    .mockRejectedValueOnce(new GitHubFailure(502))
+  expect(await list()).toMatchObject({
+    partial: true,
+    checks: [{ name: job.name }, { name: 'Preview' }],
+  })
+  graphql
+    .mockResolvedValueOnce(envelope({ pullRequest }))
+    .mockResolvedValueOnce(envelope({ pullRequest: { ...pullRequest, headRefOid: previous } }))
+  expect(await list()).toEqual({ kind: 'error', reason: 'unavailable' })
+  graphql.mockResolvedValueOnce(envelope({ pullRequest })).mockResolvedValueOnce({
+    data: { viewer: { databaseId: 18 }, repository: { nameWithOwner: repo, pullRequest } },
+  })
+  expect(await list()).toEqual({ kind: 'error', reason: 'account' })
+})
+
+it('rejects symlinks, shortened blobs, missing lines and paths that resolve to a different entry', async () => {
+  const { list, call, graphql, envelope, check, browser } = await fixture()
+  await list()
+  const path = check.annotations.nodes[0].path
+  const object = {
+    __typename: 'Blob',
+    isBinary: false,
+    isTruncated: false,
+    text: 'line\n'.repeat(43),
+  }
+  const file = { path, mode: 0o100644, object }
+  const source = {
+    kind: 'source',
+    reader,
+    sha,
+    check: check.id,
+    index: 0,
+    path,
+    line: 42,
+    browse: true,
+  } as const
+  for (const change of [
+    { mode: 0o120000 },
+    { path: 'different' },
+    { object: { ...object, text: 'line\n'.repeat(42) } },
+    { object: { ...object, isTruncated: true } },
+    { object: { ...object, isBinary: null } },
+    { object: { ...object, __typename: 'Tree' } },
+  ]) {
+    graphql.mockResolvedValueOnce(envelope({ object: { oid: sha, file: { ...file, ...change } } }))
+    expect(await call(source)).toEqual({ kind: 'error', reason: 'source' })
+  }
+  expect(browser).not.toHaveBeenCalled()
+})
+
+it('closes a pending step without retiring its account or starting a late download', async () => {
+  const { list, jobs, read, call, stream, session } = await fixture()
+  await list()
+  await jobs()
+  let entered!: () => void
+  let finish!: (job: unknown) => void
+  const pendingRead = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const waiting = new Promise<unknown>((resolve) => {
+    finish = resolve
+  })
+  read.mockImplementationOnce(async () => {
+    entered()
+    return waiting
+  })
+  const pending = call(open)
+  await pendingRead
+  const closed = call({ kind: 'close', reader, view })
+  finish(job)
+  expect(await closed).toMatchObject({ kind: 'done' })
+  expect(await pending).toMatchObject({ kind: 'error' })
+  expect(stream).not.toHaveBeenCalled()
+  expect(verifiedRun(session, reader, 428, 2)).toBeDefined()
+  expect(await call(open)).toMatchObject({ kind: 'progress' })
+})

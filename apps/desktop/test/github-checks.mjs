@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { prepareWork } from './github-work.mjs'
+
+export async function prepareChecks(context) {
+  const page = await prepareWork(context)
+  await context.app.evaluate(() => {
+    const previous = globalThis.fetch
+    globalThis.checks = []
+    const repo = 'demo/transit'
+    const sha = 'a'.repeat(40)
+    const api = 'https://api.github.com/repos/' + repo + '/actions'
+    const location = 'https://example.blob.core.windows.net/jobs/log?sig=fixture'
+    const job = {
+      id: 902,
+      run_id: 428,
+      run_attempt: 2,
+      head_sha: sha,
+      run_url: api + '/runs/428',
+      name: 'Transfer tests',
+      labels: ['macos-latest'],
+      status: 'completed',
+      conclusion: 'failure',
+      steps: [{ number: 3, name: 'Check transfers', status: 'completed', conclusion: 'failure' }],
+    }
+    const target = 'src/transfer.ts'
+    const check = {
+      __typename: 'CheckRun',
+      id: 'check-id',
+      repository: { nameWithOwner: repo },
+      name: job.name,
+      status: 'COMPLETED',
+      conclusion: 'FAILURE',
+      checkSuite: {
+        app: { name: 'GitHub Actions' },
+        commit: { oid: sha },
+        workflowRun: {
+          resourcePath: '/demo/transit/actions/runs/428',
+          runNumber: 94,
+          runAttempt: 2,
+          workflow: { name: 'CI' },
+        },
+      },
+      detailsUrl: 'https://github.com/demo/transit/actions/runs/428/job/902',
+      annotations: {
+        pageInfo: { hasNextPage: false },
+        nodes: [
+          {
+            annotationLevel: 'FAILURE',
+            path: target,
+            message: 'Expected 7 minutes',
+            location: { start: { line: 3 }, end: { line: 3 } },
+          },
+        ],
+      },
+    }
+    const commit = {
+      oid: sha,
+      statusCheckRollup: {
+        state: 'FAILURE',
+        contexts: { nodes: [check], pageInfo: { hasNextPage: false } },
+      },
+    }
+    globalThis.workNodes.find(
+      (node) => node.number === 81,
+    ).commits.nodes[0].commit.statusCheckRollup.state = 'FAILURE'
+    globalThis.fetch = async (url, init) => {
+      const address = String(url)
+      const { query } = init?.body ? JSON.parse(init.body) : {}
+      const auth = new Headers(init?.headers).get('authorization')
+      if (address === location) {
+        globalThis.checks.push(auth ? 'leak' : 'download')
+        return new Response(
+          [
+            'Loading routes',
+            'Testing station A',
+            'Track 4',
+            'Boarding time 00:30',
+            'Changed platform',
+            'Calculate transfer',
+            '##[error]Expected 7 minutes',
+            'Received 5 minutes',
+            'at src/transfer.ts:3',
+            'One assertion failed',
+            'Finished in 63 ms',
+            'Exit code 1',
+            'Saving report',
+            'Done',
+          ].join('\n'),
+        )
+      }
+      if (!address.startsWith(api + '/') && !/^query (PullChecks|CheckSource)/.test(query))
+        return previous(url, init)
+      if (!auth?.endsWith(' github_pat_example')) throw new Error('Wrong account')
+      globalThis.checks.push(query ? query.split('(')[0] : address.slice(api.length))
+      if (query) {
+        const data = query.startsWith('query CheckSource')
+          ? {
+              object: {
+                oid: sha,
+                file: {
+                  path: target,
+                  mode: 33188,
+                  object: {
+                    __typename: 'Blob',
+                    isBinary: false,
+                    isTruncated: false,
+                    text: 'export function minimumTransfer() {\n  // Walking time in minutes\n  return 5\n}\n',
+                  },
+                },
+              },
+            }
+          : { pullRequest: { number: 81, headRefOid: sha, commits: { nodes: [{ commit }] } } }
+        return Response.json({
+          data: { viewer: { databaseId: 42 }, repository: { nameWithOwner: repo, ...data } },
+        })
+      }
+      switch (address.slice(api.length)) {
+        case '/runs/428/attempts/2':
+          return Response.json({
+            id: 428,
+            repository: { full_name: repo },
+            head_sha: sha,
+            run_number: 94,
+            run_attempt: 2,
+            status: 'completed',
+            conclusion: 'failure',
+          })
+        case '/runs/428/attempts/2/jobs?per_page=100&page=1':
+          return Response.json({ total_count: 1, jobs: [job] })
+        case '/jobs/902':
+          return Response.json(job)
+        case '/jobs/902/steps/3/logs':
+          return new Response(null, { status: 302, headers: { location } })
+        default:
+          throw new Error('Unexpected operation')
+      }
+    }
+  })
+  await page.locator('.work-entry').click()
+  await page.locator('.work-row').filter({ hasText: '#81' }).click()
+  await page.getByText('Please include a case across midnight.').waitFor()
+  return page
+}
+
+export function registerChecks(fixture) {
+  test(
+    'opens a completed step and compares an exact log match with the annotated commit',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareChecks(context)
+      const requests = () => context.app.evaluate(() => globalThis.checks)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      assert.deepEqual(await requests(), [])
+      await button('Checks and logs').click()
+      await button('Jobs and steps').click()
+      await button('View log').waitFor()
+      assert.ok(!(await requests()).includes('download'))
+      await button('View log').click()
+      await page.getByText('End of step confirmed', { exact: true }).waitFor()
+      await page.getByRole('searchbox', { name: 'Find exact text' }).fill('Received 5 minutes')
+      await button('Find').click()
+      await page.getByText('Matching lines · 1').waitFor()
+      await button('src/transfer.ts:3').click()
+      await page
+        .locator('.ci-source')
+        .getByText(/return 5/)
+        .waitFor()
+      assert.deepEqual(
+        (await requests()).filter((x) => ['leak', 'download'].includes(x)),
+        ['download'],
+      )
+      assert.doesNotMatch(
+        await page.evaluate(() => JSON.stringify(localStorage)),
+        /Received 5 minutes|sig=fixture/,
+      )
+      await button('Close log').click()
+      await button('Checks and logs').click()
+      await page.getByText('Please include a case across midnight.').waitFor()
+    },
+  )
+}
