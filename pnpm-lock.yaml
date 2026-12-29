@@ -451,6 +451,15 @@ importers:
         specifier: catalog:types
         version: 6.0.3
 
+  packages/notification-rules:
+    devDependencies:
+      '@types/node':
+        specifier: catalog:types
+        version: 24.19.5
+      typescript:
+        specifier: catalog:types
+        version: 6.0.3
+
   packages/records:
     dependencies:
       '@kiroku/github-sync':
