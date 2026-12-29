@@ -180,6 +180,20 @@ function ConnectedReader({
       if (result.kind === 'error') {
         if (result.reason === 'limited') setLimited(true)
         if (result.reason === 'account') setDenied(true)
+        if (result.revokedJob) {
+          setIssue('access')
+          setTabs((list) => list.filter((tab) => tab.job.id !== result.revokedJob))
+          setAttempts((old) => {
+            const next = { ...old }
+            for (const [key, attempt] of Object.entries(old)) {
+              const jobs = attempt.jobs.filter((job) => job.id !== result.revokedJob)
+              if (jobs.length === attempt.jobs.length) continue
+              if (!jobs.length) delete next[key]
+              else next[key] = { ...attempt, partial: true, jobs }
+            }
+            return next
+          })
+        }
       }
       return result
     },
@@ -650,7 +664,7 @@ function ConnectedReader({
                     <Jobs key={latest.id + '/' + latest.attempt} result={secondary} open={open} />
                   )}
                 </>
-              ) : focus.run.sha !== head?.sha ? (
+              ) : head && focus.run.sha !== head.sha ? (
                 t('ciReader.otherCommit')
               ) : (
                 t('ciReader.independent')

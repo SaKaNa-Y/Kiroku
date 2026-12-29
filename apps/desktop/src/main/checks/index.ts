@@ -11,7 +11,15 @@ import type {
 import { GitHubFailure, type GitHubSession } from '../github-session'
 import { LogPool } from './body'
 import { AccessDenied } from '../work-access'
-import { attempt, history, overview, sourceFile, stepStream, type Target } from './metadata'
+import {
+  JobDenied,
+  attempt,
+  history,
+  overview,
+  sourceFile,
+  stepStream,
+  type Target,
+} from './metadata'
 import { Transfer } from './transfer'
 
 const pool = new LogPool()
@@ -50,7 +58,8 @@ class Reader {
   readonly runs = new Map<number, RunRef>()
   readonly attempts = new Map<string, Attempt>()
   readonly views = new Map<string, OpenStep>()
-  readonly pending = new Map<string, object>()
+  readonly pending = new Map<string, { run: RunRef; job: number }>()
+  jobEpoch = 0
   generation = 0
   constructor(target: Target) {
     this.target = target
@@ -114,10 +123,35 @@ class Scope {
     await Promise.all([...reader.views.keys()].map((view) => this.close(reader, view)))
   }
 
+  async revokeJob(run: RunRef, job: number) {
+    const key = run.id + '/' + run.attempt
+    const closes = []
+    for (const reader of this.readers.values()) {
+      reader.jobEpoch++
+      const snapshot = reader.attempts.get(key)
+      if (snapshot) {
+        const jobs = snapshot.jobs.filter((item) => item.id !== job)
+        if (jobs.length) reader.attempts.set(key, { ...snapshot, partial: true, jobs })
+        else reader.attempts.delete(key)
+      }
+      for (const [view, entry] of reader.pending)
+        if (entry.job === job && entry.run.id === run.id) reader.pending.delete(view)
+      for (const [view, entry] of reader.views)
+        if (entry.job === job && entry.run.id === run.id) closes.push(this.close(reader, view))
+    }
+    await Promise.all(closes)
+  }
+
   async revoke(run: RunRef, selected?: OpenStep) {
     const closes = []
     for (const reader of this.readers.values()) {
-      if (!selected) reader.attempts.delete(run.id + '/' + run.attempt)
+      if (!selected) {
+        reader.jobEpoch++
+        reader.attempts.delete(run.id + '/' + run.attempt)
+        for (const [view, entry] of reader.pending)
+          if (entry.run.id === run.id && entry.run.attempt === run.attempt)
+            reader.pending.delete(view)
+      }
       for (const [view, step] of reader.views) {
         if (
           selected ? step === selected : step.run.id === run.id && step.run.attempt === run.attempt
@@ -148,7 +182,7 @@ class Scope {
       reader.views.size + reader.pending.size >= 8
     )
       return { kind: 'error', reason: 'busy' }
-    const ticket = {}
+    const ticket = { run, job }
     reader.pending.set(view, ticket)
     try {
       const memoryOnly = await preference(session)
@@ -256,10 +290,12 @@ async function dispatch(
     }
     case 'attempt': {
       const run = reader.run(request.run, request.attempt)
+      const epoch = reader.jobEpoch
       const data = await attempt(session, target, run).catch(async (error) => {
         if (accessChanged(error)) await scope.revoke(run)
         throw error
       })
+      if (epoch !== reader.jobEpoch) throw new GitHubFailure(409)
       reader.attempts.set(run.id + '/' + run.attempt, data)
       if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
       return data
@@ -380,6 +416,10 @@ export async function runChecks(
       : denied
   } catch (error) {
     if (!session.current() || session.lifetime.aborted) return denied
+    if (error instanceof JobDenied) {
+      await scope.revokeJob(error.run, error.job)
+      return { kind: 'error', reason: 'access', revokedJob: error.job }
+    }
     if (error instanceof AccessDenied) {
       const revoked = denyChecks(session.lifetime, error.scope)
       session.denied?.(error.scope)

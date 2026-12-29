@@ -142,4 +142,8 @@ export type ChecksOutput =
   | { kind: 'rows'; rows: LogRow[]; first: number }
   | { kind: 'find'; hits: number[]; next: number; partial: boolean }
   | { kind: 'done' }
-  | { kind: 'error'; reason: 'account' | 'limited' | 'unavailable' | 'access' | 'busy' | 'source' }
+  | {
+      kind: 'error'
+      revokedJob?: number
+      reason: 'account' | 'limited' | 'unavailable' | 'access' | 'busy' | 'source'
+    }

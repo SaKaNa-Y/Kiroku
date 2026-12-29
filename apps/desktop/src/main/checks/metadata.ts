@@ -141,10 +141,11 @@ function providerAddress(value: unknown) {
         url.hostname.split('.').some((part) => !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(part)))
     )
       return
+    if (url.hash && !/^#[\w.-]+$/.test(url.hash)) return
     for (const key of url.searchParams.keys()) {
       if (
-        /^(?:.*[-_])?(?:token|key|sig|signature|secret|password|authorization|credential)$/i.test(
-          key,
+        /(?:token|key|sig|signature|secret|password|authorization|credential)$/i.test(
+          key.replace(/[-_]/g, ''),
         )
       )
         return
@@ -259,6 +260,14 @@ async function query(session: GitHubSession, target: Target, document: string, v
   const errors = Array.isArray(result.errors) ? result.errors : []
   checkAccess(result, target)
   if (
+    (result.errors !== undefined && !Array.isArray(result.errors)) ||
+    errors.some((item) => {
+      const { path } = fields(item)
+      return !Array.isArray(path) || path[0] !== 'repository' || path.length < 2 || path.length > 16
+    })
+  )
+    throw new GitHubFailure(502)
+  if (
     !session.current() ||
     fields(data.viewer).databaseId !== session.account.id ||
     !sameRepo(repository.nameWithOwner, target)
@@ -334,12 +343,19 @@ export async function overview(
     const rollup = fields(commit.statusCheckRollup)
     const contexts = fields(rollup.contexts)
     const info = fields(contexts.pageInfo)
+    const observed = commit.statusCheckRollup === null && !partial ? 'none' : state(rollup.state)
+    if (output && output.state !== observed) {
+      // A check concluded or restarted during pagination on this commit.
+      // Keep any evidence but never combine those pages into a clean pass.
+      output.partial = true
+      output.state = observed === 'failed' ? 'failed' : 'unknown'
+    }
     output ??= {
       kind: 'overview',
       sha: head,
       checks: [],
       partial: false,
-      state: commit.statusCheckRollup === null && !partial ? 'none' : state(rollup.state),
+      state: observed,
     }
     if (commit.statusCheckRollup === null && !partial && page === 0) return output
     output.partial ||= partial || !Array.isArray(contexts.nodes)
@@ -352,12 +368,14 @@ export async function overview(
       seen.add(row.id)
       output.checks.push(row)
     }
+    if (output.partial && output.state === 'passed') output.state = 'unknown'
     if (info.hasNextPage === false) return output
     if (typeof info.endCursor !== 'string' || info.endCursor === after) break
     after = info.endCursor
   }
   if (!output) throw new GitHubFailure(502)
   output.partial = true
+  if (output.state === 'passed') output.state = 'unknown'
   return output
 }
 
@@ -451,6 +469,15 @@ export async function attempt(
   return output
 }
 
+export class JobDenied extends GitHubFailure {
+  constructor(
+    readonly run: RunRef,
+    readonly job: number,
+  ) {
+    super(403)
+  }
+}
+
 export async function stepStream(
   session: GitHubSession,
   target: Target,
@@ -460,7 +487,15 @@ export async function stepStream(
   signal: AbortSignal,
 ) {
   const path = `/repos/${target.repo}/actions/jobs/${jobId}`
-  const job = parseJob(await session.read(path), run, target)
+  const job = parseJob(
+    await session.read(path).catch((error) => {
+      if (error instanceof GitHubFailure && (error.status === 403 || error.status === 404))
+        throw new JobDenied(run, jobId)
+      throw error
+    }),
+    run,
+    target,
+  )
   if (job?.id !== jobId || !job.steps.some((entry) => entry.number === step && entry.completed))
     throw new GitHubFailure(409)
   signal.throwIfAborted()

@@ -574,6 +574,9 @@ it('exposes the canonical HTTPS provider address as text only for external check
     'https://a..example',
     'https://outside.example/\u202e',
     'https://example.com?sig=private',
+    'https://example.com?apiKey=private',
+    'https://example.com?accessToken=private',
+    'https://example.com#access_token=private',
   ]) {
     const data = await withProvider(unsafe)
     if (data.kind !== 'overview') throw new Error('Missing checks')
@@ -622,6 +625,7 @@ it.each(['repository', 'pullRequest'] as const)(
           type: 'FORBIDDEN',
           path: repository ? ['repository', 'pullRequest'] : ['repository'],
         },
+        ...(repository ? [] : [{ extensions: { code: 'RATE_LIMITED' } }]),
       ],
     })
     const denied = repository ? await list() : await call(source)
@@ -632,3 +636,60 @@ it.each(['repository', 'pullRequest'] as const)(
     expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
   },
 )
+
+it('cannot show a passing summary after a later page reports a failure for the same head', async () => {
+  const { list, graphql, envelope, check } = await fixture()
+  function page(failed: boolean) {
+    const rollup = {
+      state: failed ? 'FAILURE' : 'SUCCESS',
+      contexts: {
+        nodes: [
+          { ...check, id: failed ? 'second' : 'first', conclusion: failed ? 'FAILURE' : 'SUCCESS' },
+        ],
+        pageInfo: { hasNextPage: !failed, endCursor: 'second' },
+      },
+    }
+    return envelope({
+      pullRequest: {
+        number: target.number,
+        headRefOid: sha,
+        commits: { nodes: [{ commit: { oid: sha, statusCheckRollup: rollup } }] },
+      },
+    })
+  }
+  graphql.mockResolvedValueOnce(page(false)).mockResolvedValueOnce(page(true))
+  expect(await list()).toMatchObject({
+    state: 'failed',
+    partial: true,
+    checks: [{ state: 'passed' }, { state: 'failed' }],
+  })
+})
+
+it('withdraws the entire job after a job denial but keeps its other steps after a log expires', async () => {
+  const { call, list, jobs, read, stream, session } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  const other = { ...open, step: 1, view: randomUUID() }
+  const rows = { kind: 'rows', reader, view, start: 1, count: 1 } as const
+  stream.mockRejectedValueOnce(new GitHubFailure(404))
+  expect(await call(other)).toMatchObject({ kind: 'error' })
+  expect(await call(rows)).toMatchObject({ rows: [{ text: 'reading' }] })
+  read.mockRejectedValueOnce(new GitHubFailure(403))
+  expect(await call(other)).toMatchObject({ kind: 'error', reason: 'access', revokedJob: 902 })
+  expect(await call(rows)).toMatchObject({ kind: 'error' })
+  expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+  expect(await list()).toMatchObject({ state: 'failed' })
+})
+
+it('does not authorize a run from a payload with an unscoped failure', async () => {
+  const { envelope, graphql, pullRequest, list, jobs, read } = await fixture()
+  graphql.mockResolvedValueOnce({
+    ...envelope({ pullRequest }),
+    errors: [{ message: 'Operation failed' }],
+  })
+  expect(await list()).toEqual({ kind: 'error', reason: 'unavailable' })
+  expect(await jobs()).toMatchObject({ kind: 'error' })
+  expect(read).not.toHaveBeenCalled()
+})

@@ -19,11 +19,11 @@ export function checkAccess(
   result: Record<string, unknown>,
   target: { repo: string; number: number },
 ) {
-  if (isWorkThrottled(result)) throw new GitHubFailure(429)
   const errors = Array.isArray(result.errors) ? result.errors : []
   const data = fields(result.data)
   const repository = fields(data.repository)
   const repo = target.repo.toLowerCase()
+  let denied = false
   for (const entry of errors) {
     const { path, type, extensions } = fields(entry)
     if (!Array.isArray(path) || path[0] !== 'repository') continue
@@ -34,8 +34,12 @@ export function checkAccess(
       path.length === 2 &&
       (path[1] === 'pullRequest' || path[1] === 'issueOrPullRequest' || path[1] === 'issue')
     )
-      throw new AccessDenied({ repo, number: target.number })
+      denied = true
   }
+  // Cooldown is already recorded by the transport. A mixed response can
+  // independently revoke access to the PR or its entire repository.
+  if (denied) throw new AccessDenied({ repo, number: target.number })
+  if (isWorkThrottled(result)) throw new GitHubFailure(429)
   if (!errors.length && data.repository === null) throw new AccessDenied({ repo })
   if (!errors.length && repository.pullRequest === null)
     throw new AccessDenied({ repo, number: target.number })
