@@ -61,7 +61,13 @@ export function focusedRange(
   }
 }
 
-export type Page = { line: number; direction: 'earlier' | 'later' }
+export type Page = { line: number; direction: 'earlier' | 'later' | 'expand' }
+
+// Keep the previous passage when it fits. When the text budget splits a
+// ten-line extension, guarantee that its nearest line is on the new page.
+export function extendAt(edge: number, side: 'earlier' | 'later'): Page {
+  return { line: edge + (side === 'earlier' ? -1 : 1), direction: 'expand' }
+}
 
 // The excerpt describes what is open. Only page through the part that
 // fits in one reply. Anchor subsequent pages at the last visible edge

@@ -6,6 +6,7 @@ import {
   focusedRange,
   nearby,
   needsRefresh,
+  extendAt,
   pageRange,
   retryLine,
   sameStep,
@@ -161,4 +162,11 @@ it('refreshes the current attempt after the reader selects it again and leaves e
   expect(needsRefresh(current.run, 2, pending)).toBe(true)
   expect(needsRefresh(current.run, 2, current)).toBe(false)
   expect(needsRefresh(current.run, 2, { ...current, partial: true })).toBe(true)
+})
+
+it('anchors extensions at the adjacent line when ten long rows cannot fit in one page', () => {
+  const down = pageRange({ start: 45, end: 65 }, 50, 1, extendAt(55, 'later'))
+  const up = pageRange({ start: 35, end: 55 }, 50, 1, extendAt(45, 'earlier'))
+  expect(down).toEqual({ start: 45, count: 21, focus: 56 })
+  expect(up).toEqual({ start: 35, count: 21, focus: 44 })
 })

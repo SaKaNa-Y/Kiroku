@@ -6,6 +6,7 @@ import {
   focusLine,
   focusedRange,
   nearby,
+  extendAt,
   pageRange,
   retryLine,
   selectedGroup,
@@ -672,7 +673,7 @@ export function LogReader({
                     else {
                       const line = Math.max(1, actualStart - 10)
                       if (line < first) setLookback(line)
-                      else update({ before: excerpt.before + 10 }, { direction: 'later', line })
+                      else update({ before: excerpt.before + 10 }, extendAt(actualStart, 'earlier'))
                     }
                   }}
                 >
@@ -705,12 +706,9 @@ export function LogReader({
                 <button
                   className="ci-expand"
                   onClick={() => {
-                    if (last < range.end) browse({ direction: 'later', line: last + 1 })
-                    else
-                      update(
-                        { after: excerpt.after + 10 },
-                        { direction: 'earlier', line: Math.min(latest, last + 10) },
-                      )
+                    if (last + 1 < first) setLookback(last + 1)
+                    else if (last < range.end) browse({ direction: 'later', line: last + 1 })
+                    else update({ after: excerpt.after + 10 }, extendAt(last, 'later'))
                   }}
                 >
                   {t('ciReader.later', { lines: latest - last })}
