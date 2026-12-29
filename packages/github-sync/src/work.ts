@@ -115,37 +115,39 @@ function item(node: unknown): WorkItem | undefined {
   }
 }
 
-type ErrorPath = (string | number)[]
-
-// A nullable field can be null by design or because its resolver failed. Only
-// the former establishes e.g. that there is no review decision.
-function readableNode(node: unknown, paths: ErrorPath[]) {
-  if (!object(node) || !paths.length) return node
-  const clean = { ...node }
-  for (const [field, child] of paths) {
-    if (typeof field !== 'string') return
-    if (field === 'repository' && child === 'viewerPermission' && object(clean.repository))
-      clean.repository = { ...clean.repository, viewerPermission: undefined }
-    else delete clean[field]
+// Null can mean "none" or a failed resolver. Mask only the failed path,
+// retaining sibling items, comments and cursors without mutating a provider response.
+function withoutField(source: unknown, path: unknown[]): unknown {
+  const [key, ...rest] = path
+  if (
+    Array.isArray(source) &&
+    typeof key === 'number' &&
+    Number.isInteger(key) &&
+    key >= 0 &&
+    key < source.length
+  ) {
+    const copy = source.slice()
+    copy[key] = withoutField(copy[key], rest)
+    return copy
   }
-  return clean
+  if (object(source) && typeof key === 'string' && Object.hasOwn(source, key)) {
+    return { ...source, [key]: withoutField(source[key], rest) }
+  }
+  return undefined
 }
 
 function thread(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'thread' }>,
-  errors: ErrorPath[],
+  partial: boolean,
 ): WorkResult {
   const resume = 'id' in query
-  const offset = resume ? 1 : 2
-  if (errors.some((path) => path.length <= offset || (!resume && path[1] !== 'issueOrPullRequest')))
-    return inaccessible
-  const source = resume ? data.node : object(data.repository) && data.repository.issueOrPullRequest
-  const node = readableNode(
-    source,
-    errors.map((path) => path.slice(offset)),
-  )
-  if (data.repository === null || node === null) return inaccessible
+  const node = resume
+    ? data.node
+    : object(data.repository)
+      ? data.repository.issueOrPullRequest
+      : null
+  if (node == null) return inaccessible
   const value = item(node)
   if (!value || !object(node) || typeof node.bodyText !== 'string') return unavailable
   if (resume) {
@@ -161,9 +163,8 @@ function thread(
   }
   const connection = node.comments
   const comments: WorkComment[] = []
-  let partial = true
   if (object(connection) && Array.isArray(connection.nodes)) {
-    partial = !object(connection.pageInfo) || connection.pageInfo.hasPreviousPage !== false
+    partial ||= !object(connection.pageInfo) || connection.pageInfo.hasPreviousPage !== false
     for (const entry of connection.nodes.slice(-10)) {
       const created = object(entry) && timestamp(entry.createdAt)
       if (!created || typeof entry.bodyText !== 'string') {
@@ -176,46 +177,33 @@ function thread(
         createdAt: created.toISOString(),
       })
     }
-  }
+  } else partial = true
   return {
     kind: 'thread',
     item: value,
     body: node.bodyText,
     comments,
-    partial: partial || !!errors.length,
+    partial,
   }
 }
 
 function overview(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'overview' }>,
-  errors: ErrorPath[],
+  partial: boolean,
 ): WorkResult {
   const pages: WorkPage[] = []
-  let partial = errors.length > 0
   for (const role of query.roles) {
     const group = data[role]
-    const failed = errors.filter((path) => path[0] === role)
-    if (
-      failed.some((path) => path[1] !== 'nodes' || !Number.isInteger(path[2])) ||
-      !object(group) ||
-      !Array.isArray(group.nodes) ||
-      !object(group.pageInfo)
-    ) {
+    if (!object(group) || !Array.isArray(group.nodes)) {
       partial = true
       continue
     }
     const items: WorkItem[] = []
     // Each GitHub search exposes at most 1,000 matches, even on its last page.
     if (typeof group.issueCount !== 'number' || group.issueCount > 1000) partial = true
-    for (const [index, node] of group.nodes.entries()) {
-      const affected = failed.filter((path) => path[2] === index)
-      const value = item(
-        readableNode(
-          node,
-          affected.map((path) => path.slice(3)),
-        ),
-      )
+    for (const node of group.nodes) {
+      const value = item(node)
       if (
         !value ||
         value.state !== 'OPEN' ||
@@ -227,7 +215,7 @@ function overview(
       }
       items.push(value)
     }
-    const { hasNextPage, endCursor } = group.pageInfo
+    const { hasNextPage, endCursor } = object(group.pageInfo) ? group.pageInfo : {}
     const next =
       hasNextPage === true && typeof endCursor === 'string' && endCursor.length <= 1024 && endCursor
         ? endCursor
@@ -289,31 +277,43 @@ export async function readGitHubWork(
     if (
       response.status === 429 ||
       (response.status === 403 && (exhausted || retryAt)) ||
-      secondaryLimit(envelope) ||
-      errors.some(
-        (e) =>
-          secondaryLimit(e) ||
-          (object(e) &&
-            (e.type === 'RATE_LIMITED' ||
-              (object(e.extensions) && e.extensions.code === 'RATE_LIMITED'))),
-      )
-    ) {
+      secondaryLimit(envelope)
+    )
       return limited((retryAt ?? limitReset)?.getTime())
-    }
-    if (exhausted || retryAt) limited(retryAt?.getTime())
+
+    // A throttled field can coexist with funded results in a single HTTP 200.
+    const throttled = errors.some(
+      (e) =>
+        secondaryLimit(e) ||
+        (object(e) &&
+          (e.type === 'RATE_LIMITED' ||
+            (object(e.extensions) && e.extensions.code === 'RATE_LIMITED'))),
+    )
+    if (throttled || exhausted || retryAt)
+      limited((retryAt ?? (throttled ? limitReset : undefined))?.getTime())
+    const failure = throttled ? ({ kind: 'error', reason: 'limited' } as const) : unavailable
     if (response.status === 401) return account
-    if (response.status === 403 || response.status === 404) return inaccessible
-    if (response.status !== 200 || !object(data)) return unavailable
+    if (response.status === 403 || response.status === 404)
+      return throttled ? failure : inaccessible
+    if (response.status !== 200 || !object(data)) return failure
     if (!object(data.viewer) || data.viewer.databaseId !== viewerId) return account
-    const failed: ErrorPath[] = []
+
+    const roots = query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
+    const readable = { ...data }
+    let partial = false
     for (const e of errors) {
-      if (!object(e) || !Array.isArray(e.path)) return unavailable
-      const roots =
-        query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
-      if (!roots.includes(e.path[0])) return unavailable
-      failed.push(e.path)
+      if (!object(e) || !Array.isArray(e.path) || e.path.length > 16) return failure
+      const [root, ...rest] = e.path
+      if (root === 'rateLimit') continue
+      if (!roots.includes(root)) return failure
+      partial = true
+      readable[root] = withoutField(readable[root], rest)
     }
-    return query.kind === 'thread' ? thread(data, query, failed) : overview(data, query, failed)
+    const result =
+      query.kind === 'thread'
+        ? thread(readable, query, partial)
+        : overview(readable, query, partial)
+    return throttled && result.kind === 'error' ? failure : result
   } catch (error) {
     signal.throwIfAborted()
     const failure = verificationFailure(error)

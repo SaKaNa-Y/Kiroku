@@ -306,3 +306,70 @@ test('revalidates a destination by ID without carrying a private title or URL ac
     reason: 'inaccessible',
   })
 })
+
+test('isolates a failed author or comment within a conversation, including after resume', async () => {
+  const comments = {
+    nodes: [
+      { author: { login: 'hidden' }, createdAt: updatedAt, bodyText: 'first' },
+      null,
+      { author: { login: 'sam' }, createdAt: updatedAt, bodyText: 'last' },
+    ],
+    pageInfo: { hasPreviousPage: false },
+  }
+  const value = { ...thread, comments }
+  for (const request of [
+    { kind: 'resume', id: thread.id },
+    { kind: 'read', target: pull.url },
+  ] as const) {
+    const root = request.kind === 'read' ? ['repository', 'issueOrPullRequest'] : ['node']
+    const { read } = setup({ node: value, repository: { issueOrPullRequest: value } }, [
+      { path: [...root, 'comments', 'nodes', 0, 'author'] },
+      { path: [...root, 'comments', 'nodes', 1, 'bodyText'] },
+    ])
+    const result = await read(request)
+    assert.equal(result.kind, 'thread')
+    assert.equal(result.partial, true)
+    assert.deepEqual(
+      result.comments.map((c) => [c.author, c.body]),
+      [
+        [null, 'first'],
+        ['sam', 'last'],
+      ],
+    )
+  }
+})
+
+test('preserves confirmed work on a field-level limit and tolerates missing budget metadata', async () => {
+  const data = {
+    ...overview,
+    node: thread,
+    repository: { issueOrPullRequest: thread },
+    rateLimit: null,
+  }
+  for (const request of [
+    { kind: 'overview' },
+    { kind: 'more', role: 'authored', cursor: 'start' },
+    { kind: 'read', target: pull.url },
+    { kind: 'resume', id: thread.id },
+  ] as const) {
+    const root =
+      request.kind === 'read'
+        ? ['repository', 'issueOrPullRequest']
+        : request.kind === 'resume'
+          ? ['node']
+          : ['authored', 'nodes', 0]
+    const control = setup(data, [{ path: ['rateLimit', 'cost'] }])
+    assert.notEqual((await control.read(request)).kind, 'error')
+    const { read, deadlines } = setup(data, [
+      { type: 'RATE_LIMITED', path: [...root, 'reviewDecision'] },
+    ])
+    const result = await read(request)
+    assert.notEqual(result.kind, 'error')
+    assert.equal(deadlines.length, 1)
+    if (result.kind === 'error') assert.fail(result.reason)
+    assert.equal(result.partial, true)
+    const value = result.kind === 'thread' ? result.item : result.pages[0].items[0]
+    assert.equal(value.pull?.review, 'UNKNOWN')
+    assert.equal(value.pull?.checks, 'SUCCESS')
+  }
+})
