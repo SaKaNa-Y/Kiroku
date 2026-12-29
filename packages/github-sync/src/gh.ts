@@ -256,8 +256,9 @@ function cliClient(
   let verifyAfter = 0
   let session: CliSession | undefined
 
+  const restRetryAt = () => Math.max(verifyAfter, session?.retryAt() ?? 0)
   async function resolve(signal?: AbortSignal) {
-    const until = Math.max(verifyAfter, session?.retryAt() ?? 0)
+    const until = restRetryAt()
     if (until > Date.now()) {
       // A rejected CLI token must be paused even if we cannot probe its replacement.
       if (rejected) throw new RecoveryLimited(until)
@@ -372,6 +373,11 @@ function cliClient(
       for (let attempt = 0; ; attempt++) {
         const credential = await acquire()
         options?.signal?.throwIfAborted()
+        // Renewing the token can use the last REST point. GraphQL has its own budget.
+        if (method === 'GET' && mode === 'desktop') {
+          const until = restRetryAt()
+          if (until > Date.now()) throw new VerificationLimit(until)
+        }
         if (credential.token === denied) throw unauthorized()
         if (options?.signal) credentials.set(options.signal, credential)
         let response

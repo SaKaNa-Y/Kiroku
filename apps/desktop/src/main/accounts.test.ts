@@ -986,27 +986,39 @@ it('extends the rate limit when reconnecting a paused login', async () => {
   }
 })
 
-it('keeps the workspace page when CLI renewal consumes the final REST request', async () => {
-  const { accounts, dir, api, version, clock } = await cliFixture()
-  clock.mockReturnValue(Date.now() + 125_000)
-  const retryAt = Date.now() + 360_000
-  api.mockResolvedValueOnce(
-    Response.json(
-      { id: 1, login: 'work' },
-      {
-        headers: {
-          'x-oauth-scopes': 'repo',
-          'x-ratelimit-resource': 'core',
-          'x-ratelimit-remaining': '0',
-          'x-ratelimit-reset': String(retryAt / 1000),
-          'x-ratelimit-limit': '5000',
+it.each(['workspace', 'destination'])(
+  'honors the final REST point on CLI renewal from %s',
+  async (source) => {
+    const { accounts, dir, api, version, clock } = await cliFixture()
+    clock.mockReturnValue(Date.now() + 125_000)
+    const retryAt = Date.now() + 360_000
+    api.mockResolvedValueOnce(
+      Response.json(
+        { id: 1, login: 'work' },
+        {
+          headers: {
+            'x-oauth-scopes': 'repo',
+            'x-ratelimit-resource': 'core',
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': String(retryAt / 1000),
+            'x-ratelimit-limit': '5000',
+          },
         },
-      },
-    ),
-  )
-  expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
-  const preview = { action: 'verify-cli', login: 'work', replacing: version } as const
-  expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
-  expect(await new Accounts(dir).run(preview)).toEqual({ kind: 'rate-limited', retryAt })
-  expect(api).toHaveBeenCalledTimes(3)
-})
+      ),
+    )
+    if (source === 'destination') {
+      expect(await accounts.destination(version, 'demo/map')).toBeUndefined()
+      expect(api.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+        '/user',
+        '/user',
+      ])
+    }
+    expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+      kind: 'overview',
+    })
+    const preview = { action: 'verify-cli', login: 'work', replacing: version } as const
+    expect(await accounts.run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    expect(await new Accounts(dir).run(preview)).toEqual({ kind: 'rate-limited', retryAt })
+    expect(api).toHaveBeenCalledTimes(3)
+  },
+)
