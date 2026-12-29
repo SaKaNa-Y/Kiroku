@@ -222,9 +222,13 @@ export function registerChecks(fixture) {
       await page.getByText('Matching lines · 1').waitFor()
       await button('src/transfer.ts:3').click()
       await page
-        .locator('.ci-source')
-        .getByText(/return 5/)
+        .locator('.ci-source [data-focus=true] code .shiki-token')
+        .filter({ hasText: 'return' })
         .waitFor()
+      assert.equal(
+        await page.locator('.ci-source [data-focus=true] code').innerText(),
+        '  return 5',
+      )
       assert.deepEqual(
         (await requests()).filter((x) => ['leak', 'download'].includes(x)),
         ['download'],
@@ -249,9 +253,13 @@ export function registerChecks(fixture) {
         )
       }
       await page
-        .locator('.ci-source')
-        .getByText(/return 5/)
+        .locator('.ci-source [data-focus=true] code .shiki-token')
+        .filter({ hasText: 'return' })
         .waitFor()
+      assert.equal(
+        await page.locator('.ci-source [data-focus=true] code').innerText(),
+        '  return 5',
+      )
       await context.app.evaluate(() => {
         globalThis.denyCheckRead = true
       })

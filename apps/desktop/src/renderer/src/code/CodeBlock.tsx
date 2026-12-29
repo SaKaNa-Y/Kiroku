@@ -1,6 +1,7 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { ExtraProps } from 'react-markdown'
-import type { Highlight, Result } from './highlight'
+import type { Result } from './highlight'
+import { styled } from './lines'
 import { Tooltip } from '@base-ui/react/tooltip'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -24,22 +25,6 @@ export function CodeBlock({ node, children }: ExtraProps & { children?: ReactNod
       line={node?.position?.start.line}
     />
   )
-}
-
-function styled(source: string, { styles, ranges }: Highlight) {
-  const children: ReactNode[] = []
-  let offset = 0
-  for (const [start, end, style] of ranges) {
-    if (start > offset) children.push(source.slice(offset, start))
-    children.push(
-      <span key={start} style={styles[style] as CSSProperties}>
-        {source.slice(start, end)}
-      </span>,
-    )
-    offset = end
-  }
-  children.push(source.slice(offset))
-  return children
 }
 
 function Block({ source, label, line }: { source: string; label: string; line?: number }) {
