@@ -290,10 +290,12 @@ function Overview({ session }: { session: Session }) {
 function Reader({
   session,
   collection,
+  reviewing,
   onFocusChange,
 }: {
   session: Session
   collection?: CollectionView
+  reviewing: boolean
   onFocusChange: (full: boolean) => void
 }) {
   const [selected, selectReply] = useState<{ id: string; level?: Level }>()
@@ -362,10 +364,18 @@ function Reader({
           </div>
         ) : (
           <>
-            {account && <ReviewPanel item={item} account={account} onFocusChange={onFocusChange} />}
+            {account && (
+              <ReviewPanel
+                item={item}
+                account={account}
+                onFocusChange={onFocusChange}
+                observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
+              />
+            )}
             {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
             {account && (
               <ChecksPanel
+                suspended={reviewing}
                 account={account}
                 item={item}
                 evidenceVersion={session.evidenceVersion}
@@ -497,6 +507,7 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
             >
               <Overview session={session} />
               <Reader
+                reviewing={reviewing}
                 onFocusChange={setReviewing}
                 key={thread?.item.id}
                 session={session}

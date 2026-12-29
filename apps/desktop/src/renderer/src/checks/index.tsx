@@ -62,7 +62,8 @@ type Props = {
   item: WorkItem
   account: Account
   evidenceVersion: number
-  observeHead(id: string, ticket: number, head: ChecksOverview): void
+  suspended: boolean
+  observeHead(id: string, ticket: number): (head: ChecksOverview) => void
   renderRun?: (input: { reader: string; run: RunRef; jobs: Job[] }) => ReactNode
 }
 
@@ -164,13 +165,14 @@ function Reader(props: Props) {
   const { t } = useLabels()
   if (!online || props.account.status === 'offline')
     return <p role="status">{t('ciReader.offline')}</p>
-  return <ConnectedReader {...props} foreground={foreground} />
+  return <ConnectedReader {...props} foreground={foreground && !props.suspended} />
 }
 
 function ConnectedReader({
   item,
   account,
   renderRun,
+  suspended,
   evidenceVersion,
   observeHead,
   foreground,
@@ -184,7 +186,10 @@ function ConnectedReader({
   const [limited, setLimited] = useState(false)
   const [denied, setDenied] = useState(false)
   const [loaded, setHead] = useState<{ ticket: number; data: ChecksOverview }>()
-  const head = loaded?.ticket === evidenceVersion ? loaded.data : undefined
+  const expected = item.pull?.head
+  const head =
+    loaded?.ticket === evidenceVersion && loaded.data.sha === expected ? loaded.data : undefined
+  const target = evidenceVersion + '/' + expected
   const [older, setOlder] = useState<ChecksOverview>()
   const [history, setHistory] = useState<{ commits: string[]; partial: boolean }>()
   const [pending, setPending] = useState(false)
@@ -195,7 +200,7 @@ function ConnectedReader({
   const [active, setActive] = useState('')
   const [showPassed, setShowPassed] = useState(false)
   const [filter, setFilter] = useState('')
-  const started = useRef<number | undefined>(undefined)
+  const started = useRef<string | undefined>(undefined)
   const loading = useRef(new Set<string>())
   const [source, setSource] = useState<Source>()
   const [unavailable, setUnavailable] = useState<string[]>([])
@@ -233,12 +238,14 @@ function ConnectedReader({
   const refresh = useCallback(async () => {
     if (busy.current) return
     busy.current = true
-    started.current = evidenceVersion
+    started.current = target
+    const observed = observeHead(id, evidenceVersion)
     setPending(true)
     const data = await call({ kind: 'overview', repo, number })
     if (data.kind === 'overview') {
       setHead({ ticket: evidenceVersion, data })
-      observeHead(id, evidenceVersion, data)
+      started.current = evidenceVersion + '/' + data.sha
+      observed(data)
       setLimited(false)
       setIssue(undefined)
     }
@@ -248,7 +255,7 @@ function ConnectedReader({
     }
     busy.current = false
     setPending(false)
-  }, [call, id, number, repo, evidenceVersion, observeHead])
+  }, [call, id, number, repo, evidenceVersion, observeHead, target])
 
   useEffect(() => {
     const stop = window.kiroku.onGitHubSessionEnded((value) => {
@@ -262,7 +269,8 @@ function ConnectedReader({
 
   useEffect(() => {
     if (
-      started.current === evidenceVersion ||
+      suspended ||
+      started.current === target ||
       pending ||
       denied ||
       limited ||
@@ -272,7 +280,7 @@ function ConnectedReader({
       return
     const first = window.setTimeout(() => void refresh(), 0)
     return () => window.clearTimeout(first)
-  }, [denied, limited, refresh, account.status, evidenceVersion, pending])
+  }, [denied, limited, refresh, account.status, suspended, target, pending])
 
   useEffect(() => {
     if (
@@ -724,7 +732,9 @@ function ConnectedReader({
                 key={tab.view}
                 tab={tab}
                 call={call}
-                visible={compare === 'sides' ? activePair.includes(tab) : focus === tab}
+                visible={
+                  !suspended && (compare === 'sides' ? activePair.includes(tab) : focus === tab)
+                }
                 close={() => setTabs((list) => list.filter((other) => other !== tab))}
               />
             ))}

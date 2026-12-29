@@ -38,12 +38,17 @@ function trackSave(key: string, save: Promise<boolean>) {
   })
 }
 
-export function useReview(item: WorkItem, account: Account) {
+export function useReview(
+  item: WorkItem,
+  account: Account,
+  observeHead: () => (sha: string) => void,
+) {
   const [data, setData] = useState<ReviewData>()
   const [status, setStatus] = useState<Status>()
   const [previousPending, setPreviousPending] = useState<ReviewData['pending']>()
   const [receipt, setReceipt] = useState<Receipt>()
-  const [expired, setExpired] = useState(false)
+  const [unavailable, setExpired] = useState(false)
+  const expired = unavailable || (!!data && data.head !== item.pull?.head)
   const previewSequence = useRef(0)
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -127,8 +132,11 @@ export function useReview(item: WorkItem, account: Account) {
     if (!active.current) return false
     const before = current.current
     setPreviousPending(undefined)
+    const observed = observeHead()
     const result = await call({ kind: 'open', repo: item.repo, number: item.number, id: item.id })
+    if (!active.current) return false
     if (result.kind === 'opened') {
+      observed(result.data.head)
       if (
         !afterWrite &&
         before &&
@@ -195,6 +203,7 @@ export function useReview(item: WorkItem, account: Account) {
     })
   }
   function confirm() {
+    if (expired) return
     return run(async (view) => {
       if (!view || !preview) return
       setPreview(undefined)
@@ -250,7 +259,7 @@ export function useReview(item: WorkItem, account: Account) {
     expired,
     saving,
     busy,
-    preview,
+    preview: expired ? undefined : preview,
     refresh,
     edit,
     compare,

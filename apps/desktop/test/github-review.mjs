@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { prepareWork, fakeStorage } from './github-work.mjs'
+import { prepareChecks } from './github-checks.mjs'
 
-export async function prepareReview(context) {
+export async function prepareReview(context, withChecks = false) {
   const { app } = context
-  const page = await prepareWork(context)
+  const page = await (withChecks ? prepareChecks : prepareWork)(context)
   await fakeStorage(app)
   await app.evaluate(() => {
     const previous = globalThis.fetch
@@ -103,7 +104,11 @@ export async function prepareReview(context) {
         return Response.json([file])
       if (
         path ===
-        'https://api.github.com/repos/demo/transit/compare/' + prior + '...' + head + '?per_page=1'
+        'https://api.github.com/repos/demo/transit/compare/' +
+          prior +
+          '...' +
+          pr.headRefOid +
+          '?per_page=1'
       )
         return Response.json({
           base_commit: { sha: prior },
@@ -112,7 +117,7 @@ export async function prepareReview(context) {
           files: [file],
         })
       if (
-        [prior, head].some(
+        [prior, pr.headRefOid].some(
           (sha) =>
             path ===
             'https://api.github.com/repos/demo/transit/compare/' +
@@ -203,6 +208,7 @@ export async function prepareReview(context) {
       return previous(url, init)
     }
   })
+  if (withChecks) return page
   await page.locator('.work-entry').click()
   await page.locator('.work-row').filter({ hasText: '#81' }).click()
   await page.getByText('Please include a case across midnight.').waitFor()
@@ -210,6 +216,64 @@ export async function prepareReview(context) {
 }
 
 export function registerReview(fixture) {
+  test(
+    'pauses hidden checks and reconciles new commits across the review and log readers',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareReview(context, true)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hasFocus', { value: () => true })
+        Object.defineProperty(document, 'hidden', { value: false })
+        const schedule = window.setInterval
+        const clear = window.clearInterval
+        const timers = new Set()
+        window.checkTimers = timers
+        window.setInterval = (...args) => {
+          const id = schedule(...args)
+          if (args[1] === 60000) timers.add(id)
+          return id
+        }
+        window.clearInterval = (id) => {
+          timers.delete(id)
+          clear(id)
+        }
+      })
+      await button('Checks and logs').click()
+      await page.locator('.ci-head code').filter({ hasText: 'aaaaaaa' }).waitFor()
+      await page.waitForFunction(() => window.checkTimers.size === 1)
+      await button('Review changes').click()
+      await page
+        .locator('.rv-bar')
+        .getByText(/aaaaaaaa/)
+        .waitFor()
+      assert.equal(await page.evaluate(() => window.checkTimers.size), 0)
+      await button('Back to conversation').click()
+      await page.waitForFunction(() => window.checkTimers.size === 1)
+      await context.app.evaluate(() => {
+        globalThis.nextHead = true
+        const pr = globalThis.reviewPR
+        pr.headRefOid = 'e'.repeat(40)
+        pr.commits.nodes[1].commit.oid = pr.headRefOid
+      })
+      await button('Refresh checks').click()
+      await page.locator('.work-facts [data-checks="NONE"]').waitFor()
+      await button('Review changes').click()
+      await page
+        .locator('.rv-bar')
+        .getByText(/eeeeeeee/)
+        .waitFor()
+      await page.locator('.work-facts [data-checks="UNKNOWN"]').waitFor({ state: 'attached' })
+      await context.app.evaluate(() => {
+        globalThis.nextHead = false
+      })
+      await button('Back to conversation').click()
+      await page.locator('.work-facts [data-checks="FAILURE"]').waitFor()
+      await page.locator('.ci-head code').filter({ hasText: 'aaaaaaa' }).waitFor()
+      assert.deepEqual(await context.app.evaluate(() => globalThis.reviewWrites), [])
+    },
+  )
   test(
     'reopens the latest line draft while the first encrypted save is pending',
     { timeout: 30000 },

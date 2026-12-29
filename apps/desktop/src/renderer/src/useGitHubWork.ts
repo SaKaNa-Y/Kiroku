@@ -197,19 +197,34 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }
   }
 
-  const observeHead = useCallback((id: string, ticket: number, head: ChecksOverview) => {
-    const update = <T extends Observation>(entry: T): T =>
-      entry.item.id === id && entry.confirmed <= ticket
-        ? { ...entry, item: observedChecks(entry.item, head) }
-        : entry
-    setResults(({ list, recent }) => ({
-      list: list && { ...list, rows: list.rows.map(update), deferred: list.deferred.map(update) },
-      recent: recent.map(update),
-    }))
-    setThread((old) => {
-      if (!old || old.confirmed > ticket || old.item.id !== id) return old
-      return { ...update(old), headMoved: old.headMoved || old.item.pull?.head !== head.sha }
-    })
+  // Checks and reviews can finish in a different order. A slow response
+  // must not roll a newer observed head back to the previous commit.
+  const issued = useRef(0)
+  const accepted = useRef(0)
+  const observeHead = useCallback((id: string, ticket: number) => {
+    const order = ++issued.current
+    return (value: ChecksOverview | string) => {
+      if (order < accepted.current) return
+      accepted.current = order
+      const head: ChecksOverview =
+        typeof value === 'string'
+          ? { kind: 'overview', sha: value, state: 'unknown', partial: true, checks: [] }
+          : value
+      const update = <T extends Observation>(entry: T): T =>
+        entry.item.id === id &&
+        entry.confirmed <= ticket &&
+        (typeof value !== 'string' || entry.item.pull?.head !== value)
+          ? { ...entry, item: observedChecks(entry.item, head) }
+          : entry
+      setResults(({ list, recent }) => ({
+        list: list && { ...list, rows: list.rows.map(update), deferred: list.deferred.map(update) },
+        recent: recent.map(update),
+      }))
+      setThread((old) => {
+        if (!old || old.confirmed > ticket || old.item.id !== id) return old
+        return { ...update(old), headMoved: old.headMoved || old.item.pull?.head !== head.sha }
+      })
+    }
   }, [])
 
   function toggleWait({ id, updatedAt, state }: WorkItem) {

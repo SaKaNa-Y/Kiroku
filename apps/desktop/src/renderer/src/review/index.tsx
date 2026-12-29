@@ -14,6 +14,7 @@ interface Props {
   item: WorkItem
   account: Account
   onFocusChange: (full: boolean) => void
+  observeHead: () => (sha: string) => void
 }
 
 function label(thread: Discussion) {
@@ -107,9 +108,9 @@ export function ReviewPanel(props: Props) {
   return <Review key={props.account.version + '/' + props.item.id} {...props} />
 }
 
-function Review({ item, account, onFocusChange }: Props) {
+function Review({ item, account, onFocusChange, observeHead }: Props) {
   const { t } = useTranslation()
-  const controller = useReview(item, account)
+  const controller = useReview(item, account, observeHead)
   const { data, edit, prepare, status, busy, preview, receipt, expired } = controller
   const disabled = busy || !!preview || expired
   const [full, setFull] = useState(false)
@@ -291,7 +292,7 @@ function Review({ item, account, onFocusChange }: Props) {
             disabled={busy || !!preview}
             aria-expanded={excerpt}
             onClick={() => {
-              if (!data && !excerpt) void controller.refresh()
+              if ((!data || expired) && !excerpt) void controller.refresh()
               setExcerpt(!excerpt)
             }}
           >
