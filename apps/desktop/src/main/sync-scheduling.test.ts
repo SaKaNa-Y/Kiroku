@@ -139,6 +139,7 @@ async function setup(reference = false, waits = [url]) {
   }))
   const backgroundAt = vi.fn(() => 0)
   let onPaused: ((version: string) => void) | undefined
+  let onRotated: ((version: string) => void) | undefined
   const create = () =>
     new RecordsSync(
       profile,
@@ -151,6 +152,9 @@ async function setup(reference = false, waits = [url]) {
       {
         set onPaused(handler: typeof onPaused) {
           onPaused = handler
+        },
+        set onRotated(handler: typeof onRotated) {
+          onRotated = handler
         },
         run: async () => ({
           kind: 'accounts',
@@ -267,6 +271,7 @@ async function setup(reference = false, waits = [url]) {
     readBatch,
     save,
     merged,
+    renew: () => onRotated?.(version),
     pause: () => {
       const rejected = version
       version = crypto.randomUUID()
@@ -1646,4 +1651,36 @@ it('withdraws an open private preview when a background check pauses its account
   expect((await test.status()).grants.read).toBe(false)
   expect(test.save).not.toHaveBeenCalled()
   unsubscribe()
+})
+
+it('withdraws a private preview on CLI rotation and checks the new credential before showing it again', async () => {
+  const test = await privatePreview()
+  const id = (await test.status()).preview!.id
+  const listener = vi.fn()
+  const unsubscribe = test.sync.subscribe(listener)
+  test.renew()
+  await vi.advanceTimersByTimeAsync(0)
+  await expect(test.status(id)).rejects.toThrow('invalid-preview')
+  expect(listener).toHaveBeenCalledWith(test.id)
+  expect((await test.status()).grants).toMatchObject(test.grants)
+  expect(test.save).not.toHaveBeenCalled()
+  test.readBatch.mockClear()
+  await test.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(test.readBatch).toHaveBeenCalledOnce()
+  const next = (await test.status()).preview
+  expect(next).toBeDefined()
+  expect(next?.id).not.toBe(id)
+  await test.decide('cancel')
+  unsubscribe()
+})
+
+it('preserves a public-only preview when a CLI renewal keeps the same account', async () => {
+  const { start, renew, status, decide } = await setup()
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  const id = (await status()).preview!.id
+  renew()
+  expect((await status(id)).preview?.changes.length).toBeGreaterThan(0)
+  await decide('cancel')
 })

@@ -877,18 +877,22 @@ for (const source of ['work', 'status', 'preview', 'destination'] as const) {
 
 it('locks prior previews only when the verified CLI credential changes', async () => {
   const { accounts, version, clock, install } = await cliFixture()
+  accounts.onRotated = vi.fn()
   const lock = vi.fn()
   accounts.onSessionEnded(lock)
   const check = { action: 'recheck', version } as const
   expect(await accounts.run(check)).toMatchObject({ kind: 'accounts' })
   expect(lock).not.toHaveBeenCalled()
+  expect(accounts.onRotated).not.toHaveBeenCalled()
   await install('second')
   expect(await accounts.run(check)).toMatchObject({ kind: 'accounts' })
   expect(lock).toHaveBeenCalledExactlyOnceWith(version)
+  expect(accounts.onRotated).toHaveBeenCalledExactlyOnceWith(version)
   await install('third')
   clock.mockReturnValue(Date.now() + 120_001)
   expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({ kind: 'overview' })
   expect(lock).toHaveBeenCalledTimes(2)
+  expect(accounts.onRotated).toHaveBeenCalledTimes(2)
 })
 
 it('keeps the REST deadline if CLI recovery must pause a workspace login', async () => {

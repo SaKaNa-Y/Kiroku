@@ -76,6 +76,7 @@ function withRestLimit(info: Account, previous = 0): Account {
 
 export class Accounts {
   onPaused?: (version: string) => void
+  onRotated?: (version: string) => void
   private readonly avatars: AvatarCache
   private readonly path: string
   private rows: Binding[] = []
@@ -181,6 +182,7 @@ export class Accounts {
         if (this.clients.get(id) !== client || !this.rows.includes(row)) return
         // The same login and scopes do not grant the new token access to old previews.
         for (const notify of this.sessionListeners) notify(row.info.version)
+        this.onRotated?.(row.info.version)
       },
     })
   }

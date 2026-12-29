@@ -76,6 +76,23 @@ function clearCache(session: Session) {
   session.manualRetry = undefined
   session.pollUnsaved = undefined
 }
+// Cached results cannot establish private access for a different credential.
+function discardPrivate(session: SavedSession) {
+  let changed = false
+  for (const cache of [
+    session.observations,
+    session.unsaved?.results,
+    session.pollUnsaved?.results,
+  ]) {
+    if (!cache) continue
+    for (const [url, value] of Object.entries(cache)) {
+      if (value.visibility === 'public') continue
+      delete cache[url]
+      changed = true
+    }
+  }
+  return changed
+}
 function cacheKey(session: Session) {
   // Polls cover waits only. A blocked full save can also contain manual references.
   return !session.manual && session.manualRetry ? 'pollUnsaved' : 'unsaved'
@@ -119,7 +136,7 @@ export class RecordsSync {
     private readonly connections: Pick<Connections, 'find'>,
     private readonly accounts: Pick<
       Accounts,
-      'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused'
+      'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused' | 'onRotated'
     >,
   ) {
     this.queue = new SyncQueue(profile)
@@ -127,6 +144,22 @@ export class RecordsSync {
     accounts.onPaused = (version) => {
       for (const session of this.sessions.values())
         if (session.account === version) this.revoke(session.connection)
+    }
+    accounts.onRotated = (version) => {
+      for (const session of this.sessions.values()) {
+        if (session.account !== version) continue
+        try {
+          if (
+            session.state.grants.privateSources.length &&
+            (session.running || session.state.preview)
+          )
+            this.invalidate(session, session.state.destination, 'credential')
+          else if (discardPrivate(session)) this.save(session)
+        } catch {
+          // The preview has already been withdrawn even if its queue could not be saved.
+          this.changed(session.connection)
+        }
+      }
     }
     this.scheduler = new SyncScheduler({
       acquire: (id) => acquireSyncLock(this.sessions.get(id)!.path, 'schedule'),
@@ -241,16 +274,7 @@ export class RecordsSync {
         if (session.pending || ['checking', 'saving', 'preview'].includes(session.state.stage))
           blocked(session.state, 'conflict')
         if (session.pending) session.pending.id ??= randomUUID()
-        // Recovery can restore unsaved results. Cached results never grant private access.
-        for (const cache of [
-          session.observations,
-          session.unsaved?.results,
-          session.pollUnsaved?.results,
-        ]) {
-          if (!cache) continue
-          for (const [url, value] of Object.entries(cache))
-            if (value.visibility !== 'public') delete cache[url]
-        }
+        discardPrivate(session)
         if (session.archivePlan || session.archiveDue) archiveBlocked(session.state, undefined)
         this.sessions.set(session.connection, session)
         this.deadlines.set(
@@ -947,7 +971,11 @@ export class RecordsSync {
         this.finish(session)
       })
   }
-  private invalidate(session: Session, destination: SyncState['destination']) {
+  private invalidate(
+    session: Session,
+    destination: SyncState['destination'],
+    change: 'destination' | 'credential' = 'destination',
+  ) {
     void this.scheduler.stop(session.connection)
     session.controller?.abort()
     session.remote?.abort()
@@ -955,8 +983,8 @@ export class RecordsSync {
     session.generation = randomUUID()
     session.decide?.(false)
     session.state.preview = undefined
-    // Keep the last confirmed identity for interrupted plans, never the grant.
-    session.state.grants.privateSources = []
+    // Consent belongs to the account and destination. Only the token changed on renewal.
+    if (change === 'destination') session.state.grants.privateSources = []
     session.state.destination = destination
     session.observations = {}
     clearCache(session)
