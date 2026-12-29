@@ -371,7 +371,7 @@ test('honors a REST limit reported while the CLI is resolving a token', async (t
     rotated: () => {},
   })
   const check = client.recheck()
-  const preview = verifyCliAccount('alice', false, undefined, () => until)
+  const preview = verifyCliAccount('alice', false, undefined, () => ({ id: 7, retryAt: until }))
   until = Date.now() + 90_000
   await Promise.all([
     assert.rejects(check, { status: 429 }),

@@ -46,7 +46,8 @@ export function statusProvider(provider: RequestProvider) {
   return readers.get(provider) ?? provider
 }
 
-function unauthorized() {
+function unauthorized(retryAt?: number) {
+  if (retryAt && retryAt > Date.now()) return new RecoveryLimited(retryAt)
   return new ForgeApiError('Could not verify the GitHub CLI account.', 401, '')
 }
 
@@ -150,12 +151,8 @@ interface Credential {
 
 function checkBinding(previous: Account, next: Account, rotated = false) {
   if (previous.id !== next.id) throw unauthorized()
-  if (previous.scopes !== next.scopes || (!next.scopes && rotated)) {
-    // The same user spent the last REST point even if their access changed.
-    if (next.restRetryAt && next.restRetryAt > Date.now())
-      throw new RecoveryLimited(next.restRetryAt)
-    throw unauthorized()
-  }
+  if (previous.scopes !== next.scopes || (!next.scopes && rotated))
+    throw unauthorized(next.restRetryAt)
 }
 
 // forges normally sleeps and replays short Retry-After responses. Records
@@ -195,7 +192,6 @@ export async function withRecordsLimits<T>(request: () => Promise<T>): Promise<T
 async function verify(
   baseUrl: string,
   token: string,
-  user?: string,
   desktop = true,
   signal?: AbortSignal,
 ): Promise<Account> {
@@ -223,8 +219,7 @@ async function verify(
     !Number.isSafeInteger(id) ||
     id < 1 ||
     typeof login !== 'string' ||
-    !validLogin(login) ||
-    (user && login.toLowerCase() !== user.toLowerCase())
+    !validLogin(login)
   )
     throw unauthorized()
   const scopes = headers
@@ -259,12 +254,14 @@ export function gh({
   return cliClient(instance, user, 'standalone').provider
 }
 
+type SavedAccount = () => { id: number; retryAt?: number } | undefined
+
 /** Verify the selected GitHub.com login before returning a client pinned to that identity. */
 export async function verifyCliAccount(
   login: string,
   restoring = false,
   signal?: AbortSignal,
-  restDeadline?: () => number,
+  savedAccount?: SavedAccount,
 ): Promise<
   Account & {
     provider: GitHubProvider
@@ -274,7 +271,7 @@ export async function verifyCliAccount(
   }
 > {
   if (!validLogin(login)) throw new TypeError('Expected a GitHub login.')
-  return cliClient('github.com', login, 'desktop', restoring, restDeadline).verifyAccount(signal)
+  return cliClient('github.com', login, 'desktop', restoring, savedAccount).verifyAccount(signal)
 }
 
 function cliClient(
@@ -282,7 +279,7 @@ function cliClient(
   user: string | undefined,
   mode: 'desktop' | 'standalone',
   restoring = false,
-  restDeadline?: () => number,
+  savedAccount?: SavedAccount,
 ) {
   const { instance: host, baseUrl } = connection(instance)
   let account: Account | undefined
@@ -294,7 +291,7 @@ function cliClient(
   let session: AccountSession | undefined
 
   function checkRestLimit() {
-    const until = Math.max(verifyAfter, session?.retryAt('core') ?? restDeadline?.() ?? 0)
+    const until = Math.max(verifyAfter, session?.retryAt('core') ?? savedAccount?.()?.retryAt ?? 0)
     if (until > Date.now()) {
       // A rejected CLI token must be paused even if we cannot probe its replacement.
       if (rejected) throw new RecoveryLimited(until)
@@ -312,7 +309,7 @@ function cliClient(
     let next: Account
     try {
       checkRestLimit()
-      next = await verify(baseUrl, token, login, mode === 'desktop', signal)
+      next = await verify(baseUrl, token, mode === 'desktop', signal)
     } catch (error) {
       // Only a real 401 on the bound login can spend the single recovery attempt.
       if (
@@ -328,13 +325,18 @@ function cliClient(
         if (token === replacement) throw error
         token = replacement
         checkRestLimit()
-        next = await verify(baseUrl, token, login, true, signal)
+        next = await verify(baseUrl, token, true, signal)
       } catch (failure) {
         signal?.throwIfAborted()
         const reason = verificationFailure(failure)
         if (reason.status === 'rate-limited') throw new RecoveryLimited(reason.retryAt)
         throw unauthorized()
       }
+    }
+    // A rename invalidates the selected CLI login. Only the same user keeps the deadline.
+    if (login && next.login.toLowerCase() !== login.toLowerCase()) {
+      const id = account?.id ?? savedAccount?.()?.id
+      throw unauthorized(next.id === id ? next.restRetryAt : undefined)
     }
     if (account) checkBinding(account, next, cached?.token !== token)
     if (mode === 'desktop' && next.restRetryAt && next.restRetryAt > Date.now()) {

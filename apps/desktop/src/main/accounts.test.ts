@@ -943,10 +943,10 @@ function delayAccountSave() {
   return { started: started.promise, release: () => release.resolve() }
 }
 
-function restLimitResponse(status: number, retryAt: number, id = 1) {
+function restLimitResponse(status: number, retryAt: number, id = 1, login = 'work') {
   if (status === 429) return new Response(null, { status, headers: { 'retry-after': '90' } })
   return Response.json(
-    { id, login: 'work' },
+    { id, login },
     {
       headers: {
         'x-oauth-scopes': 'repo',
@@ -983,8 +983,8 @@ it('checks the current REST deadline when restoring a saved CLI login', async ()
   expect(api).toHaveBeenCalledTimes(2)
 })
 
-it.each(['cli', 'restored', 'token', 'different user'])(
-  'keeps the final REST deadline only for the same user after a scope change: %s',
+it.each(['cli', 'restored', 'token', 'different user', 'renamed', 'renamed on restart'])(
+  'keeps the final REST deadline only for the same user after losing access: %s',
   async (source) => {
     const { accounts, dir, api, version } = await cliFixture()
     let active = version
@@ -998,18 +998,44 @@ it.each(['cli', 'restored', 'token', 'different user'])(
       active = token.next.version
       await accounts.run({ action: 'confirm', preview: active })
     }
-    const client = source === 'restored' ? new Accounts(dir) : accounts
+    const client =
+      source === 'restored' || source === 'renamed on restart' ? new Accounts(dir) : accounts
     const retryAt = Date.now() + 90_000
     const other = source === 'different user'
-    const response = restLimitResponse(200, retryAt, other ? 2 : 1)
-    response.headers.set('x-oauth-scopes', 'notifications')
+    const renamed = source.startsWith('renamed')
+    const response = restLimitResponse(200, retryAt, other ? 2 : 1, renamed ? 'new-login' : 'work')
+    if (!renamed) response.headers.set('x-oauth-scopes', 'notifications')
     api.mockResolvedValueOnce(response)
     await client.run({ action: 'recheck', version: active })
     const saved = source === 'token' ? client : new Accounts(dir)
     expect(await saved.run({ action: 'list' })).toMatchObject({ accounts: [{ state: 'paused' }] })
-    const reconnect = await saved.run({ action: 'verify-cli', login: 'work' })
+    const reconnect = await saved.run({
+      action: 'verify-token',
+      token: 'ghp_fixture',
+      remember: false,
+    })
     if (other) expect(reconnect.kind).toBe('preview')
     else expect(reconnect).toEqual({ kind: 'rate-limited', retryAt })
+  },
+)
+
+it.each([200, 429])(
+  'discards a cancelled preview but keeps the account deadline from HTTP %i',
+  async (status) => {
+    const { accounts, dir, api, version } = await cliFixture()
+    const response = deferred<Response>()
+    api.mockReturnValueOnce(response.promise)
+    const preview = accounts.run({ action: 'verify-cli', login: 'work', replacing: version })
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    await accounts.run({ action: 'cancel' })
+    const retryAt = Date.now() + 90_000
+    response.resolve(restLimitResponse(status, retryAt))
+    expect(await preview).toEqual({ kind: 'stale' })
+    expect(await accounts.run({ action: 'recheck', version })).toEqual({ kind: 'unavailable' })
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [{ version, state: 'connected', retryAt }],
+    })
   },
 )
 

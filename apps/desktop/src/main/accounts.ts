@@ -330,16 +330,20 @@ export class Accounts {
   ): Promise<AccountResult> {
     const selection = { expires: Date.now() + 120_000 }
     this.selection = selection
-    const rows = await this.exclusive(async () => this.rows)
+    const row = await this.exclusive(async () => this.rows[0])
     if (this.selection !== selection) return { kind: 'stale' }
     // Replacement previews must verify the same GitHub user, who shares the API budget.
-    const retryAt = rows[0]?.info.retryAt
+    const retryAt = row?.info.retryAt
     if (retryAt && retryAt > Date.now()) return { kind: 'rate-limited', retryAt }
     try {
       const identity =
         input.action === 'verify-cli'
-          ? await this.verify(input.login, false, undefined, () => this.rows[0]?.info.retryAt ?? 0)
+          ? await this.verify(input.login, false, undefined, () => row?.info)
           : await verifyTokenAccount(input.token)
+      // Canceling a preview discards its credentials, but cannot refund a request.
+      const until = identity.restRetryAt
+      if (row && row.info.id === identity.id && until && until > Date.now())
+        await this.exclusive(() => this.limitRest(row, until))
       if (this.selection !== selection || Date.now() >= selection.expires) return { kind: 'stale' }
       const method =
         input.action === 'verify-cli'
@@ -348,7 +352,7 @@ export class Accounts {
             ? 'fine-grained'
             : 'classic'
       const next = describe(identity, method)
-      const previous = rows[0]?.info
+      const previous = row?.info
       if (
         (previous && previous.id !== identity.id) ||
         (input.replacing && previous?.version !== input.replacing)
@@ -360,10 +364,6 @@ export class Accounts {
             ? 'deactivation-not-saved'
             : 'cleanup-incomplete',
         }
-      if (previous && next.info.retryAt) {
-        const until = next.info.retryAt
-        await this.exclusive(() => this.limitRest(rows[0], until))
-      }
       if (input.action === 'verify-token') {
         if (input.remember === false) next.info.sessionOnly = true
         else {
@@ -392,21 +392,25 @@ export class Accounts {
         repositories: 'unknown',
       }
     } catch (error) {
-      if (this.selection !== selection) return { kind: 'stale' }
       const failure = verificationFailure(error)
-      if (failure.status === 'rate-limited') {
-        const row = rows[0]
-        // Only attribute a failed preview to the saved login when its identity is known.
-        if (
-          row?.info.method === 'cli' &&
-          input.action === 'verify-cli' &&
-          row.info.login.toLowerCase() === input.login.toLowerCase()
-        ) {
-          await this.exclusive(() => this.limitRest(row, failure.retryAt))
-          return { kind: 'rate-limited', retryAt: Math.max(row.info.retryAt ?? 0, failure.retryAt) }
+      const sameLogin =
+        row?.info.method === 'cli' &&
+        input.action === 'verify-cli' &&
+        row.info.login.toLowerCase() === input.login.toLowerCase()
+      // A 429 lacks a user ID. Only a matching saved CLI login can share it.
+      if (
+        row &&
+        'retryAt' in failure &&
+        failure.retryAt &&
+        (sameLogin || failure.status === 'rejected')
+      )
+        await this.exclusive(() => this.limitRest(row, failure.retryAt))
+      if (this.selection !== selection) return { kind: 'stale' }
+      if (failure.status === 'rate-limited')
+        return {
+          kind: 'rate-limited',
+          retryAt: Math.max(sameLogin ? (row.info.retryAt ?? 0) : 0, failure.retryAt),
         }
-        return { kind: 'rate-limited', retryAt: failure.retryAt }
-      }
       return { kind: isCredentialRejected(error) ? 'rejected' : 'unavailable' }
     }
   }
@@ -659,12 +663,7 @@ export class Accounts {
         verified = await verifyTokenAccount(unlocked.token)
         ciphertext = unlocked.ciphertext
       } else if (row.info.method === 'cli' && row.scopes) {
-        verified = await this.verify(
-          row.info.login,
-          true,
-          controller.signal,
-          () => row.info.retryAt ?? 0,
-        )
+        verified = await this.verify(row.info.login, true, controller.signal, () => row.info)
       }
     } catch (error) {
       const failure = verificationFailure(error)
