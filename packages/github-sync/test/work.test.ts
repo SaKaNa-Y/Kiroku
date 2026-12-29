@@ -423,3 +423,22 @@ test('preserves confirmed work on a field-level limit and tolerates missing budg
     assert.equal(value.pull?.checks, 'SUCCESS')
   }
 })
+
+test('scopes a missing target and a denied repository to the validated request', async () => {
+  const request = { kind: 'read', target: 'https://github.com/Demo/Transit/pull/81/files' } as const
+  const missing = setup({ repository: { issueOrPullRequest: null } })
+  assert.deepEqual(await missing.read(request), {
+    kind: 'error',
+    reason: 'inaccessible',
+    denied: { repo: 'demo/transit', number: 81 },
+  })
+  for (const fixture of [
+    setup({}, [], 403),
+    setup({ repository: null }, [{ path: ['repository'], message: 'secret' }]),
+  ])
+    assert.deepEqual(await fixture.read(request), {
+      kind: 'error',
+      reason: 'inaccessible',
+      denied: { repo: 'demo/transit' },
+    })
+})

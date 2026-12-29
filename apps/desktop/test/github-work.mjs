@@ -163,6 +163,120 @@ esac
 
 export function registerWork(fixture) {
   test(
+    'hides private work offline until the original account reads it again',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const recentTitle = 'Support exceptions for repeating events'
+      const visits = () => app.evaluate(() => globalThis.lookups)
+      const hidden = async () => {
+        assert.doesNotMatch(
+          await work.textContent(),
+          /demo\/|Support exceptions|midnight|single date/,
+        )
+        assert.equal(await work.locator('.work-toolbar select, .work-link input').count(), 0)
+      }
+      await page.locator('.work-entry').click()
+      await work.locator('.work-row').filter({ hasText: recentTitle }).click()
+      await work.locator('h2').filter({ hasText: recentTitle }).waitFor()
+      const before = (await visits()).length
+      await page.context().setOffline(true)
+      await page.waitForFunction(() => !navigator.onLine)
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      )
+      await hidden()
+      await work.getByText('You’re offline').waitFor()
+      await page.keyboard.press('Meta+r')
+      assert.equal((await visits()).length, before)
+      await page.context().setOffline(false)
+      const resume = work.getByRole('button', { name: 'Resume conversation' })
+      await resume.waitFor()
+      assert.doesNotMatch(await work.textContent(), /demo\/|Support exceptions|midnight/)
+      await resume.click()
+      await work.locator('h2').filter({ hasText: recentTitle }).waitFor()
+      assert.deepEqual((await visits()).at(-1), { id: 'P_104' })
+
+      await page.keyboard.press('Escape')
+      await work.waitFor({ state: 'hidden' })
+      await page.context().setOffline(true)
+      await page.waitForFunction(() => !navigator.onLine)
+      await page.locator('.work-entry').click()
+      await work.getByText('You’re offline').waitFor()
+      await hidden()
+      assert.equal((await visits()).length, before + 1)
+      await page.context().setOffline(false)
+      await work.getByRole('button', { name: 'Work overview', exact: true }).click()
+      await work.locator('.work-row').nth(6).waitFor()
+      assert.equal(await work.locator('.work-toolbar select').count(), 0)
+    },
+  )
+
+  test(
+    'isolates denied work and keeps confirmed pages on a rate limit',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareWork(context)
+      const work = page.locator('.github-work')
+      const rows = work.locator('.work-row')
+      const recent = work.locator('.work-toolbar select option')
+      const link = work.locator('.work-link input')
+      const visit = async (target) => {
+        await link.fill(target)
+        await link.press('Enter')
+        await work.getByRole('alert').waitFor()
+      }
+      await page.locator('.work-entry').click()
+      await rows.filter({ hasText: '#104' }).click()
+      await work.locator('.work-reader h2').waitFor()
+      await rows.filter({ hasText: '#42' }).click()
+      await work.locator('.work-reader h2').filter({ hasText: 'Rank matching' }).waitFor()
+      await visit('demo/other#9999')
+      assert.equal(await rows.count(), 7)
+      assert.match(await work.locator('.work-reader h2').innerText(), /Rank matching/)
+      assert.equal(await recent.count(), 3)
+      assert.equal(await work.locator('.work-pages button').count(), 1)
+      await app.evaluate(() => {
+        const original = globalThis.fetch
+        globalThis.fetch = async (url, init) => {
+          const input = init?.body && JSON.parse(init.body).variables
+          if (input?.number === 42)
+            return Response.json({
+              data: { viewer: { databaseId: 42 }, repository: { issueOrPullRequest: null } },
+            })
+          if (input?.name?.toLowerCase() === 'maps') return new Response(null, { status: 403 })
+          return original(url, init)
+        }
+      })
+      await visit('demo/maps#42')
+      await rows.filter({ hasText: '#42' }).waitFor({ state: 'detached' })
+      assert.equal(await rows.count(), 6)
+      assert.equal(await recent.count(), 2)
+      assert.ok(await rows.filter({ hasText: '#37' }).isVisible())
+      await visit('https://github.com/Demo/MAPS/pull/37/files')
+      await rows.filter({ hasText: '#37' }).waitFor({ state: 'detached' })
+      assert.doesNotMatch(await work.textContent(), /demo\/maps|Rank matching/)
+      assert.equal(await rows.count(), 5)
+      assert.equal(await recent.count(), 2)
+      await work.locator('.work-pages button').click()
+      await rows.filter({ hasText: '#73' }).waitFor()
+      await app.evaluate(() => {
+        globalThis.fetch = async () =>
+          new Response(null, { status: 429, headers: { 'retry-after': '90' } })
+      })
+      await work.locator('.work-refresh').click()
+      await work.getByRole('alert').filter({ hasText: 'rate limit' }).waitFor()
+      assert.equal(await rows.count(), 6)
+      assert.equal(await recent.count(), 2)
+    },
+  )
+
+  test(
     'opens GitHub independently, preserves scoped work, and rechecks a restored destination',
     { timeout: 30000 },
     async (t) => {

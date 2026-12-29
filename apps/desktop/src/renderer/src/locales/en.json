@@ -33,6 +33,8 @@
     "inaccessible": "GitHub could not confirm access. Check the link and your permissions.",
     "unavailable": "Could not load GitHub work. Check your connection and try again.",
     "loading": "Reading GitHub…",
+    "offline": "You’re offline",
+    "offlineNote": "Reconnect to check access before viewing GitHub content. Your local records are still available.",
     "resumeTitle": "Pick up where you left off",
     "resumeNote": "Check access as @{{login}} to show GitHub content.",
     "resume": "Resume conversation"

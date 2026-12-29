@@ -68,30 +68,32 @@ function Header({ session, login }: { session: Session; login: string }) {
         <span className="icon i-lucide-github" aria-hidden />
         {t('work.github')} <small>@{login}</small>
       </Dialog.Title>
-      <form
-        className="work-link"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!target.trim()) return
-          void session.load({ kind: 'read', target: target.trim() })
-          setTarget('')
-        }}
-      >
-        <span className="icon i-lucide-link-2" aria-hidden />
-        <input
-          aria-label={t('work.link')}
-          placeholder={t('work.link')}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={2048}
-          value={target}
-          onChange={(event) => setTarget(event.target.value)}
-        />
-        <button disabled={!target.trim()} type="submit">
-          {t('work.open')}
-        </button>
-      </form>
-      {session.recent.length > 0 && (
+      {!session.offline && (
+        <form
+          className="work-link"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!target.trim()) return
+            void session.load({ kind: 'read', target: target.trim() })
+            setTarget('')
+          }}
+        >
+          <span className="icon i-lucide-link-2" aria-hidden />
+          <input
+            aria-label={t('work.link')}
+            placeholder={t('work.link')}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={2048}
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+          />
+          <button disabled={!target.trim()} type="submit">
+            {t('work.open')}
+          </button>
+        </form>
+      )}
+      {!session.offline && session.recent.length > 0 && (
         <select
           aria-label={t('work.recent')}
           value=""
@@ -297,7 +299,7 @@ function Reader({ session }: { session: Session }) {
 function Workspace({ account }: { account: Account }) {
   const { t } = useTranslation()
   const session = useGitHubWork(account)
-  const { error, pending, destination, thread, load } = session
+  const { error, pending, destination, thread, load, offline } = session
   const retry = () =>
     void load(destination?.id ? { kind: 'resume', id: destination.id } : { kind: 'overview' })
   const message =
@@ -323,7 +325,7 @@ function Workspace({ account }: { account: Account }) {
             }
           }}
         >
-          <Header session={session} login={account.login} />
+          <Header key={String(offline)} session={session} login={account.login} />
           {error && (
             <p className="work-notice" role="alert">
               {message}
@@ -334,7 +336,13 @@ function Workspace({ account }: { account: Account }) {
               {t('work.loading')}
             </p>
           )}
-          {destination ? (
+          {offline ? (
+            <div className="work-resume" role="status">
+              <span aria-hidden className="icon i-lucide-wifi-off" />
+              <h1>{t('work.offline')}</h1>
+              <p>{t('work.offlineNote')}</p>
+            </div>
+          ) : destination ? (
             <div className="work-resume">
               <span aria-hidden className="icon i-lucide-lock-keyhole" />
               <h1>{t('work.resumeTitle')}</h1>
