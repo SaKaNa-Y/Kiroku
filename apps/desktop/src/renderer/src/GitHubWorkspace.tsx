@@ -1,5 +1,6 @@
 import type { CollectionView } from '../../shared/bridge'
 import type { Level } from './recap/context'
+import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
 import { Recap } from './recap/Recap'
 import { Dialog } from '@base-ui/react/dialog'
@@ -291,7 +292,15 @@ function Overview({ session }: { session: Session }) {
   )
 }
 
-function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
+function Reader({
+  session,
+  collection,
+  onFocusChange,
+}: {
+  session: Session
+  collection?: CollectionView
+  onFocusChange: (full: boolean) => void
+}) {
   const [selected, selectReply] = useState<{ id: string; level?: Level }>()
   const reply = selected?.id
   const { account } = useGitHub()
@@ -358,6 +367,7 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
           </div>
         ) : (
           <>
+            {account && <ReviewPanel item={item} account={account} onFocusChange={onFocusChange} />}
             {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
             {account && (
               <ChecksPanel
@@ -419,6 +429,7 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
 
 function Workspace({ account, collection }: { account: Account; collection?: CollectionView }) {
   const { t } = useTranslation()
+  const [reviewing, setReviewing] = useState(false)
   const session = useGitHubWork(account)
   const { error, pending, destination, thread, load, offline } = session
   const retry = () =>
@@ -448,7 +459,7 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
             if (event.metaKey && event.key.toLowerCase() === 'r') {
               event.stopPropagation()
               event.preventDefault()
-              if (!pending && !event.repeat) retry()
+              if (!reviewing && !pending && !event.repeat) retry()
             }
           }}
         >
@@ -484,9 +495,18 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
               )}
             </div>
           ) : (
-            <div className="work-body" data-reading={!!thread} data-list={!!session.list}>
+            <div
+              className="work-body"
+              data-reading={!!thread}
+              data-list={!!session.list && !reviewing}
+            >
               <Overview session={session} />
-              <Reader key={thread?.item.id} session={session} collection={collection} />
+              <Reader
+                onFocusChange={setReviewing}
+                key={thread?.item.id}
+                session={session}
+                collection={collection}
+              />
             </div>
           )}
         </Dialog.Popup>

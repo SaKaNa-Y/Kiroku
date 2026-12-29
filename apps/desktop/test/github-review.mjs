@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { prepareWork, fakeStorage } from './github-work.mjs'
+
+export async function prepareReview(context) {
+  const { app } = context
+  const page = await prepareWork(context)
+  await fakeStorage(app)
+  await app.evaluate(() => {
+    const previous = globalThis.fetch
+    globalThis.reviewWrites = []
+    const head = 'a'.repeat(40),
+      base = 'b'.repeat(40),
+      prior = 'c'.repeat(40)
+    const file = {
+      filename: 'src/route.ts',
+      sha: 'd'.repeat(40),
+      status: 'modified',
+      additions: 2,
+      deletions: 1,
+      patch:
+        '@@ -40,2 +40,3 @@ transfer\n const offset = 0\n-return 5\n+const walk = 7\n+return walk',
+    }
+    const pr = (globalThis.reviewPR = {
+      id: 'P_81',
+      number: 81,
+      state: 'OPEN',
+      locked: false,
+      viewerDidAuthor: false,
+      baseRefName: 'main',
+      baseRefOid: base,
+      headRefOid: head,
+      changedFiles: 1,
+      commits: {
+        nodes: [
+          { commit: { oid: prior, messageHeadline: 'Reproduce the late transfer' } },
+          { commit: { oid: head, messageHeadline: 'Adjust the walking time' } },
+        ],
+      },
+      lastReview: {
+        nodes: [
+          { viewerDidAuthor: true, submittedAt: '2026-05-18T12:34:00Z', commit: { oid: prior } },
+        ],
+      },
+      changes: { nodes: [] },
+      pending: { totalCount: 0, nodes: [] },
+      reviewThreads: {
+        totalCount: 1,
+        pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [
+          {
+            id: 'T1',
+            path: file.filename,
+            line: 41,
+            startLine: null,
+            originalLine: 41,
+            originalStartLine: null,
+            diffSide: 'RIGHT',
+            isResolved: false,
+            isOutdated: false,
+            viewerCanReply: true,
+            viewerCanResolve: true,
+            viewerCanUnresolve: false,
+            comments: {
+              totalCount: 1,
+              nodes: [
+                {
+                  id: 'C1',
+                  author: { login: 'noah' },
+                  state: 'SUBMITTED',
+                  body: 'Why seven minutes?',
+                  diffHunk: file.patch,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    globalThis.fetch = async (url, init) => {
+      const path = String(url)
+      const { query, variables } = init?.body ? JSON.parse(init.body) : {}
+      if (!new Headers(init?.headers).get('authorization')?.endsWith(' github_pat_example'))
+        throw new Error('Wrong account')
+      if (path === 'https://api.github.com/repos/demo/transit/pulls/81/files?per_page=100&page=1')
+        return Response.json([file])
+      if (
+        path ===
+        'https://api.github.com/repos/demo/transit/compare/' + prior + '...' + head + '?per_page=1'
+      )
+        return Response.json({
+          base_commit: { sha: prior },
+          merge_base_commit: { sha: prior },
+          status: 'ahead',
+          files: [file],
+        })
+      if (
+        [prior, head].some(
+          (sha) =>
+            path ===
+            'https://api.github.com/repos/demo/transit/compare/' +
+              base +
+              '...' +
+              sha +
+              '?per_page=1',
+        )
+      )
+        return Response.json({ base_commit: { sha: base }, merge_base_commit: { sha: base } })
+      if (query?.startsWith('query KirokuReview'))
+        return Response.json({
+          data: {
+            viewer: { databaseId: 42, login: 'example-reader' },
+            repository: {
+              nameWithOwner: 'demo/transit',
+              viewerPermission: 'WRITE',
+              pullRequest: pr,
+            },
+          },
+        })
+      if (query?.startsWith('mutation ')) {
+        globalThis.reviewWrites.push(variables.input)
+        const input = variables.input
+        const pending = pr.pending.nodes[0]
+        if (
+          query.includes('addPullRequestReviewThread(') &&
+          pending &&
+          input.pullRequestReviewId === pending.id
+        ) {
+          const line = {
+            id: 'new-thread',
+            path: input.path,
+            line: input.line,
+            startLine: input.startLine ?? null,
+            outdated: false,
+            body: input.body,
+          }
+          pending.comments.nodes.push(line)
+          pending.comments.totalCount++
+          return Response.json({
+            data: {
+              result: {
+                thread: {
+                  comments: {
+                    nodes: [
+                      {
+                        ...line,
+                        viewerDidAuthor: true,
+                        state: 'PENDING',
+                        pullRequestReview: { id: pending.id },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          })
+        }
+        if (
+          query.includes('submitPullRequestReview(') &&
+          pending &&
+          input.pullRequestReviewId === pending.id &&
+          input.event === 'COMMENT'
+        ) {
+          pr.pending = { totalCount: 0, nodes: [] }
+          return Response.json({
+            data: {
+              result: {
+                pullRequestReview: {
+                  id: pending.id,
+                  state: 'COMMENTED',
+                  viewerDidAuthor: true,
+                  commit: { oid: pr.headRefOid },
+                  pullRequest: { id: pr.id },
+                  comments: { totalCount: pending.comments.totalCount },
+                },
+              },
+            },
+          })
+        }
+        throw new Error('Unexpected publication')
+      }
+      return previous(url, init)
+    }
+  })
+  await page.locator('.work-entry').click()
+  await page.locator('.work-row').filter({ hasText: '#81' }).click()
+  await page.getByText('Please include a case across midnight.').waitFor()
+  return page
+}
+
+export function registerReview(fixture) {
+  test(
+    'keeps a review draft when another client changes the pending review before confirmation',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareReview(context)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await button('Review changes').click()
+      const diff = page.getByRole('combobox', { name: 'Compare changes' })
+      await diff.waitFor()
+      assert.equal(await diff.inputValue(), 'c'.repeat(40))
+      await page.locator('.work-list').waitFor({ state: 'hidden' })
+      await diff.selectOption('')
+      await button('Comment on new line 42').click()
+      const body = 'Please test the midnight connection.'
+      await page.getByRole('textbox', { name: 'Line comment' }).fill(body)
+      await button('Save draft').click()
+      await button('Review and submit').click()
+      await page.locator('.rv-draft input').check()
+      await button('Preview saving 1 to GitHub').click()
+      await page.locator('.rv-confirm').getByText(body, { exact: true }).waitFor()
+      await button('Cancel').click()
+      await button('Back to conversation').click()
+      await page.locator('.work-list').waitFor()
+      // Reopen through a second item to discard the in-memory editor.
+      await page.locator('.work-row').filter({ hasText: '#104' }).click()
+      await page.getByText('Skip a single date without changing the rest of the series.').waitFor()
+      await page.locator('.work-row').filter({ hasText: '#81' }).click()
+      await page.getByText('Please include a case across midnight.').waitFor()
+      await button('Review changes').click()
+      await button('Review and submit').click()
+      await page.locator('.rv-draft input').check()
+      await button('Preview saving 1 to GitHub').click()
+      await page.locator('.rv-confirm').getByText(body, { exact: true }).waitFor()
+      await context.app.evaluate(() => {
+        const pr = globalThis.reviewPR
+        pr.pending = {
+          totalCount: 1,
+          nodes: [
+            {
+              id: 'new-pending',
+              state: 'PENDING',
+              body: 'Updated elsewhere.',
+              viewerDidAuthor: true,
+              commit: { oid: pr.headRefOid },
+              comments: {
+                totalCount: 1,
+                nodes: [
+                  {
+                    id: 'prior-1',
+                    path: 'src/route.ts',
+                    body: 'Check the platform.',
+                    line: 40,
+                    startLine: null,
+                    outdated: false,
+                  },
+                ],
+              },
+            },
+          ],
+        }
+      })
+      await button('Save selected comments to GitHub').click()
+      await page.getByText(/pending review changed/).waitFor()
+      await page.locator('.rv-pending').getByText('Updated elsewhere.').waitFor()
+      await page.locator('.rv-draft').getByText(body, { exact: true }).waitFor()
+      assert.deepEqual(await context.app.evaluate(() => globalThis.reviewWrites), [])
+      assert.equal((await page.evaluate(() => JSON.stringify(localStorage))).includes(body), false)
+      await page.getByText(/A pending review appeared/).waitFor()
+      await page.locator('.rv-draft input').check()
+      await button('Preview adding 1 to pending review').click()
+      await button('Add selected comments to pending review').click()
+      await page.getByText('Pending on GitHub (2)').waitFor()
+      await page.getByText('Local drafts (0)').waitFor()
+      const writes = () => context.app.evaluate(() => globalThis.reviewWrites)
+      assert.deepEqual(await writes(), [
+        { pullRequestReviewId: 'new-pending', path: 'src/route.ts', line: 42, side: 'RIGHT', body },
+      ])
+      await button('Preview review').click()
+      const confirmation = page.locator('.rv-confirm')
+      await confirmation.getByText('Check the platform.').waitFor()
+      await confirmation.getByText(body).waitFor()
+      await button('Submit comment review').click()
+      await page.getByText('GitHub confirmed the action.').waitFor()
+      assert.deepEqual((await writes()).slice(1), [
+        { pullRequestReviewId: 'new-pending', event: 'COMMENT' },
+      ])
+    },
+  )
+}

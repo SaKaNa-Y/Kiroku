@@ -7,6 +7,7 @@ import type {
 } from '@kiroku/records/report'
 import type { AccountRequest, AccountResult } from './accounts'
 import type { ChecksInput, ChecksOutput } from './checks'
+import type { ReviewInput, ReviewOutput } from './review'
 import type { WorkInput, WorkOutput } from './github-work'
 import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
@@ -36,6 +37,7 @@ export interface GitHubApi {
   openTokenForm(input: { type: 'classic' | 'fine-grained' }): Promise<Result<null, CommonError>>
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>
+  githubReview(input: ReviewInput): Promise<Result<ReviewOutput, CommonError>>
   githubWork(input: WorkInput): Promise<Result<WorkOutput, CommonError>>
   onGitHubSessionEnded(listener: (version: string) => void): () => void
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
@@ -112,6 +114,7 @@ export const channels = {
   sync: 'kiroku:sync',
   githubAccounts: 'kiroku:github-accounts',
   githubChecks: 'kiroku:github-checks',
+  githubReview: 'kiroku:github-review',
   githubWork: 'kiroku:github-work',
   githubAccessDenied: 'kiroku:github-access-denied',
   githubSessionEnded: 'kiroku:github-session-ended',
@@ -161,6 +164,7 @@ export interface Requests extends ReaderApi {
   sync: DesktopBridge['sync']
   githubAccounts: GitHubApi['githubAccounts']
   githubChecks: GitHubApi['githubChecks']
+  githubReview: GitHubApi['githubReview']
   githubWork: GitHubApi['githubWork']
   openTokenForm: GitHubApi['openTokenForm']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>

@@ -1,0 +1,252 @@
+import * as z from 'zod/mini'
+import type { GitHubSession } from '../github-session'
+import type { Discussion, ReviewFailure, ReviewRemote, ReviewTarget } from '../../shared/review'
+
+export class ReviewError extends Error {
+  constructor(readonly reason: ReviewFailure) {
+    super('Review unavailable.')
+  }
+}
+
+export function checkSession(session: GitHubSession) {
+  if (
+    session.account.state !== 'connected' ||
+    session.signal.aborted ||
+    session.lifetime.aborted ||
+    !session.current()
+  )
+    throw new ReviewError('denied')
+}
+
+const query =
+  'query KirokuReview($owner:String!,$name:String!,$number:Int!,$author:String!,$after:String){' +
+  'viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission ' +
+  'pullRequest(number:$number){ id number state locked viewerDidAuthor baseRefName baseRefOid headRefOid changedFiles ' +
+  'commits(last:50){ nodes { commit { oid messageHeadline } } } ' +
+  'lastReview:reviews(last:1,author:$author,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){ nodes { viewerDidAuthor submittedAt commit { oid } } } ' +
+  'changes:timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,BASE_REF_FORCE_PUSHED_EVENT,HEAD_REF_FORCE_PUSHED_EVENT]){ nodes {' +
+  '...on BaseRefChangedEvent {createdAt} ...on BaseRefForcePushedEvent {createdAt} ...on HeadRefForcePushedEvent {createdAt} } } ' +
+  'pending:reviews(first:2,author:$author,states:[PENDING]) { totalCount nodes { id state body viewerDidAuthor commit { oid } ' +
+  'comments(first:100){ totalCount nodes { id body path line startLine outdated } } } } ' +
+  'reviewThreads(first:20,after:$after){ totalCount pageInfo { hasNextPage endCursor } ' +
+  'nodes { id path line startLine originalLine originalStartLine diffSide isResolved isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve ' +
+  'comments(first:100){ totalCount nodes { id author { login } state body diffHunk } } } } } } }'
+
+const metadata =
+  'query KirokuReviewRevision($owner:String!,$name:String!,$number:Int!){ viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission pullRequest(number:$number){ id number baseRefName baseRefOid headRefOid } } }'
+
+const id = z.string().check(z.regex(/^[\w+/=-]{1,256}$/))
+const oid = z.string().check(z.regex(/^[a-f0-9]{40}$/))
+const line = z.nullable(z.int().check(z.positive()))
+const count = z.int().check(z.nonnegative())
+const text = z.string()
+const flag = z.boolean()
+const commit = z.nullable(z.object({ oid }))
+const author = z.nullable(z.object({ login: text }))
+const connection = <T extends z.ZodMiniType>(node: T) =>
+  z.object({ totalCount: count, nodes: z.array(node) })
+const pending = connection(
+  z.object({
+    id,
+    state: z.literal('PENDING'),
+    body: text,
+    viewerDidAuthor: flag,
+    commit,
+    comments: connection(
+      z.object({ id, body: text, path: text, line, startLine: line, outdated: flag }),
+    ),
+  }),
+)
+const thread = z.object({
+  id,
+  path: text,
+  line,
+  startLine: line,
+  originalLine: line,
+  originalStartLine: line,
+  diffSide: z.enum(['LEFT', 'RIGHT']),
+  isResolved: flag,
+  isOutdated: flag,
+  viewerCanReply: flag,
+  viewerCanResolve: flag,
+  viewerCanUnresolve: flag,
+  comments: connection(
+    z.object({ id, author, state: z.enum(['PENDING', 'SUBMITTED']), body: text, diffHunk: text }),
+  ),
+})
+const pullSchema = z.object({
+  state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+  locked: flag,
+  viewerDidAuthor: flag,
+  changedFiles: count,
+  commits: z.object({
+    nodes: z.array(z.object({ commit: z.object({ oid, messageHeadline: text }) })),
+  }),
+  lastReview: z.object({
+    nodes: z.array(z.object({ viewerDidAuthor: flag, submittedAt: z.nullable(text), commit })),
+  }),
+  changes: z.object({ nodes: z.array(z.object({ createdAt: text })) }),
+  pending,
+  reviewThreads: z.object({
+    totalCount: count,
+    nodes: z.array(thread),
+    pageInfo: z.object({ hasNextPage: flag, endCursor: z.nullable(text) }),
+  }),
+})
+const response = z.object({
+  errors: z.optional(z.array(z.unknown())),
+  data: z.object({
+    viewer: z.object({ databaseId: z.int(), login: text }),
+    repository: z.object({
+      nameWithOwner: text,
+      viewerPermission: z.nullable(z.enum(['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE', 'READ'])),
+      pullRequest: z.looseObject({
+        id,
+        number: count,
+        baseRefName: text,
+        baseRefOid: oid,
+        headRefOid: oid,
+      }),
+    }),
+  }),
+})
+
+async function page(
+  session: GitHubSession,
+  target: ReviewTarget,
+  after: string | null,
+  brief = false,
+) {
+  checkSession(session)
+  const [owner, name] = target.repo.split('/')
+  const result = response.parse(
+    await session.graphql(brief ? metadata : query, {
+      owner,
+      name,
+      number: target.number,
+      ...(!brief && { author: session.account.login, after }),
+    }),
+  )
+  checkSession(session)
+  if (result.errors?.length) throw new ReviewError('unavailable')
+  const { repository, viewer } = result.data
+  const pr = repository.pullRequest
+  if (
+    viewer.databaseId !== session.account.id ||
+    viewer.login.toLowerCase() !== session.account.login.toLowerCase() ||
+    repository.nameWithOwner.toLowerCase() !== target.repo.toLowerCase() ||
+    pr.number !== target.number ||
+    pr.id !== target.id
+  )
+    throw new ReviewError('denied')
+  return { pr, permission: repository.viewerPermission }
+}
+
+export async function checkRevision(
+  session: GitHubSession,
+  target: ReviewTarget,
+  remote: ReviewRemote,
+) {
+  const { pr } = await page(session, target, null, true)
+  if (
+    pr.baseRefOid !== remote.base ||
+    pr.headRefOid !== remote.head ||
+    pr.baseRefName !== remote.baseName
+  )
+    throw new ReviewError('stale')
+}
+
+export interface RemoteRead {
+  remote: ReviewRemote
+  rewritten: boolean
+}
+
+function firstPage(
+  { pr, permission }: Awaited<ReturnType<typeof page>>,
+  data: z.infer<typeof pullSchema>,
+): RemoteRead {
+  const last = data.lastReview.nodes[0]
+  const change = data.changes.nodes[0]
+  const draft = data.pending.nodes[0]
+  if (draft && !draft.viewerDidAuthor) throw new ReviewError('denied')
+  const partial =
+    data.pending.totalCount !== data.pending.nodes.length ||
+    data.pending.totalCount > 1 ||
+    !!(draft && draft.comments.totalCount !== draft.comments.nodes.length)
+  return {
+    rewritten: !!(
+      last &&
+      change &&
+      (!last.submittedAt || !(Date.parse(last.submittedAt) > Date.parse(change.createdAt)))
+    ),
+    remote: {
+      base: pr.baseRefOid,
+      baseName: pr.baseRefName,
+      head: pr.headRefOid,
+      changedFiles: data.changedFiles,
+      mine: data.viewerDidAuthor,
+      open: data.state === 'OPEN',
+      write: permission !== null && !data.locked,
+      last: last?.viewerDidAuthor && last.submittedAt ? (last.commit?.oid ?? null) : null,
+      commits: data.commits.nodes.map((row) => row.commit),
+      pending: draft
+        ? {
+            id: draft.id,
+            body: draft.body,
+            head: draft.commit?.oid ?? null,
+            comments: draft.comments.nodes,
+          }
+        : null,
+      threads: [],
+      partial,
+    },
+  }
+}
+
+export async function readRemote(
+  session: GitHubSession,
+  target: ReviewTarget,
+): Promise<RemoteRead> {
+  let cursor: string | null = null
+  const seen = new Set<string>()
+  let read: RemoteRead | undefined
+  const threads: Discussion[] = []
+  let partialThreads = false
+  let count: number | undefined
+  for (let i = 0; i < 25; i++) {
+    const result = await page(session, target, cursor)
+    const data = pullSchema.parse(result.pr)
+    const current = firstPage(result, data)
+    if (!read) read = current
+    else if (JSON.stringify(read) !== JSON.stringify(current)) throw new ReviewError('stale')
+    const { nodes, pageInfo, totalCount } = data.reviewThreads
+    if (count !== undefined && count !== totalCount) throw new ReviewError('stale')
+    count = totalCount
+    for (const row of nodes) {
+      if (seen.has(row.id)) throw new ReviewError('stale')
+      seen.add(row.id)
+      const { comments, ...details } = row
+      const published = comments.nodes.filter((comment) => comment.state === 'SUBMITTED')
+      if (comments.totalCount !== comments.nodes.length || comments.totalCount === 0)
+        partialThreads = true
+      if (published.length) {
+        threads.push({
+          ...details,
+          excerpt: published[0].diffHunk,
+          comments: published.map((c) => ({
+            id: c.id,
+            body: c.body,
+            author: c.author?.login ?? '—',
+          })),
+        })
+      }
+    }
+    if (!pageInfo.hasNextPage || !pageInfo.endCursor || pageInfo.endCursor === cursor || i === 24) {
+      read.remote.partial ||= partialThreads || seen.size !== totalCount || pageInfo.hasNextPage
+      read.remote.threads = threads
+      return read
+    }
+    cursor = pageInfo.endCursor
+  }
+  throw new ReviewError('unavailable')
+}

@@ -3,6 +3,8 @@ import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
 import { denyChecks, runChecks } from './checks'
+import { runReview } from './review'
+import { reviewInput } from '../shared/review'
 import { checksInput } from '../shared/checks'
 import { workInput } from '../shared/github-work'
 import { targetResolver, targetUrl } from '@kiroku/github-sync'
@@ -172,6 +174,16 @@ export function registerImports(
     const active = await session(frame, version, gesture)
     if (!active) return fail('ACCESS_DENIED')
     const data = await runChecks(active, request, openExternal)
+    return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+  })
+  handle('githubReview', reviewInput, async ({ version, request }, frame) => {
+    const active = await session(
+      frame,
+      version,
+      ['preview', 'confirm', 'checked'].includes(request.kind),
+    )
+    if (!active) return fail('ACCESS_DENIED')
+    const data = await runReview(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubWork', workInput, async ({ version, request }, frame) => {

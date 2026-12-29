@@ -19,6 +19,7 @@
     "@fontsource-variable/geist": "catalog:frontend",
     "@tanstack/react-query": "catalog:frontend",
     "chokidar": "catalog:desktop",
+    "diff": "catalog:frontend",
     "i18next": "catalog:frontend",
     "mdast-util-to-string": "catalog:records",
     "react": "catalog:frontend",

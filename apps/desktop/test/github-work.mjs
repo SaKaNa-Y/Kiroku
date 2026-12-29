@@ -809,3 +809,22 @@ export function registerWork(fixture) {
     },
   )
 }
+
+// Exercise the main-process boundary without opening the user's keychain.
+// Each isolated app process resolves only the opaque values it created.
+export function fakeStorage(app) {
+  return app.evaluate(({ safeStorage }) => {
+    const values = new Map()
+    safeStorage.isAsyncEncryptionAvailable = async () => true
+    safeStorage.encryptStringAsync = async (value) => {
+      const id = 'fixture-' + values.size
+      values.set(id, value)
+      return Buffer.from(id)
+    }
+    safeStorage.decryptStringAsync = async (value) => {
+      const result = values.get(value.toString())
+      if (result === undefined) throw new Error('Unknown fixture')
+      return { result, shouldReEncrypt: false }
+    }
+  })
+}
