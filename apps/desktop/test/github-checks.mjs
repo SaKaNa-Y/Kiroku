@@ -73,7 +73,12 @@ export async function prepareChecks(context) {
         if (globalThis.tailOnly)
           return new Response(
             [
-              ...Array.from({ length: 31 }, (_, i) => 'Step ' + (i + 1)),
+              ...Array.from({ length: 31 }, (_, i) => {
+                if (globalThis.tailOnly === 'long' && i >= 22) return 'a'.repeat(12000)
+                if (i === 20) return '##[group]Prepare'
+                if (i === 24) return '##[endgroup]'
+                return 'Step ' + (i + 1)
+              }),
               'Process completed with exit code 1.',
             ].join('\n'),
           )
@@ -175,6 +180,41 @@ export async function prepareChecks(context) {
 }
 
 export function registerChecks(fixture) {
+  test('keeps the exit line when ten log lines exceed the byte budget', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    await context.app.evaluate(() => {
+      globalThis.tailOnly = 'long'
+    })
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Checks and logs').click()
+    await button('Jobs and steps').click()
+    await button('View log').click()
+    await page.getByText('End of step confirmed', { exact: true }).waitFor()
+    const lines = page.locator('.ci-log [data-line]')
+    const visible = () => lines.evaluateAll((rows) => rows.map((row) => Number(row.dataset.line)))
+    const exit = page.locator('.ci-log [data-line="32"]')
+    await exit.waitFor()
+    const tail = await visible()
+    assert.equal(tail[0], 24)
+    await button('Browse full step').click()
+    await button('Return to excerpt').click()
+    await exit.waitFor()
+    assert.deepEqual(await visible(), tail)
+    await button('Show earlier lines · 23 above').click()
+    await exit.waitFor({ state: 'detached' })
+    const earlier = await visible()
+    assert.ok(earlier.includes(23))
+    assert.equal(await page.getByText(/Showing the end of the step/).count(), 0)
+    await button('Browse full step').click()
+    await exit.waitFor()
+    await button('Return to excerpt').click()
+    await exit.waitFor({ state: 'detached' })
+    assert.deepEqual(await visible(), earlier)
+    await button('Return to selected line 32').click()
+    await exit.waitFor()
+  })
+
   test('keeps the final exit code while expanding and returning from the full step', async (t) => {
     const context = await fixture(t)
     const page = await prepareChecks(context)
@@ -199,7 +239,14 @@ export function registerChecks(fixture) {
     await button('Return to excerpt').click()
     await page.locator('.ci-log [data-line="1"]').waitFor({ state: 'detached' })
     assert.deepEqual(await visible(), tail(20))
-    await page.locator('.ci-log').getByText('Process completed with exit code 1.').waitFor()
+    const exit = page.locator('.ci-log').getByText('Process completed with exit code 1.')
+    await exit.waitFor()
+    const atEnd = page.getByText(/Showing the end of the step/)
+    await atEnd.waitFor()
+    await button('Group · Prepare').click()
+    await exit.waitFor({ state: 'hidden' })
+    assert.deepEqual(await visible(), [21, 22, 23, 24, 25])
+    assert.equal(await atEnd.count(), 0)
   })
 
   test(

@@ -75,6 +75,7 @@ export function LogReader({
   const scroll = useRef<number | undefined>(undefined)
   const displayed = useRef({ first: 0, focus: 0 })
   const focusRow = useRef(1)
+  const excerptPage = useRef<{ page?: Page; top: number } | undefined>(undefined)
 
   const perform = useCallback(
     async (request: Request) => {
@@ -98,6 +99,7 @@ export function LogReader({
             setExpanded({})
             setIndex(false)
             setFull(false)
+            excerptPage.current = undefined
             setPending(undefined)
             setQueryReset()
           }
@@ -165,9 +167,12 @@ export function LogReader({
   const inGroup = !full && excerpt.mode === 'group' && !!group
   const range = data ? focusedRange(data, selected, excerpt, full, tail) : { start: 1, end: 0 }
   const first = data?.first ?? 1
+  // The size cap may split even a ten-line excerpt. Prefer the exit line
+  // unless the reader explicitly pages away or chooses an earlier group.
+  const center = tail && !inGroup ? range.end : selected
   const { start, count, focus } = pageRange(
     range,
-    selected,
+    center,
     first,
     page,
     rows.length > 0 && (line !== undefined || !!page),
@@ -229,6 +234,7 @@ export function LogReader({
         setLookback(n)
         return
       }
+      excerptPage.current = undefined
       setBack({ line: selected, tail })
       setLine(returnToTail ? undefined : n)
       anchor.current = null
@@ -651,25 +657,29 @@ export function LogReader({
                 <button
                   onClick={() => {
                     if (!tail) setLine(selected)
-                    setPage(undefined)
+                    const previous = full ? excerptPage.current : undefined
+                    excerptPage.current = full
+                      ? undefined
+                      : { page, top: viewport.current?.scrollTop ?? 0 }
+                    setPage(previous?.page)
                     setFull(!full)
                     anchor.current = null
-                    scroll.current = undefined
+                    scroll.current = previous?.top
                   }}
                 >
                   {full ? t('ciReader.excerpt') : t('ciReader.full')}
                 </button>
               </div>
-              {tail && !full && <p>{t('ciReader.tail')}</p>}
+              {tail && !full && !inGroup && last === data.lines && <p>{t('ciReader.tail')}</p>}
               {!ended && !data.errors.length && <p>{t('ciReader.noErrorYet')}</p>}
-              {page && (selected < actualStart || selected > last) && (
+              {page && (center < actualStart || center > last) && (
                 <button
                   onClick={() => {
-                    if (selected < first) setLookback(selected)
+                    if (center < first) setLookback(center)
                     else setPage(undefined)
                   }}
                 >
-                  {t('ciReader.center', { line: selected })}
+                  {t('ciReader.center', { line: center })}
                 </button>
               )}
               {actualStart > earliest && (
@@ -700,7 +710,7 @@ export function LogReader({
                   <div
                     key={row.number}
                     data-line={row.number}
-                    data-focus={row.number === selected}
+                    data-focus={row.number === center}
                     data-error={data.errors.some((item) => item.start === row.number)}
                   >
                     <span>{row.number}</span>
