@@ -142,12 +142,10 @@ function providerAddress(value: unknown) {
     )
       return
     if (url.hash && !/^#[\w.-]+$/.test(url.hash)) return
-    for (const key of url.searchParams.keys()) {
-      if (
-        /(?:token|key|sig|signature|secret|password|authorization|credential)$/i.test(
-          key.replace(/[-_]/g, ''),
-        )
-      )
+    // Provider URLs may carry credentials under arbitrary parameter names.
+    // Preserve only numeric selectors, never a signed query or an auth token.
+    for (const [key, selector] of url.searchParams) {
+      if (!/^(?:job|run|build|attempt|id|page|step)$/i.test(key) || !/^\d{1,20}$/.test(selector))
         return
     }
     return { host: url.host, url: url.href }
@@ -259,6 +257,9 @@ async function query(session: GitHubSession, target: Target, document: string, v
   const repository = fields(data.repository)
   const errors = Array.isArray(result.errors) ? result.errors : []
   checkAccess(result, target)
+  if (!session.current() || fields(data.viewer).databaseId !== session.account.id)
+    throw new GitHubFailure(401)
+  if (!sameRepo(repository.nameWithOwner, target)) throw new GitHubFailure(403)
   if (
     (result.errors !== undefined && !Array.isArray(result.errors)) ||
     errors.some((item) => {
@@ -267,12 +268,6 @@ async function query(session: GitHubSession, target: Target, document: string, v
     })
   )
     throw new GitHubFailure(502)
-  if (
-    !session.current() ||
-    fields(data.viewer).databaseId !== session.account.id ||
-    !sameRepo(repository.nameWithOwner, target)
-  )
-    throw new GitHubFailure(403)
   return { repository, partial: errors.length > 0 }
 }
 

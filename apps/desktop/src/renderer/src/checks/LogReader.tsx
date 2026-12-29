@@ -163,7 +163,13 @@ export function LogReader({
   const inGroup = !full && excerpt.mode === 'group' && !!group
   const range = data ? focusedRange(data, selected, excerpt, full, tail) : { start: 1, end: 0 }
   const first = data?.first ?? 1
-  const { start, count, focus } = pageRange(range, selected, first, page)
+  const { start, count, focus } = pageRange(
+    range,
+    selected,
+    first,
+    page,
+    rows.length > 0 && (line !== undefined || !!page),
+  )
 
   useEffect(() => {
     if (!count || !visible) return

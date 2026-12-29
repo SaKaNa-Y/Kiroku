@@ -170,3 +170,13 @@ it('anchors extensions at the adjacent line when ten long rows cannot fit in one
   expect(down).toEqual({ start: 45, count: 21, focus: 56 })
   expect(up).toEqual({ start: 35, count: 21, focus: 44 })
 })
+
+it('keeps an evicted selection visible in a full step or group while the memory window advances', () => {
+  const step = { start: 1, end: 620 }
+  expect(pageRange(step, 50, 109, undefined, true)).toEqual({ start: 50, count: 0, focus: 50 })
+  expect(pageRange(step, 50, 109, { direction: 'later', line: 120 }, true)).toMatchObject({
+    start: 120,
+    focus: 120,
+  })
+  expect(pageRange(step, 50, 109)).toMatchObject({ start: 109, focus: 109 })
+})

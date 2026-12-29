@@ -26,9 +26,13 @@ export function checkAccess(
   let denied = false
   for (const entry of errors) {
     const { path, type, extensions } = fields(entry)
-    if (!Array.isArray(path) || path[0] !== 'repository') continue
     const code = String(type ?? fields(extensions).code)
     if (!['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES'].includes(code)) continue
+    if (!Array.isArray(path) || !path.length) {
+      if (code !== 'NOT_FOUND') denied = true
+      continue
+    }
+    if (path[0] !== 'repository') continue
     if (path.length === 1) throw new AccessDenied({ repo })
     if (
       path.length === 2 &&

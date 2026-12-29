@@ -575,6 +575,9 @@ it('exposes the canonical HTTPS provider address as text only for external check
     'https://outside.example/\u202e',
     'https://example.com?sig=private',
     'https://example.com?apiKey=private',
+    'https://example.com?auth=Bearer%20example',
+    'https://example.com?jwt=example',
+    'https://example.com?access_token%5B%5D=example',
     'https://example.com?accessToken=private',
     'https://example.com#access_token=private',
   ]) {
@@ -692,4 +695,94 @@ it('does not authorize a run from a payload with an unscoped failure', async () 
   expect(await list()).toEqual({ kind: 'error', reason: 'unavailable' })
   expect(await jobs()).toMatchObject({ kind: 'error' })
   expect(read).not.toHaveBeenCalled()
+})
+
+it('hides existing steps when a new response cannot scope a permission failure', async () => {
+  const { session, graphql, list, jobs, pullRequest, call, envelope } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  graphql.mockResolvedValueOnce({
+    ...envelope({ pullRequest }),
+    errors: [{ extensions: { code: 'FORBIDDEN' } }],
+  })
+  expect(await list()).toMatchObject({ reason: 'account' })
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+    kind: 'error',
+  })
+  expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+})
+
+it.each([428, 429])(
+  'a denied job in run 428 cannot retire other tabs during a refresh of run %s',
+  async (id) => {
+    const { list, jobs, read, call, check, contexts } = await fixture()
+    const otherRun = {
+      ...check,
+      id: 'other',
+      detailsUrl: 'https://github.com/demo/transit/actions/runs/429/job/903',
+      checkSuite: {
+        ...check.checkSuite,
+        workflowRun: {
+          ...check.checkSuite.workflowRun,
+          resourcePath: '/demo/transit/actions/runs/429',
+        },
+      },
+    }
+    contexts.nodes.push(otherRun)
+    await list()
+    await jobs()
+    const original = read.getMockImplementation()!
+    let finish!: (value: unknown) => void
+    let signal!: () => void
+    const entered = new Promise<void>((resolve) => {
+      signal = resolve
+    })
+    const late = new Promise<unknown>((resolve) => {
+      finish = resolve
+    })
+    read.mockImplementation(async (path) => {
+      if (path.endsWith('/jobs/902')) throw new GitHubFailure(403)
+      if (path.includes('/jobs?')) {
+        signal()
+        return late
+      }
+      return { ...((await original(path.replace('/429/', '/428/'))) as object), id }
+    })
+    const refreshed = call({ ...run, kind: 'attempt', run: id })
+    await entered
+    const refused = await call({ ...open, step: 1 })
+    expect(refused).toMatchObject({ revokedJob: 902 })
+    finish({
+      total_count: 1,
+      jobs: [
+        {
+          ...job,
+          id: id === 429 ? 903 : 902,
+          run_id: id,
+          run_url: job.run_url.replace('/428', '/' + id),
+        },
+      ],
+    })
+    expect(await refreshed).toMatchObject(
+      id === 429 ? { kind: 'attempt', jobs: [{ id: 903 }] } : { kind: 'done' },
+    )
+  },
+)
+
+it('rejects a changed viewer before processing any unrelated GraphQL errors', async () => {
+  const { list, jobs, call, graphql, session, pullRequest } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  graphql.mockResolvedValueOnce({
+    data: { viewer: { databaseId: 99 }, repository: { nameWithOwner: repo, pullRequest } },
+    errors: [{ message: 'Operation failed' }],
+  })
+  expect(await list()).toMatchObject({ reason: 'account' })
+  expect(verifiedRun(session, reader, 428, 2)).toBeUndefined()
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+    kind: 'error',
+  })
 })

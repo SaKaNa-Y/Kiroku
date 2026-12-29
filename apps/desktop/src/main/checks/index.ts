@@ -59,7 +59,7 @@ class Reader {
   readonly attempts = new Map<string, Attempt>()
   readonly views = new Map<string, OpenStep>()
   readonly pending = new Map<string, { run: RunRef; job: number }>()
-  jobEpoch = 0
+  readonly loading = new Map<string, object>()
   generation = 0
   constructor(target: Target) {
     this.target = target
@@ -127,7 +127,7 @@ class Scope {
     const key = run.id + '/' + run.attempt
     const closes = []
     for (const reader of this.readers.values()) {
-      reader.jobEpoch++
+      reader.loading.delete(key)
       const snapshot = reader.attempts.get(key)
       if (snapshot) {
         const jobs = snapshot.jobs.filter((item) => item.id !== job)
@@ -146,7 +146,7 @@ class Scope {
     const closes = []
     for (const reader of this.readers.values()) {
       if (!selected) {
-        reader.jobEpoch++
+        reader.loading.delete(run.id + '/' + run.attempt)
         reader.attempts.delete(run.id + '/' + run.attempt)
         for (const [view, entry] of reader.pending)
           if (entry.run.id === run.id && entry.run.attempt === run.attempt)
@@ -290,15 +290,23 @@ async function dispatch(
     }
     case 'attempt': {
       const run = reader.run(request.run, request.attempt)
-      const epoch = reader.jobEpoch
-      const data = await attempt(session, target, run).catch(async (error) => {
+      const key = run.id + '/' + run.attempt
+      const ticket = {}
+      reader.loading.set(key, ticket)
+      try {
+        const data = await attempt(session, target, run)
+        // A superseded read establishes nothing about the other jobs'
+        // permissions. Leave their open tabs and positions alone.
+        if (reader.loading.get(key) !== ticket) return { kind: 'done' }
+        reader.attempts.set(key, data)
+        if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
+        return data
+      } catch (error) {
         if (accessChanged(error)) await scope.revoke(run)
         throw error
-      })
-      if (epoch !== reader.jobEpoch) throw new GitHubFailure(409)
-      reader.attempts.set(run.id + '/' + run.attempt, data)
-      if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
-      return data
+      } finally {
+        if (reader.loading.get(key) === ticket) reader.loading.delete(key)
+      }
     }
     case 'browser':
     case 'source': {

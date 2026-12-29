@@ -72,7 +72,17 @@ export function extendAt(edge: number, side: 'earlier' | 'later'): Page {
 // The excerpt describes what is open. Only page through the part that
 // fits in one reply. Anchor subsequent pages at the last visible edge
 // so that a shorter byte-limited page cannot skip a line.
-export function pageRange(range: Block, selected: number, first: number, page?: Page) {
+export function pageRange(
+  range: Block,
+  selected: number,
+  first: number,
+  page?: Page,
+  keepSelection = false,
+) {
+  // The rolling buffer can move while a long group or full step is open.
+  // Keep the passage already displayed until the reader chooses to continue.
+  const requested = page?.line ?? selected
+  if (keepSelection && requested < first) return { start: requested, focus: requested, count: 0 }
   const lower = Math.max(first, range.start)
   const upper = range.end
   if (lower > upper) return { start: lower, count: 0, focus: lower }
