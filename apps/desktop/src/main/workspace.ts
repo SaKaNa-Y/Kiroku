@@ -420,7 +420,7 @@ export class Workspace {
             }))
           }
           const citations = file.citations
-          const outline = projectOutline(record)
+          const outline = projectOutline(record, active.view.recordLinks)
           const reading = projectReading(record, citations)
           const duplicate = summary(record).duplicateUuid
           const duplicates = duplicate

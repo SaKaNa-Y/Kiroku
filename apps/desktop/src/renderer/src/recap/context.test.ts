@@ -85,6 +85,7 @@ it('groups each delivery ahead of a wait and preserves only unambiguous record c
           repo: item.repo,
           pull: true,
           target: 4,
+          url: 'https://github.com/sample/route/pull/4',
           roles: [
             { role: 'wait', line: 1 },
             { role, line: 2 },

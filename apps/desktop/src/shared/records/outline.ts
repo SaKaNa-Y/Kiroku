@@ -1,5 +1,5 @@
 import type { Field, RecordFacts } from '@kiroku/records'
-import type { EvidenceCitation, Reading } from '../bridge'
+import type { EvidenceCitation, Reading, RecordLink } from '../bridge'
 
 type Purpose =
   | 'background'
@@ -20,7 +20,17 @@ function label(field?: Field) {
 }
 
 // Use parsed ownership, never a filename or a phrase in the surrounding prose.
-export function projectOutline(record: RecordFacts) {
+export function projectOutline(record: RecordFacts, links: RecordLink[] = []) {
+  // Keep the author's URL for the browser. Use the same canonical destination
+  // as the recap for the app button, only on the delivery's actual target.
+  const destinations = new Map<number, string>()
+  for (const link of links) {
+    if (link.recordRef !== record.recordRef) continue
+    for (const { role, line } of link.roles) if (role !== 'wait') destinations.set(line, link.url)
+  }
+  const targets = new Map(
+    record.deliveries.map(({ at, target }) => [target?.at.start, destinations.get(at.line)]),
+  )
   const purposes: Record<number, Purpose> = {}
   const owners: Record<number, number> = {}
   const localTargets = record.deliveries.flatMap(({ at, target }) =>
@@ -89,9 +99,13 @@ export function projectOutline(record: RecordFacts) {
     headings: record.headings
       .filter((h) => h.depth <= 2)
       .map(({ text, at }) => ({ title: text, ...at })),
-    connections: record.links.filter((link) =>
-      /^https:\/\/github\.com\/[^/]+\/[^/]+\/(issues|pull|commit)\//i.test(link.url),
-    ),
+    connections: record.links
+      .filter(
+        (link) =>
+          targets.get(link.at.start) ||
+          /^https:\/\/github\.com\/[^/]+\/[^/]+\/(issues|pull|commit)\//i.test(link.url),
+      )
+      .map((link) => ({ ...link, target: targets.get(link.at.start) })),
   }
 }
 

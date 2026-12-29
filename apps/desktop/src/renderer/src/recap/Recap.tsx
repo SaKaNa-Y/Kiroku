@@ -113,11 +113,27 @@ function Record({
           )}
           {source.detail.reading.nextActions.map((a) => {
             const required = dependencies(view.recordLinks ?? [], link, a.line)
-            if (!full && !required.length) return null
+            const unresolved = view.unresolvedTargets?.find(
+              (row) => row.recordRef === recordRef && row.line === a.line,
+            )
+            if (!full && !required.length && !unresolved) return null
             return (
               <div className="recap-step" key={a.line}>
                 <strong>{a.when === 'after-merge' ? t('waitingFor') : t('actions')}</strong>{' '}
                 {a.text} <Source {...source} line={a.line} />
+                {unresolved && (
+                  <div>
+                    <small>
+                      {
+                        {
+                          'missing-fix': t('recap.noFix'),
+                          'ambiguous-fixes': t('recap.unclearFix'),
+                          'unavailable-target': t('recap.missingTarget'),
+                        }[unresolved.reason]
+                      }
+                    </small>
+                  </div>
+                )}
                 {required.map((ref) => {
                   const current =
                     ref.repo.toLowerCase() === item.repo.toLowerCase() && ref.target === item.number
