@@ -95,6 +95,7 @@ test('requests three open role lists without conversation text and preserves ind
     ],
   )
   assert.deepEqual(result.pages[0].items[0].pull, {
+    head: oid,
     draft: true,
     queued: false,
     review: 'NONE',
@@ -283,4 +284,25 @@ test('marks a role over the search cap incomplete and recognizes throttled HTTP 
   )
   assert.deepEqual(await read(), { kind: 'error', reason: 'limited' })
   assert.equal(deadlines.length, 1)
+})
+
+test('revalidates a destination by ID without carrying a private title or URL across launches', async () => {
+  const { read, calls } = setup({ node: thread })
+  const result = await read({ kind: 'resume', id: thread.id })
+  assert.equal(result.kind, 'thread')
+  assert.equal(result.item.pull?.head, oid)
+  const options = calls[0][2]
+  assert.ok(options)
+  assert.deepEqual((options.body as { variables: unknown }).variables, { id: thread.id })
+  assert.equal((await read({ kind: 'resume', id: 'another' })).kind, 'error')
+  assert.deepEqual(await read({ kind: 'resume', id: '"not-a-node"' }), {
+    kind: 'error',
+    reason: 'invalid',
+  })
+  assert.equal(calls.length, 2)
+  const denied = setup({ node: null }, [{ path: ['node'], message: 'secret' }])
+  assert.deepEqual(await denied.read({ kind: 'resume', id: thread.id }), {
+    kind: 'error',
+    reason: 'inaccessible',
+  })
 })

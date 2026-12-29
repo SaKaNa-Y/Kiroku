@@ -22,6 +22,11 @@ function fields(detail = '') {
     ... on PullRequest { ${common} pullState: state ${pull} ${detail} }`
 }
 
+const detail = `bodyText comments(last: 10) {
+  nodes { author { login } createdAt bodyText }
+  pageInfo { hasPreviousPage }
+}`
+
 function thread(target: string) {
   const short = /^([\w-]+)\/([\w.-]+)#([1-9]\d*)$/.exec(target)
   const ref = resolve(
@@ -29,10 +34,6 @@ function thread(target: string) {
   )
   if (!ref) return
   const { owner, name } = ref.repo
-  const detail = `bodyText comments(last: 10) {
-    nodes { author { login } createdAt bodyText }
-    pageInfo { hasPreviousPage }
-  }`
   return {
     kind: 'thread' as const,
     ref,
@@ -52,6 +53,20 @@ function thread(target: string) {
 // Only fixed searches cross the provider boundary. A cursor never becomes query text.
 export function workQuery(input: WorkRequest) {
   if (input.kind === 'read') return thread(input.target.trim())
+  if (input.kind === 'resume') {
+    if (!/^[\w+/=-]{1,256}$/.test(input.id)) return
+    return {
+      kind: 'thread' as const,
+      id: input.id,
+      body: {
+        query: `query ResumeThread($id: ID!) {
+          ${account}
+          node(id: $id) { ${fields(detail)} }
+        }`,
+        variables: { id: input.id },
+      },
+    }
+  }
   const more = input.kind === 'more'
   if (more && (!roles.includes(input.role) || !input.cursor || input.cursor.length > 1024)) return
   const selected = more ? [input.role] : roles

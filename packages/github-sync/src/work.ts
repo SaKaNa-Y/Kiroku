@@ -22,17 +22,11 @@ function known<const T extends string>(value: unknown, options: T[]): T | 'UNKNO
   return options.find((option) => option === value) ?? 'UNKNOWN'
 }
 
-function checks(node: Record<string, unknown>): PullFacts['checks'] {
+function checks(node: Record<string, unknown>, oid: string | null): PullFacts['checks'] {
   const nodes = object(node.commits) && node.commits.nodes
   const last = Array.isArray(nodes) && nodes.length === 1 && nodes[0]
   const head = object(last) && last.commit
-  if (
-    !object(head) ||
-    typeof node.headRefOid !== 'string' ||
-    !/^[0-9a-f]{40}$/i.test(node.headRefOid) ||
-    head.oid !== node.headRefOid
-  )
-    return 'UNKNOWN'
+  if (!object(head) || !oid || head.oid !== oid) return 'UNKNOWN'
   const rollup = head.statusCheckRollup
   if (rollup === null) return 'NONE'
   return known(object(rollup) && rollup.state, [
@@ -46,7 +40,12 @@ function checks(node: Record<string, unknown>): PullFacts['checks'] {
 
 function facts(node: Record<string, unknown>, role: unknown): PullFacts {
   const count = object(node.reviewRequests) && node.reviewRequests.totalCount
+  const head =
+    typeof node.headRefOid === 'string' && /^[0-9a-f]{40}$/i.test(node.headRefOid)
+      ? node.headRefOid
+      : null
   return {
+    head,
     draft: typeof node.isDraft === 'boolean' ? node.isDraft : null,
     queued: typeof node.isInMergeQueue === 'boolean' ? node.isInMergeQueue : null,
     review:
@@ -71,7 +70,7 @@ function facts(node: Record<string, unknown>, role: unknown): PullFacts {
         : role === 'READ' || role === 'TRIAGE'
           ? 'read'
           : 'unknown',
-    checks: checks(node),
+    checks: checks(node, head),
   }
 }
 
@@ -137,24 +136,29 @@ function thread(
   query: Extract<Query, { kind: 'thread' }>,
   errors: ErrorPath[],
 ): WorkResult {
-  if (errors.some((path) => path[1] !== 'issueOrPullRequest' || path.length < 3))
+  const resume = 'id' in query
+  const offset = resume ? 1 : 2
+  if (errors.some((path) => path.length <= offset || (!resume && path[1] !== 'issueOrPullRequest')))
     return inaccessible
+  const source = resume ? data.node : object(data.repository) && data.repository.issueOrPullRequest
   const node = readableNode(
-    object(data.repository) && data.repository.issueOrPullRequest,
-    errors.map((path) => path.slice(2)),
+    source,
+    errors.map((path) => path.slice(offset)),
   )
   if (data.repository === null || node === null) return inaccessible
   const value = item(node)
-  const { ref, either } = query
-  if (
-    !value ||
-    !object(node) ||
-    value.repo.toLowerCase() !== ref.repo.owner + '/' + ref.repo.name ||
-    value.number !== Number(ref.number) ||
-    (!either && targetUrl(ref) !== value.url.toLowerCase()) ||
-    typeof node.bodyText !== 'string'
-  )
-    return unavailable
+  if (!value || !object(node) || typeof node.bodyText !== 'string') return unavailable
+  if (resume) {
+    if (value.id !== query.id) return unavailable
+  } else {
+    const { ref, either } = query
+    if (
+      value.repo.toLowerCase() !== ref.repo.owner + '/' + ref.repo.name ||
+      value.number !== Number(ref.number) ||
+      (!either && targetUrl(ref) !== value.url.toLowerCase())
+    )
+      return unavailable
+  }
   const connection = node.comments
   const comments: WorkComment[] = []
   let partial = true
@@ -304,8 +308,9 @@ export async function readGitHubWork(
     const failed: ErrorPath[] = []
     for (const e of errors) {
       if (!object(e) || !Array.isArray(e.path)) return unavailable
-      if (query.kind === 'overview' ? !query.roles.includes(e.path[0]) : e.path[0] !== 'repository')
-        return unavailable
+      const roots =
+        query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
+      if (!roots.includes(e.path[0])) return unavailable
       failed.push(e.path)
     }
     return query.kind === 'thread' ? thread(data, query, failed) : overview(data, query, failed)

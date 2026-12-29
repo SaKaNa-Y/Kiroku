@@ -5,8 +5,10 @@ export type WorkRequest =
   | { kind: 'overview' }
   | { kind: 'more'; role: WorkRole; cursor: string }
   | { kind: 'read'; target: string }
+  | { kind: 'resume'; id: string }
 
 export interface PullFacts {
+  head: string | null
   draft: boolean | null
   queued: boolean | null
   review: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | 'NONE' | 'UNKNOWN'
