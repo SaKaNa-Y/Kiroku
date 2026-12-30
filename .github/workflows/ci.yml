@@ -33,22 +33,8 @@ jobs:
         id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # Missing history or an unknown path must still run the desktop checks.
-          macos=true
-          if git diff --quiet --no-renames "$BASE" HEAD -- . \
-            ':(exclude)README.md' ':(exclude)GLOSSARY.md' ':(exclude)LICENSE' \
-            ':(exclude)AGENTS.md' ':(exclude).vscode' ':(exclude).githooks' \
-            ':(exclude)packages/github-sync/test' ':(exclude)apps/desktop/test/profile.test.mjs' \
-            ':(exclude)apps/desktop/src/main/'{diagnostics,layout,preferences,profile,records}.test.ts \
-            ':(exclude,glob)apps/desktop/src/renderer/**/*.test.ts' \
-            ':(exclude,glob)apps/desktop/src/renderer/**/*.test.tsx' \
-            ':(exclude,glob)apps/desktop/src/preload/**/*.test.ts' \
-            ':(exclude,glob)apps/desktop/src/shared/**/*.test.ts'
-          then
-            macos=false
-          fi
-          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+        run: node .github/scripts/desktop-scope.mjs >> "$GITHUB_OUTPUT"
+      - run: node --test .github/scripts/*.test.mjs
       - run: pnpm skills:install
         env:
           SKILLS_NO_TELEMETRY: '1'
