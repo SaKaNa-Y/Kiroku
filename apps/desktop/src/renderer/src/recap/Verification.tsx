@@ -1,5 +1,5 @@
 import type { WorkItem } from '@kiroku/github-sync/work'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ComparisonRead, useComparisons } from '../Comparison'
 import { Source, type SourceProps } from './Source'
@@ -18,6 +18,7 @@ export function Verification({
   const { t } = useTranslation()
   const [mode, setMode] = useState<'cases' | 'pending' | 'history'>('cases')
   const { reading, observe } = useComparisons(source.detail)
+  const pendingFilter = useRef<HTMLButtonElement>(null)
   const rows = verification(reading, item)
   const [selected, setSelected] = useState<string>()
   const head = headId(item)
@@ -53,7 +54,7 @@ export function Verification({
   const citations = (ids?: string[]) => (
     <ComparisonRead.Provider value={observe}>
       {ids?.map((citation) => (
-        <Source key={citation} {...source} citation={citation} />
+        <Source key={citation} {...source} citation={citation} fallbackFocus={pendingFilter} />
       ))}
     </ComparisonRead.Provider>
   )
@@ -68,6 +69,7 @@ export function Verification({
               {t('recap.byCase')}
             </button>
             <button
+              ref={pendingFilter}
               aria-pressed={mode === 'pending'}
               onClick={() => setMode(mode === 'pending' ? 'cases' : 'pending')}
             >

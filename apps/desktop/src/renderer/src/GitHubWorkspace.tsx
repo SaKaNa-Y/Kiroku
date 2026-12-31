@@ -1,6 +1,7 @@
 import type { CollectionView } from '../../shared/bridge'
 import type { Level } from './recap/context'
 import { Recap } from './recap/Recap'
+import { ReplyAnchor } from './recap/Source'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -288,6 +289,7 @@ function Overview({ session }: { session: Session }) {
 function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
   const [selected, selectReply] = useState<{ id: string; level?: Level }>()
   const reply = selected?.id
+  const anchor = useRef<HTMLButtonElement>(null)
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
   const { thread } = session
@@ -367,6 +369,7 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
                 <p>{comment.body}</p>
                 {linked && comment.id && (
                   <button
+                    ref={reply === comment.id ? anchor : undefined}
                     className="recap-anchor"
                     aria-pressed={reply === comment.id}
                     onClick={() =>
@@ -379,18 +382,20 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
                   </button>
                 )}
                 {linked && collection && comment.id && reply === comment.id && (
-                  <Recap
-                    key={comment.id}
-                    reply={comment.id}
-                    item={item}
-                    view={collection}
-                    choice={selected?.level}
-                    chooseLevel={(level) =>
-                      selectReply((current) =>
-                        current?.id === comment.id && current ? { ...current, level } : current,
-                      )
-                    }
-                  />
+                  <ReplyAnchor.Provider value={anchor}>
+                    <Recap
+                      key={comment.id}
+                      reply={comment.id}
+                      item={item}
+                      view={collection}
+                      choice={selected?.level}
+                      chooseLevel={(level) =>
+                        selectReply((current) =>
+                          current?.id === comment.id && current ? { ...current, level } : current,
+                        )
+                      }
+                    />
+                  </ReplyAnchor.Provider>
                 )}
               </section>
             ))}
