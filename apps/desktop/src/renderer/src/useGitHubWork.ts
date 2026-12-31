@@ -1,3 +1,4 @@
+import type { RelatedControl } from './related'
 import { arrive, initialVisits, type Move } from './related/visits'
 import type { ChecksOverview } from '../../shared/checks'
 import type { WorkScope } from '../../shared/bridge'
@@ -47,9 +48,13 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   )
   const [open, setOpen] = useState(!!destination)
   const [{ list, recent }, setResults] = useState<Results>({ recent: [] })
-  const [accessEpoch, discardLinks] = useState(0)
+  const links = useRef<RelatedControl>(null)
   const [visits, setVisits] = useState(initialVisits)
   const [thread, setThread] = useState<Reader>()
+  const visible = useRef(thread)
+  useLayoutEffect(() => {
+    visible.current = thread
+  }, [thread])
   const [waits, setWaits] = useState(() => new Map<string, string>())
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
@@ -92,7 +97,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   }
 
   function hideDenied(ticket: number, denied?: WorkScope, resume?: string) {
-    discardLinks((value) => value + 1)
+    const thread = visible.current
+    if (thread && thread.confirmed <= ticket) links.current?.deny(denied)
     const keep = ({ item, confirmed }: Observation) => {
       if (confirmed > ticket) return true
       if (!denied) return !!resume && item.id !== resume
@@ -283,7 +289,10 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   return {
     open,
     visits,
-    accessEpoch,
+    links,
+    visitLocal(id: string, move: Move) {
+      setVisits((previous) => arrive(previous, id, move))
+    },
     waits,
     toggleWait,
     observeHead,

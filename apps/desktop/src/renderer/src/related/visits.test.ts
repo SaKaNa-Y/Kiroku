@@ -1,5 +1,20 @@
 import { it, expect } from 'vitest'
 import { arrive, initialVisits } from './visits'
+it('retraces record and stack visits without discarding their distinct positions', () => {
+  const first = arrive(initialVisits, 'I_27')
+  const second = arrive(first, 'P_81', {
+    to: 'link',
+    from: { top: 43, anchor: 'C_7' },
+  })
+  const third = arrive(second, 'P_81', { to: 'link', from: { top: 55 }, record: 'planner-ID' })
+  expect(third.items[2].record).toBe('planner-ID')
+  const back = arrive(third, 'P_81', { to: 1, from: { top: 64 } })
+  expect(back.items[1]).toMatchObject({ position: { top: 55 } })
+  expect(back.items[1].record).toBeUndefined()
+  const forward = arrive(back, 'P_81', { to: 2, from: { top: 56 } })
+  expect(forward.items[2]).toMatchObject({ record: 'planner-ID', position: { top: 64 } })
+  expect(forward.items[0].position?.anchor).toBe('C_7')
+})
 it('preserves repeat visits and each manual reading preference when going back and taking a new path', () => {
   const first = arrive(initialVisits, 'P_81')
   const from = { top: 20, anchor: 'first', reply: { id: 'first', level: 'closed' as const } }

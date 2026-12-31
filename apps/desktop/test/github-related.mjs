@@ -16,6 +16,8 @@ export async function prepareRelated(context) {
     })
     const previous = nodes.find((x) => x.number === 32)
     const next = sample(86, 'Cover transfers across midnight')
+    next.commits = structuredClone(root.commits)
+    next.commits.nodes[0].commit.statusCheckRollup.state = 'FAILURE'
     const issue = nodes.find((x) => x.number === 27)
     const note = sample(92, 'Keep evening services in local time')
     nodes.push(next, note)
@@ -87,6 +89,42 @@ export async function prepareRelated(context) {
 
 export function registerRelated(fixture) {
   test(
+    'a late denial in another repository preserves the return path to a comment',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareRelated(context)
+      const row = (number) => page.locator('.work-row').filter({ hasText: '#' + number })
+      await row(104).click()
+      await page.locator('.work-reader h2').filter({ hasText: 'Support exceptions' }).waitFor()
+      await context.app.evaluate(() => {
+        const fetch = globalThis.fetch
+        const blocked = Promise.withResolvers()
+        globalThis.blockedRead = blocked.promise
+        globalThis.fetch = async (url, init) => {
+          if (init?.body && JSON.parse(init.body).variables?.number === 104) {
+            globalThis.fetch = fetch
+            return new Promise((resolve) => {
+              globalThis.denyAccess = () => resolve(new Response(null, { status: 403 }))
+              blocked.resolve()
+            })
+          }
+          return fetch(url, init)
+        }
+      })
+      await row(104).click()
+      await context.app.evaluate(() => globalThis.blockedRead)
+      await row(81).click()
+      await page.getByRole('button', { name: 'Related work from this comment' }).click()
+      await page.getByRole('button', { name: 'Toward top #86' }).click()
+      await page.getByText('Stack 3 / 3').waitFor()
+      await context.app.evaluate(() => globalThis.denyAccess())
+      await row(104).waitFor({ state: 'detached' })
+      await page.getByRole('button', { name: 'Original comment' }).click()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+    },
+  )
+  test(
     'follows verified stack order and returns to the original comment across repeated visits',
     { timeout: 30000 },
     async (t) => {
@@ -96,11 +134,11 @@ export function registerRelated(fixture) {
       const button = (name) => reader.getByRole('button', { name, exact: true })
       const heading = (title) => reader.locator('h2').filter({ hasText: title }).waitFor()
       const links = reader.locator('.related')
-      const open = () => button('Related work').click()
       assert.deepEqual(await context.app.evaluate(() => globalThis.relatedRequests), [])
       await button('Related work from this comment').click()
       await reader.getByText('Stack 2 / 3').click()
       const stack = reader.locator('.related-stack')
+      assert.match(await stack.locator('.related-row').first().innerText(), /Failed/)
       const layer = await stack.locator('section').boundingBox()
       const bounds = await stack.boundingBox()
       assert(layer.width > bounds.width * 0.9)
@@ -118,28 +156,29 @@ export function registerRelated(fixture) {
       assert(!handoff.includes('Check #27'))
       await button('Toward top #86').click()
       await heading('Cover transfers')
-      await open()
       await reader.getByText('Stack 3 / 3').waitFor()
+      assert.equal(await stack.locator('section').count(), 0)
       assert(await button('Toward top').isDisabled())
       await button('Toward base #81').click()
       await heading('Recalculate night transfers')
-      await open()
       await links.getByText('Show the date for overnight transfers', { exact: true }).click()
       await heading('Show the date')
-      await open()
       await links.getByText('May close this issue').waitFor()
       await button('Back one visit').click()
       await heading('Recalculate')
+      await reader.getByText('Stack 2 / 3').waitFor()
       await button('Back one visit').click()
       await heading('Cover transfers')
+      await reader.getByText('Stack 3 / 3').waitFor()
       await button('Forward one visit').click()
       await heading('Recalculate')
+      await reader.getByText('Stack 2 / 3').waitFor()
       await button('Original comment').click()
       await reader.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
       assert(await button('Back one visit').isDisabled())
       assert.deepEqual(
         await context.app.evaluate(() => globalThis.relatedRequests),
-        [81, 86, 81, 27],
+        [81, 86, 81, 27, 81, 86, 81],
       )
     },
   )

@@ -1,10 +1,11 @@
-import { useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkItem, WorkComment } from '@kiroku/github-sync/work'
 import type { RelatedLink, RelatedGroup, RelatedOutput } from '../../../shared/related'
-import type { CollectionView } from '../../../shared/bridge'
+import { omitDenied } from '../../../shared/related'
+import type { CollectionView, WorkScope } from '../../../shared/bridge'
 import { related } from '../recap/context'
-import { LinkedRecord } from '../recap/Recap'
+import { useCheckLabels } from '../GitHubWorkStatus'
 import type { Visits } from './visits'
 import './related.css'
 
@@ -99,6 +100,7 @@ function Links({
   busy: boolean
 }) {
   const { t } = useTranslation()
+  const checks = useCheckLabels()
   const [expanded, expand] = useState(false)
   const { stack, links } = group
   const direct = links.filter((l) => l.closing)
@@ -119,6 +121,11 @@ function Links({
           <strong>{entry.title}</strong>
         </button>
         <div>
+          {entry.checks && (
+            <small>
+              {t('workState.checks')} · {checks[entry.checks]}
+            </small>
+          )}
           {active && <small>{t('workLinks.here')}</small>}
           {entry.closing && (
             <small>{entry.pull ? t('workLinks.mayClose') : t('workLinks.addresses')}</small>
@@ -187,12 +194,15 @@ function Links({
 
 export interface RelatedControl {
   reveal(): void
+  deny(scope?: WorkScope): void
 }
 export function Related({
   ref,
   item,
   comment,
   version,
+  autoOpen,
+  openRecord,
   collection,
   busy,
   follow,
@@ -200,6 +210,8 @@ export function Related({
 }: {
   ref: Ref<RelatedControl>
   version: string
+  autoOpen?: boolean
+  openRecord: (record: string) => void
   item: WorkItem
   comment?: WorkComment
   collection?: CollectionView
@@ -208,16 +220,27 @@ export function Related({
   source: (comment?: string) => void
 }) {
   const { t } = useTranslation()
-  const [opened, show] = useState(false)
+  const [opened, show] = useState(!!autoOpen)
+  const denied = useRef<WorkScope[]>([])
   const [data, put] = useState<RelatedOutput>()
   const [loading, wait] = useState(false)
   const seq = useRef(0)
   const region = useRef<HTMLDivElement>(null)
   const records = collection ? related(collection, item) : []
-  const [chosen, choose] = useState<string>()
-  const current = records.find((item) => item.selection === chosen)
+  function deny(scope?: WorkScope) {
+    if (!scope) {
+      seq.current++
+      wait(false)
+      put(undefined)
+      show(false)
+      return
+    }
+    denied.current.push(scope)
+    put((current) => (current?.kind === 'links' ? omitDenied(current, scope) : current))
+  }
   async function refresh() {
     if (loading) return
+    denied.current = []
     const ticket = ++seq.current
     wait(true)
     put(undefined)
@@ -227,7 +250,9 @@ export function Related({
       request: { id, repo, number, pull: !!pull },
     })
     if (ticket !== seq.current) return
-    put(response.status === 'ok' ? response.data : { kind: 'error', reason: 'unavailable' })
+    const output: RelatedOutput =
+      response.status === 'ok' ? response.data : { kind: 'error', reason: 'unavailable' }
+    put(output.kind === 'links' ? denied.current.reduce(omitDenied, output) : output)
     wait(false)
   }
   function reveal() {
@@ -235,7 +260,13 @@ export function Related({
     if (!data) void refresh()
     requestAnimationFrame(() => region.current?.scrollIntoView({ block: 'nearest' }))
   }
-  useImperativeHandle(ref, () => ({ reveal }))
+  useImperativeHandle(ref, () => ({ reveal, deny }))
+  const restore = useEffectEvent(() => {
+    if (!seq.current) void refresh()
+  })
+  useEffect(() => {
+    if (autoOpen) restore()
+  }, [autoOpen])
   return (
     <div className="related" ref={region}>
       <div className="related-bar">
@@ -278,21 +309,12 @@ export function Related({
               {records.map((link) => (
                 <button
                   key={link.selection}
-                  aria-pressed={current === link}
-                  onClick={() => choose(current === link ? undefined : link.selection)}
+                  disabled={busy}
+                  onClick={() => openRecord(link.selection)}
                 >
                   {link.project} · {link.number} {link.title}
                 </button>
               ))}
-              {current && (
-                <LinkedRecord
-                  key={collection.viewId + current.recordRef}
-                  view={collection}
-                  link={current}
-                  item={item}
-                  full
-                />
-              )}
             </details>
           )}
           <Handoff key={comment?.id + item.updatedAt} item={item} comment={comment} />

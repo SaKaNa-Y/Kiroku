@@ -1,9 +1,9 @@
 import type { CollectionView } from '../../shared/bridge'
-import type { Level } from './recap/context'
-import { Related, History, type RelatedControl } from './related'
+import { related, type Level } from './recap/context'
+import { Related, History } from './related'
 import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
-import { Recap } from './recap/Recap'
+import { Recap, LinkedRecord } from './recap/Recap'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -299,10 +299,10 @@ function Reader({
   reviewing: boolean
   onFocusChange: (full: boolean) => void
 }) {
-  const { visits } = session
-  const initial = visits.items[visits.index]?.position
+  const { visits, links } = session
+  const visit = visits.items[visits.index]
+  const initial = visit?.position
   const reader = useRef<HTMLElement>(null)
-  const links = useRef<RelatedControl>(null)
   const [selected, selectReply] = useState<{ id: string; level?: Level } | undefined>(
     initial?.reply,
   )
@@ -328,10 +328,12 @@ function Reader({
     if (initial.anchor) focusSource(initial.anchor)
     else reader.current.scrollTop = initial.top
   }, [initial])
-  function navigate(to: number | 'link', id: string) {
+  function navigate(to: number | 'link', id: string, record?: string) {
     if (session.pending) return
     const from = { top: reader.current?.scrollTop ?? 0, anchor, reply: selected }
-    void session.load({ kind: 'resume', id }, { to, from })
+    const move = { to, from, record }
+    if (id === session.thread?.item.id) session.visitLocal(id, move)
+    else void session.load({ kind: 'resume', id }, move)
   }
   const reply = selected?.id
   const { account } = useGitHub()
@@ -347,6 +349,10 @@ function Reader({
     roles: [],
   }
   const { item } = row
+  const record =
+    visit?.record &&
+    collection &&
+    related(collection, item).find((link) => link.selection === visit.record)
   const linked = collection?.recordLinks?.some(
     (link) =>
       link.repo.toLowerCase() === item.repo.toLowerCase() &&
@@ -388,118 +394,137 @@ function Reader({
         <h2 tabIndex={-1} ref={title}>
           {item.title}
         </h2>
-        <small>
-          {item.author && '@' + item.author + ' · '}
-          {t('work.updated', { date: stamp(item.updatedAt) })}
-        </small>
-        <WorkDetails
-          row={row}
-          since={session.waits.get(item.id)}
-          toggleWait={() => session.toggleWait(item)}
-        />
-        {stale ? (
-          <div className="work-action">
-            <small role="status">{t('workState.stale')}</small>
+        {record && collection ? (
+          <div className="recap">
+            <LinkedRecord
+              key={collection.viewId + record.recordRef}
+              view={collection}
+              link={record}
+              item={item}
+              full
+            />
           </div>
         ) : (
           <>
-            {account && (
-              <ReviewPanel
-                item={item}
-                account={account}
-                onFocusChange={onFocusChange}
-                observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
-              />
-            )}
-            {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
-            {account && (
-              <ChecksPanel
-                suspended={reviewing}
-                account={account}
-                item={item}
-                evidenceVersion={session.evidenceVersion}
-                observeHead={session.observeHead}
-              />
-            )}
-            <p tabIndex={-1} data-description="true">
-              {thread.body || t('work.noBody')}
-            </p>
-            {missing && <small role="status">{t('recap.lost')}</small>}
-            {collection && linked && (!reply || missing) && (
-              <Recap key="direct" item={item} view={collection} />
-            )}
-
-            <h3>{t('work.comments')}</h3>
-            {thread.partial && <small>{t('work.preview')}</small>}
-            {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
-            {thread.comments.map((comment, index) => (
-              <section
-                key={comment.id ?? index}
-                data-comment={comment.id}
-                data-selected={!!comment.id && comment.id === anchor}
-                tabIndex={-1}
-              >
-                <strong>{comment.author ? '@' + comment.author : t('work.unknownAuthor')}</strong>{' '}
-                <small>{stamp(comment.createdAt)}</small>
-                <p>{comment.body}</p>
-                {comment.id && (
-                  <button
-                    aria-label={t('workLinks.from')}
-                    title={t('workLinks.from')}
-                    aria-pressed={anchor === comment.id}
-                    onClick={() => {
-                      setAnchor(comment.id)
-                      miss(false)
-                      links.current?.reveal()
-                    }}
-                  >
-                    <span className="icon i-lucide-link-2" aria-hidden />
-                  </button>
-                )}
-                {linked && comment.id && (
-                  <button
-                    className="recap-anchor"
-                    aria-pressed={reply === comment.id}
-                    onClick={() => {
-                      setAnchor(comment.id)
-                      selectReply(
-                        !comment.id || reply === comment.id ? undefined : { id: comment.id },
-                      )
-                    }}
-                  >
-                    {t('recap.open')}
-                  </button>
-                )}
-                {linked && collection && comment.id && reply === comment.id && (
-                  <Recap
-                    key={comment.id}
-                    reply={comment.id}
+            {visit?.record && <p role="status">{t('workLinks.recordMissing')}</p>}
+            <small>
+              {item.author && '@' + item.author + ' · '}
+              {t('work.updated', { date: stamp(item.updatedAt) })}
+            </small>
+            <WorkDetails
+              row={row}
+              since={session.waits.get(item.id)}
+              toggleWait={() => session.toggleWait(item)}
+            />
+            {stale ? (
+              <div className="work-action">
+                <small role="status">{t('workState.stale')}</small>
+              </div>
+            ) : (
+              <>
+                {account && (
+                  <ReviewPanel
                     item={item}
-                    view={collection}
-                    choice={selected?.level}
-                    chooseLevel={(level) =>
-                      selectReply((current) =>
-                        current?.id === comment.id && current ? { ...current, level } : current,
-                      )
-                    }
+                    account={account}
+                    onFocusChange={onFocusChange}
+                    observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
                   />
                 )}
-              </section>
-            ))}
-            {account && (
-              <Related
-                ref={links}
-                key={thread.confirmed + '-' + session.accessEpoch}
-                item={item}
-                version={account.version}
-                collection={collection}
-                busy={!!session.pending}
-                comment={thread.comments.find((row) => !!anchor && row.id === anchor)}
-                follow={(link) => navigate('link', link.id)}
-                source={focusSource}
-              />
+                {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
+                {account && (
+                  <ChecksPanel
+                    suspended={reviewing}
+                    account={account}
+                    item={item}
+                    evidenceVersion={session.evidenceVersion}
+                    observeHead={session.observeHead}
+                  />
+                )}
+                <p tabIndex={-1} data-description="true">
+                  {thread.body || t('work.noBody')}
+                </p>
+                {missing && <small role="status">{t('recap.lost')}</small>}
+                {collection && linked && (!reply || missing) && (
+                  <Recap key="direct" item={item} view={collection} />
+                )}
+
+                <h3>{t('work.comments')}</h3>
+                {thread.partial && <small>{t('work.preview')}</small>}
+                {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
+                {thread.comments.map((comment, index) => (
+                  <section
+                    key={comment.id ?? index}
+                    data-comment={comment.id}
+                    data-selected={!!comment.id && comment.id === anchor}
+                    tabIndex={-1}
+                  >
+                    <strong>
+                      {comment.author ? '@' + comment.author : t('work.unknownAuthor')}
+                    </strong>{' '}
+                    <small>{stamp(comment.createdAt)}</small>
+                    <p>{comment.body}</p>
+                    {comment.id && (
+                      <button
+                        aria-label={t('workLinks.from')}
+                        title={t('workLinks.from')}
+                        aria-pressed={anchor === comment.id}
+                        onClick={() => {
+                          setAnchor(comment.id)
+                          miss(false)
+                          links.current?.reveal()
+                        }}
+                      >
+                        <span className="icon i-lucide-link-2" aria-hidden />
+                      </button>
+                    )}
+                    {linked && comment.id && (
+                      <button
+                        className="recap-anchor"
+                        aria-pressed={reply === comment.id}
+                        onClick={() => {
+                          setAnchor(comment.id)
+                          selectReply(
+                            !comment.id || reply === comment.id ? undefined : { id: comment.id },
+                          )
+                        }}
+                      >
+                        {t('recap.open')}
+                      </button>
+                    )}
+                    {linked && collection && comment.id && reply === comment.id && (
+                      <Recap
+                        key={comment.id}
+                        reply={comment.id}
+                        item={item}
+                        view={collection}
+                        choice={selected?.level}
+                        chooseLevel={(level) =>
+                          selectReply((current) =>
+                            current?.id === comment.id && current ? { ...current, level } : current,
+                          )
+                        }
+                      />
+                    )}
+                  </section>
+                ))}
+                {account && (
+                  <Related
+                    ref={links}
+                    key={thread.confirmed}
+                    autoOpen={visits.index > 0}
+                    openRecord={(record) => navigate('link', item.id, record)}
+                    item={item}
+                    version={account.version}
+                    collection={collection}
+                    busy={!!session.pending}
+                    comment={thread.comments.find((row) => !!anchor && row.id === anchor)}
+                    follow={(link) => navigate('link', link.id)}
+                    source={focusSource}
+                  />
+                )}
+                {unavailable && <small role="status">{t('workLinks.missing')}</small>}
+              </>
             )}
-            {unavailable && <small role="status">{t('workLinks.missing')}</small>}
           </>
         )}
       </div>
