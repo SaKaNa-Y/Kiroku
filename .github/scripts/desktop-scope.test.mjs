@@ -49,5 +49,5 @@ test('a shallow checkout without the base still requests macOS', () => {
     encoding: 'utf8',
     stdio: 'pipe',
   })
-  assert.equal(output.trim(), 'macos=true')
+  assert.equal(output.trim(), 'macos=true\nfallback=true')
 })
