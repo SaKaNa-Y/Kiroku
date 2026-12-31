@@ -200,7 +200,11 @@ export function registerRelated(fixture) {
       await delay(true)
       await page.locator('.work-row').filter({ hasText: '#104' }).click()
       await app.evaluate(() => globalThis.selected)
+      assert(
+        await reader.getByRole('button', { name: 'Related work from this comment' }).isDisabled(),
+      )
       await release()
+      assert(await reader.getByRole('button', { name: 'Refresh links' }).isDisabled())
       await app.evaluate(() => globalThis.resumeSelection())
       await title.filter({ hasText: 'Support exceptions' }).waitFor()
     },

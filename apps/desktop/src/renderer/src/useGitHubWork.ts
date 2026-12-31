@@ -132,13 +132,13 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       if (owner !== version) return
       // A new selection or refresh supersedes an older related lookup. The
       // denial still removes older summaries and bodies within its scope.
-      if (started !== undefined && started < sequence.current) {
-        hideDenied(started, scope)
-        return
+      // Keep the original order for a second link lookup in the same
+      // conversation, even if no new conversation request was necessary.
+      const ticket = started ?? nextRead()
+      if (ticket >= sequence.current) {
+        sequence.current = ticket
+        setPending(undefined)
       }
-      // An earlier page cannot restore a revoked title.
-      const ticket = invalidate()
-      setPending(undefined)
       hideDenied(ticket, scope)
     }),
   )

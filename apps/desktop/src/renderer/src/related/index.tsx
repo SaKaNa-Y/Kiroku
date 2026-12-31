@@ -240,7 +240,7 @@ export function Related({
     put((current) => (current?.kind === 'links' ? omitDenied(current, scope) : current))
   }
   async function refresh() {
-    if (loading) return
+    if (loading || busy) return
     denied.current = []
     const ticket = nextRead()
     seq.current = ticket
@@ -268,12 +268,16 @@ export function Related({
     if (!seq.current) void refresh()
   })
   useEffect(() => {
-    if (autoOpen) restore()
-  }, [autoOpen])
+    if (autoOpen && !busy) restore()
+  }, [autoOpen, busy])
   return (
     <div className="related" ref={region}>
       <div className="related-bar">
-        <button aria-expanded={opened} onClick={() => (opened ? show(false) : reveal())}>
+        <button
+          disabled={busy}
+          aria-expanded={opened}
+          onClick={() => (opened ? show(false) : reveal())}
+        >
           <span
             className={opened ? 'icon i-lucide-chevron-down' : 'icon i-lucide-chevron-right'}
             aria-hidden
@@ -284,7 +288,7 @@ export function Related({
           <button
             aria-label={t('workLinks.reload')}
             title={t('workLinks.reload')}
-            disabled={loading}
+            disabled={busy || loading}
             onClick={() => void refresh()}
           >
             <span className="icon i-lucide-refresh-cw" aria-hidden />

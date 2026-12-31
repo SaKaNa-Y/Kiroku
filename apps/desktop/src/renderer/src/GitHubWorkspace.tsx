@@ -470,6 +470,7 @@ function Reader({
                     <p>{comment.body}</p>
                     {comment.id && (
                       <button
+                        disabled={!!session.pending}
                         aria-label={t('workLinks.from')}
                         title={t('workLinks.from')}
                         aria-pressed={anchor === comment.id}
