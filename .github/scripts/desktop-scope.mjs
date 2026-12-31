@@ -3,6 +3,10 @@ import { matchesGlob, relative } from 'node:path'
 
 const ubuntuOnly = [
   'README.md',
+  'TESTING.md',
+  '.github/ISSUE_TEMPLATE/bug_report.yml',
+  '.github/ISSUE_TEMPLATE/feature_request.yml',
+  '.github/pull_request_template.md',
   'GLOSSARY.md',
   'LICENSE',
   'AGENTS.md',
