@@ -22,6 +22,13 @@ type WorkError = Extract<WorkResult, { kind: 'error' }>['reason']
 type Reader = Extract<WorkResult, { kind: 'thread' }> & Observation & { headMoved?: boolean }
 type Results = { list?: WorkList; recent: Observation[] }
 
+function covers(scope: WorkScope, item: WorkItem) {
+  return (
+    item.repo.toLowerCase() === scope.repo.toLowerCase() &&
+    (scope.number === undefined || scope.number === item.number)
+  )
+}
+
 // A repository downgrade affects other PRs too. It never confirms access to their content.
 function applyPermissions(results: Results, incoming: WorkItem[]): Results {
   const readOnly = new Set(
@@ -60,7 +67,9 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
   const sequence = useRef(0)
+  const duringRead = useRef<WorkScope[] | undefined>(undefined)
   const invalidate = useCallback(() => {
+    duringRead.current = undefined
     sequence.current = nextRead()
     return sequence.current
   }, [])
@@ -106,10 +115,7 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
     const keep = ({ item, confirmed }: Observation) => {
       if (confirmed > ticket) return true
       if (!denied) return !!resume && item.id !== resume
-      return (
-        item.repo.toLowerCase() !== denied.repo.toLowerCase() ||
-        (denied.number !== undefined && item.number !== denied.number)
-      )
+      return !covers(denied, item)
     }
     // A later page confirms only the row. It cannot renew access to the previous body.
     setResults((old) => {
@@ -136,7 +142,11 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
       // Keep the original order for a second link lookup in the same
       // conversation, even if no new conversation request was necessary.
       const ticket = started ?? nextRead()
-      if (ticket >= sequence.current) {
+      if (ticket >= sequence.current && duringRead.current) {
+        // A background follow check can lose access while opening another
+        // repository. Filter the pending result by its actual returned scope.
+        duringRead.current.push(scope)
+      } else if (ticket >= sequence.current) {
         sequence.current = ticket
         setPending(undefined)
       }
@@ -171,6 +181,8 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
     if (offline) return
     const ticket = invalidate()
     submitted.current.clear()
+    const deniedDuring: WorkScope[] = []
+    duringRead.current = deniedDuring
     setPending(request)
     setError(undefined)
     const result = await window.kiroku.githubWork({ version, request, started: ticket })
@@ -182,7 +194,13 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
       hideDenied(ticket, denied, request.kind === 'resume' ? request.id : undefined)
     }
     if (ticket !== sequence.current) return
+    duringRead.current = undefined
     setPending(undefined)
+    const deniedItem = (item: WorkItem) => deniedDuring.some((scope) => covers(scope, item))
+    if (data?.kind === 'thread' && deniedItem(data.item)) {
+      setError('inaccessible')
+      return
+    }
     if (!data || data.kind === 'error') {
       const reason = data?.reason ?? 'unavailable'
       setError(reason)
@@ -203,8 +221,18 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
       }
       const atStart = list
       const visits = recent.map(({ item }) => item)
+      const overview = deniedDuring.length
+        ? {
+            ...data,
+            partial: true,
+            pages: data.pages.map((page) => ({
+              ...page,
+              items: page.items.filter((item) => !deniedItem(item)),
+            })),
+          }
+        : data
       setResults((old) => {
-        const list = mergeWork(data, {
+        const list = mergeWork(overview, {
           previous: old.list,
           atStart,
           recent: visits,
@@ -217,7 +245,7 @@ export function useGitHubWork({ version, sessionOnly }: Account, embedded = fals
         )
         return applyPermissions(
           { list, recent },
-          data.pages.flatMap((page) => page.items),
+          overview.pages.flatMap((page) => page.items),
         )
       })
     } else if (data.kind === 'thread') {

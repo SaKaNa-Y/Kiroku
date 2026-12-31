@@ -58,7 +58,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
   async function confirmRemoval(current: Account) {
     setBusy(true)
     setRemovingVersion(current.version)
-    setCleanup({ bookmarks: false, reminders: false })
+    setCleanup({ bookmarks: false, reminders: false, copies: false, follows: false })
     const result = await requestAccount({ action: 'removal-info', version: current.version })
     setRemoval(result.kind === 'removal-info' ? result : null)
     setBusy(false)
@@ -257,27 +257,30 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                     <p>{t('gh.keep')}</p>
                     <p>{t('gh.keepDrafts')}</p>
                     {removal === null && <p>{t('gh.shortcutsLocked')}</p>}
-                    {removal && cleanup && removal.bookmarks + removal.reminders > 0 && (
-                      <fieldset className="gh-cleanup">
-                        <legend>{t('gh.keepShortcuts')}</legend>
-                        {(['bookmarks', 'reminders'] as const).map(
-                          (key) =>
-                            removal[key] > 0 && (
-                              <label key={key}>
-                                <input
-                                  type="checkbox"
-                                  checked={cleanup[key]}
-                                  disabled={busy}
-                                  onChange={(event) =>
-                                    setCleanup({ ...cleanup, [key]: event.target.checked })
-                                  }
-                                />
-                                {t(`gh.remove_${key}`, { total: removal[key] })}
-                              </label>
-                            ),
-                        )}
-                      </fieldset>
-                    )}
+                    {removal &&
+                      cleanup &&
+                      removal.bookmarks + removal.reminders + removal.copies + removal.follows >
+                        0 && (
+                        <fieldset className="gh-cleanup">
+                          <legend>{t('gh.keepShortcuts')}</legend>
+                          {(['bookmarks', 'reminders', 'copies', 'follows'] as const).map(
+                            (key) =>
+                              removal[key] > 0 && (
+                                <label key={key}>
+                                  <input
+                                    type="checkbox"
+                                    checked={cleanup[key] === true}
+                                    disabled={busy}
+                                    onChange={(event) =>
+                                      setCleanup({ ...cleanup, [key]: event.target.checked })
+                                    }
+                                  />
+                                  {t(`gh.remove_${key}`, { total: removal[key] })}
+                                </label>
+                              ),
+                          )}
+                        </fieldset>
+                      )}
                     <div className="gh-buttons">
                       <button disabled={busy} onClick={close}>
                         {t('cancel')}

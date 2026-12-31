@@ -8,6 +8,8 @@ import { actionsInput } from '../shared/actions'
 import { runActions, revokeActions } from './actions'
 import { inboxInput } from '../shared/inbox'
 import { denyInbox, runInbox } from './inbox'
+import { runOffline } from './offline'
+import { hidePreviews, isOfflineLocal, offlineInput } from '../shared/offline'
 import { relatedInput } from '../shared/related'
 import { runRelated } from './related'
 import { reviewInput } from '../shared/review'
@@ -46,6 +48,7 @@ export function registerImports(
   openExternal?: (url: string) => Promise<void>,
   sync?: RecordsSync,
   foreground: () => boolean = () => false,
+  online: () => boolean = () => true,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -142,7 +145,13 @@ export function registerImports(
   }
   // Never rely on the renderer's correlation token for main-process ordering.
   let readOrder = 0
-  async function session(frame: WebFrameMain, version: string, gesture = false, started?: number) {
+  async function session(
+    frame: WebFrameMain,
+    version: string,
+    gesture = false,
+    started?: number,
+    library?: 'local' | 'network',
+  ) {
     const order = ++readOrder
     const current = () =>
       !contents.isDestroyed() &&
@@ -152,12 +161,17 @@ export function registerImports(
     if (!accounts || (gesture && !(await activated())) || !current()) return
     if (githubFrame && (githubFrame.frame !== frame || githubFrame.version !== version)) return
     const active = (githubFrame ??= { frame, version, controller: new AbortController() })
-    const result = await accounts.session(version, active.controller.signal, current)
+    const result =
+      library === 'local'
+        ? await accounts.localSession(version, active.controller.signal, current)
+        : await accounts.session(version, active.controller.signal, current)
     if (!result && githubFrame === active) endSession()
     if (!result) return
     result.readOrder = order
     result.denied = (scope) => {
       const linkOrder = started === undefined ? undefined : order
+      if (!library) accounts.lockOffline(version, scope)
+      accounts.notifyLibraryDenied(version, [scope])
       denyInbox(result.lifetime, scope)
       revokeActions(result.lifetime, scope, linkOrder)
       denyReview(result.lifetime, scope, linkOrder)
@@ -167,6 +181,17 @@ export function registerImports(
     return result
   }
   if (accounts) {
+    const offLibrary = accounts.onLibraryDenied((version, scopes) => {
+      try {
+        if (contents.isDestroyed()) return
+        const frame = contents.mainFrame
+        if (!frame.detached && frame.url === entry)
+          frame.send(channels.libraryDenied, version, scopes)
+      } catch {
+        // A closing window must not prevent other windows from dropping a copy.
+      }
+    })
+    contents.once('destroyed', offLibrary)
     const unsubscribe = accounts.onSessionEnded((version) => {
       if (githubFrame?.version === version) endSession()
       try {
@@ -225,6 +250,30 @@ export function registerImports(
     const data = await runReview(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
+  handle('githubOffline', offlineInput, async ({ version, request, disconnected }, frame) => {
+    const gesture =
+      request.kind !== 'list' &&
+      request.kind !== 'seen' &&
+      !(request.kind === 'check' && request.automatic)
+    const local = isOfflineLocal(request)
+    if (!local && (disconnected || !online()))
+      return { status: 'ok' as const, data: { outcome: 'unavailable' as const } }
+    const active = await session(frame, version, gesture, undefined, local ? 'local' : 'network')
+    if (!active || !accounts) return fail('ACCESS_DENIED')
+    active.offlineOnly ||= !!disconnected || !online()
+    active.foreground = foreground
+    active.identityMismatch = () => {
+      if (!active.current()) return
+      endSession()
+      void accounts.rejectIdentity(version).catch(() => {})
+    }
+    const data = await runOffline(active, request)
+    if (!active.current()) return fail('ACCESS_DENIED')
+    // Connectivity can change while the OS vault is unlocking. Only an
+    // explicit copy may cross this bridge after the connection goes away.
+    if (data.list && (active.offlineOnly || !online())) data.list = hidePreviews(data.list)
+    return { status: 'ok' as const, data }
+  })
   handle('githubRelated', relatedInput, async ({ version, request, started }, frame) => {
     // After the user changes layers, the stack reader refreshes its read-only metadata.
     const active = await session(frame, version, false, started)
@@ -265,7 +314,8 @@ export function registerImports(
       denyReview(githubFrame.controller.signal, data.denied, order)
       await denyChecks(githubFrame.controller.signal, data.denied, order)
     }
-    return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+    if (!current()) return fail('ACCESS_DENIED')
+    return { status: 'ok' as const, data }
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')

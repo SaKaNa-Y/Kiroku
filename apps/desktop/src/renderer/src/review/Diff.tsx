@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   sameRevision,
@@ -9,66 +9,13 @@ import {
   type ReviewFile,
   type Side,
 } from '../../../shared/review'
-import { useCodeLines } from '../code/lines'
+import { HunkLines } from './HunkLines'
 import { useLineLabel } from './Discussion'
-import { lineText, rows, suggestion, type CodeLine } from './lines'
+import { lineText, suggestion, type CodeLine } from './lines'
 import { range, revision, type Editor } from './useReview'
 
 export type FocusLine = { path: string; line: number | null; side: Side; draft?: LineDraft }
 export type Layout = 'auto' | 'unified' | 'split'
-
-function HunkLines({
-  file,
-  hunk,
-  split,
-  children,
-}: {
-  file: ReviewFile
-  hunk: PatchHunk
-  split: boolean
-  children: (
-    row: ReturnType<typeof rows>[number],
-    index: number,
-    code: (cell?: CodeLine) => ReactNode,
-  ) => ReactNode
-}) {
-  const { t } = useTranslation()
-  const container = useRef<HTMLDivElement>(null)
-  const lines = useMemo(() => rows(hunk, split), [hunk, split])
-  const before = useCodeLines(
-    container,
-    file.previous ?? file.path,
-    lines.flatMap((row) => (row.left ? [row.left.text] : [])),
-  )
-  const after = useCodeLines(
-    container,
-    file.path,
-    lines.flatMap((row) => (row.right ? [row.right.text] : [])),
-  )
-  function code(cell?: CodeLine) {
-    if (!cell) return <span />
-    const old = cell.side === 'LEFT'
-    const tokens = old ? before[cell.line - hunk.oldStart] : after[cell.line - hunk.newStart]
-    return (
-      <code data-op={cell.changed ? cell.side : undefined}>
-        {cell.changed ? (old ? '−' : '+') : ' '} {cell.text ? (tokens ?? cell.text) : '\u00a0'}
-        {cell.noNewline && <small className="rv-eof">{t('prReview.noNewline')}</small>}
-      </code>
-    )
-  }
-  return (
-    <div className="rv-hunk" ref={container}>
-      <div className="rv-header">
-        <code>{hunk.header}</code>
-      </div>
-      {lines.length ? (
-        lines.map((row, index) => children(row, index, code))
-      ) : (
-        <pre className="rv-excerpt">{hunk.lines.join('\n')}</pre>
-      )}
-    </div>
-  )
-}
 
 function Composer({
   data,

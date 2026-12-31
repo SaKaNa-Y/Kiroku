@@ -201,6 +201,49 @@ test('reads only the requested thread with canonical variables and bounded recen
   }
 })
 
+test('binds reading progress to the discussion actually returned with a thread', async () => {
+  const entry = {
+    ...thread,
+    baseRefOid: oid,
+    reviewCount: { totalCount: 2 },
+    threadCount: { totalCount: 3 },
+    comments: { ...thread.comments, totalCount: 1, pageInfo: { hasPreviousPage: false } },
+  }
+  const { read, calls } = setup({ repository: { issueOrPullRequest: entry } })
+  const result = await read({ kind: 'read', target: pull.url })
+  assert.equal(result.kind, 'thread')
+  assert.deepEqual(result.activity, {
+    id: pull.id,
+    title: pull.title,
+    updatedAt: new Date(updatedAt).toISOString(),
+    state: 'OPEN',
+    head: oid,
+    base: oid,
+    review: null,
+    comments: 1,
+    reviews: 2,
+    threads: 3,
+  })
+  const body = calls[0][2]?.body as { query: string }
+  assert.match(body.query, /comments\(last: 10\) \{\s+totalCount/)
+  assert.match(body.query, /reviewCount: reviews/)
+  assert.match(body.query, /threadCount: reviewThreads/)
+  const incomplete = setup({ node: { ...entry, comments: { ...entry.comments, nodes: [] } } })
+  const resumed = await incomplete.read({ kind: 'resume', id: pull.id })
+  assert.equal(resumed.kind, 'thread')
+  assert.equal(resumed.activity, undefined)
+  const other = setup({ node: { ...issue, bodyText: 'Report', comments: entry.comments } })
+  const report = await other.read({ kind: 'resume', id: issue.id })
+  assert.equal(report.kind, 'thread')
+  assert.deepEqual(report.activity, {
+    id: issue.id,
+    title: issue.title,
+    updatedAt: new Date(updatedAt).toISOString(),
+    state: 'OPEN',
+    comments: 1,
+  })
+})
+
 test('rejects foreign hosts, credentials and invalid identifiers before dispatch', async () => {
   const { read, calls } = setup({})
   for (const target of [
@@ -402,6 +445,9 @@ test('reports a budget limit without hiding a separate access denial', async () 
     for (const errors of [
       [denied, budget],
       [budget, denied],
+      [denied, { type: 'RATE_LIMITED' }],
+      [{ type: 'RATE_LIMITED' }, denied],
+      [{ path: [root, 'title'], type: 'RATE_LIMITED' }, denied],
     ]) {
       const { read, deadlines } = setup(data, errors)
       const result = await read(request)
@@ -454,6 +500,15 @@ test('scopes a missing target and a denied repository to the validated request',
   const request = { kind: 'read', target: 'https://github.com/Demo/Transit/pull/81/files' } as const
   const missing = setup({ repository: { issueOrPullRequest: null } })
   assert.deepEqual(await missing.read(request), {
+    kind: 'error',
+    reason: 'inaccessible',
+    denied: { repo: 'demo/transit', number: 81 },
+  })
+  const scoped = setup({ repository: { issueOrPullRequest: null } }, [
+    { type: 'INTERNAL' },
+    { path: ['repository', 'issueOrPullRequest'], extensions: { code: 'NOT_FOUND' } },
+  ])
+  assert.deepEqual(await scoped.read(request), {
     kind: 'error',
     reason: 'inaccessible',
     denied: { repo: 'demo/transit', number: 81 },

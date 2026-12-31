@@ -7,6 +7,8 @@ const version = z.uuidv4()
 export const cleanupOptions = z.strictObject({
   bookmarks: z.boolean(),
   reminders: z.boolean(),
+  copies: z.optional(z.boolean()),
+  follows: z.optional(z.boolean()),
 })
 export type CleanupOptions = z.infer<typeof cleanupOptions>
 
@@ -72,7 +74,7 @@ export type Account = z.infer<typeof account>
 export type AccountResult =
   | { kind: 'rate-limited'; retryAt: number }
   | { kind: 'accounts'; accounts: Account[]; plan?: VerificationPlan; deactivationNotSaved?: true }
-  | { kind: 'removal-info'; bookmarks: number; reminders: number }
+  | { kind: 'removal-info'; bookmarks: number; reminders: number; copies: number; follows: number }
   | { kind: 'opened' }
   | { kind: 'avatar'; image?: string }
   | { kind: 'choices'; choices: { login: string; active: boolean }[] }

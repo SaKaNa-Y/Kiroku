@@ -11,6 +11,7 @@ import { CollectionWatch } from './watch'
 import { channels } from '../shared/bridge'
 import {
   app,
+  net,
   safeStorage,
   screen,
   powerMonitor,
@@ -161,6 +162,7 @@ function createWindow() {
     (url) => shell.openExternal(url),
     sync,
     () => !locked && !suspended && !contents.isDestroyed() && contents.isFocused(),
+    () => net.isOnline(),
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     diagnostics.observeWatch(failed)
@@ -243,7 +245,7 @@ else
       void Promise.all([sync.drain(), connections.drain(), preferences.drain(), layout.drain()])
         .then(() => accounts.drain())
         .then((result) => {
-          if (result.deactivationNotSaved) {
+          if (result.deactivationNotSaved || result.offlineLockNotSaved) {
             const chinese =
               resolveLanguage(app.getPreferredSystemLanguages(), app.getLocale()) === 'zh-Hans'
             const choice = dialog.showMessageBoxSync({
@@ -251,9 +253,13 @@ else
               buttons: chinese ? ['取消', '仍然退出'] : ['Cancel', 'Quit anyway'],
               defaultId: 0,
               cancelId: 0,
-              message: chinese
-                ? 'GitHub 账号状态未保存，重启后可能重新连接。仍要退出吗？'
-                : 'Kiroku could not save your GitHub account status. It may reconnect on restart. Quit anyway?',
+              message: result.offlineLockNotSaved
+                ? chinese
+                  ? '无法保存 GitHub 离线副本的访问限制。重启后可能重新连接账号并显示受限内容。请恢复存储写入权限后重试。仍要退出吗？'
+                  : 'Kiroku could not lock offline copies. Restarting may reconnect the account and expose restricted content. Restore write access and try again. Quit anyway?'
+                : chinese
+                  ? 'GitHub 账号状态未保存，重启后可能重新连接。仍要退出吗？'
+                  : 'Kiroku could not save your GitHub account status. It may reconnect on restart. Quit anyway?',
             })
             if (choice !== 1) {
               sync.resume()

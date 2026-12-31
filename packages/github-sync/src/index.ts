@@ -80,6 +80,8 @@ export type SyncError = ForgeWarning & {
     | 'network_error'
     | 'timeout'
     | 'provider_error'
+  /** The denied GraphQL field, when GitHub identifies the repository or item. */
+  scope?: 'repository' | 'target'
   retryAt?: Date
   /** CLI verification can use the REST core budget before a status query starts. */
   rateLimitResource?: 'core'

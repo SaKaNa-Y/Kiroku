@@ -66,6 +66,8 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'githubReview',
     'githubInbox',
     'githubActions',
+    'githubOffline',
+    'onLibraryDenied',
     'githubRelated',
     'githubWork',
     'onGitHubAccessDenied',

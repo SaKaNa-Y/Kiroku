@@ -10,6 +10,7 @@ import type { ChecksInput, ChecksOutput } from './checks'
 import type { ReviewInput, ReviewOutput } from './review'
 import type { InboxInput, InboxOutput } from './inbox'
 import type { ActionsInput, ActionsOutput } from './actions'
+import type { OfflineInput, OfflineOutput, OfflineScope } from './offline'
 import type { RelatedInput, RelatedOutput } from './related'
 import type { WorkInput, WorkOutput } from './github-work'
 import type { DiagnosticsBridge } from './diagnostics'
@@ -36,6 +37,7 @@ export type GitHubCliHint =
 export type WorkScope = { repo: string; number?: number }
 
 export interface GitHubApi {
+  onLibraryDenied(listener: (version: string, scopes: OfflineScope[]) => void): () => void
   onGitHubAccessDenied(
     listener: (version: string, denied: WorkScope, started?: number) => void,
   ): () => void
@@ -45,6 +47,7 @@ export interface GitHubApi {
   githubReview(input: ReviewInput): Promise<Result<ReviewOutput, CommonError>>
   githubInbox(input: InboxInput): Promise<Result<InboxOutput, CommonError>>
   githubActions(input: ActionsInput): Promise<Result<ActionsOutput, CommonError>>
+  githubOffline(input: OfflineInput): Promise<Result<OfflineOutput, CommonError>>
   githubRelated(input: RelatedInput): Promise<Result<RelatedOutput, CommonError>>
   githubWork(input: WorkInput): Promise<Result<WorkOutput, CommonError>>
   onGitHubSessionEnded(listener: (version: string) => void): () => void
@@ -132,8 +135,10 @@ export const channels = {
   githubReview: 'kiroku:github-review',
   githubInbox: 'kiroku:github-inbox',
   githubActions: 'kiroku:github-actions',
+  githubOffline: 'kiroku:github-offline',
   githubRelated: 'kiroku:github-related',
   githubWork: 'kiroku:github-work',
+  libraryDenied: 'kiroku:library-denied',
   githubAccessDenied: 'kiroku:github-access-denied',
   githubSessionEnded: 'kiroku:github-session-ended',
   openTokenForm: 'kiroku:open-token-form',
@@ -185,6 +190,7 @@ export interface Requests extends ReaderApi {
   githubReview: GitHubApi['githubReview']
   githubInbox: GitHubApi['githubInbox']
   githubActions: GitHubApi['githubActions']
+  githubOffline: GitHubApi['githubOffline']
   githubRelated: GitHubApi['githubRelated']
   githubWork: GitHubApi['githubWork']
   openTokenForm: GitHubApi['openTokenForm']

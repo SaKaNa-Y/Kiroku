@@ -1,3 +1,4 @@
+import { registerOffline } from './github-offline.mjs'
 import { registerActions } from './github-actions.mjs'
 import { registerInbox } from './github-inbox.mjs'
 import { registerRelated } from './github-related.mjs'
@@ -61,6 +62,7 @@ export function registerGitHub() {
   registerRelated(fixture)
   registerInbox(fixture)
   registerActions(fixture)
+  registerOffline(fixture)
   registerReview(fixture)
   registerReviewDrafts(fixture)
   registerReviewStatus(fixture)

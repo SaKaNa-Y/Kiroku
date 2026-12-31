@@ -11,6 +11,11 @@ export interface GitHubSession {
   readOrder?: number
   denied?(scope: WorkScope): void
   foreground?(): boolean
+  /** Bound to a verified credential across frames, rotated with the CLI token. */
+  offlineCredential?: string
+  offlineOnly?: boolean
+  offlineVerified?(): boolean
+  identityMismatch?(): void
   hasDraft?(thread: InboxThread): Promise<boolean | undefined>
   account: Account
   /** Cancellation for the active request. */

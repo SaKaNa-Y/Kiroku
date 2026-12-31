@@ -7,6 +7,7 @@ import { addAbortListener } from 'node:events'
 import type { RequestProvider, SyncOptions } from '#src/index'
 import type {
   PullFacts,
+  WorkActivity,
   WorkComment,
   WorkItem,
   WorkPage,
@@ -152,6 +153,45 @@ function withoutField(source: unknown, path: unknown[]): unknown {
   return undefined
 }
 
+function total(connection: unknown) {
+  const value = object(connection) && connection.totalCount
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function activity(
+  item: WorkItem,
+  node: Record<string, unknown>,
+  visible: number,
+): WorkActivity | undefined {
+  const { id, title, state, updatedAt, pull } = item
+  const comments = total(node.comments)
+  // A field error can remove one of the most recent comments. Do not
+  // acknowledge a version that the conversation did not actually show.
+  if (comments === undefined || visible !== Math.min(comments, 10)) return
+  const common = { id, title, state, updatedAt, comments }
+  if (!pull) return common
+  const reviews = total(node.reviewCount)
+  const threads = total(node.threadCount)
+  const base = node.baseRefOid
+  if (
+    !pull.head ||
+    pull.review === 'UNKNOWN' ||
+    reviews === undefined ||
+    threads === undefined ||
+    typeof base !== 'string' ||
+    !/^[a-f0-9]{40}$/.test(base)
+  )
+    return
+  return {
+    ...common,
+    head: pull.head,
+    base,
+    review: pull.review === 'NONE' ? null : pull.review,
+    reviews,
+    threads,
+  }
+}
+
 function thread(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'thread' }>,
@@ -210,6 +250,7 @@ function thread(
     item: value,
     body: node.bodyText,
     comments,
+    activity: activity(value, node, comments.length),
     partial,
   }
 }
@@ -346,6 +387,31 @@ export async function readGitHubWork(
     if (response.status !== 200 || !object(data)) return failure
     if (!object(data.viewer) || data.viewer.databaseId !== viewerId) return account
 
+    // Preserve an explicit denial even if another resolver was throttled
+    // or did not provide a path. A nested field alone cannot revoke access.
+    if (query.kind === 'thread') {
+      const root = 'id' in query ? 'node' : 'repository'
+      let targetDenied = false
+      for (const error of errors) {
+        if (
+          !object(error) ||
+          !Array.isArray(error.path) ||
+          error.path[0] !== root ||
+          isThrottled(error)
+        )
+          continue
+        const code = error.type ?? (object(error.extensions) ? error.extensions.code : undefined)
+        if (code !== 'FORBIDDEN' && code !== 'NOT_FOUND' && code !== 'INSUFFICIENT_SCOPES') continue
+        if (error.path.length === 1) return inaccessible(query)
+        if (
+          root === 'repository' &&
+          error.path.length === 2 &&
+          error.path[1] === 'issueOrPullRequest'
+        )
+          targetDenied = true
+      }
+      if (targetDenied) return inaccessible(query, true)
+    }
     const roots = query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
     const readable = { ...data }
     let partial = false

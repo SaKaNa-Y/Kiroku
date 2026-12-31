@@ -31,6 +31,7 @@ export function checkAccess(
     repository.issueOrPullRequest === null
   let denied = false
   for (const entry of errors) {
+    if (isWorkThrottled(entry)) continue
     const { path, type, extensions } = fields(entry)
     const code = String(type ?? fields(extensions).code)
     if (!['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES', 'UNAUTHORIZED'].includes(code)) continue
