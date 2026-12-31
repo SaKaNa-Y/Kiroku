@@ -320,6 +320,7 @@ export function Reader({
         )
       : reader.current?.querySelector<HTMLElement>('[data-description]')
     if (!node) {
+      title.current?.focus()
       miss(true)
       return
     }
@@ -419,6 +420,7 @@ export function Reader({
           </div>
         ) : (
           <>
+            {unavailable && <p role="status">{t('workLinks.missing')}</p>}
             {visits.missingRecord && <p role="status">{t('workLinks.recordMissing')}</p>}
             <small>
               {item.author && '@' + item.author + ' · '}
@@ -437,6 +439,8 @@ export function Reader({
               <>
                 {account && (
                   <ReviewPanel
+                    key={'review-' + session.review.key}
+                    onOpen={session.review.opened}
                     item={item}
                     account={account}
                     onFocusChange={onFocusChange}
@@ -447,6 +451,8 @@ export function Reader({
                 {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
                 {account && (
                   <ChecksPanel
+                    key={'checks-' + session.checks.key}
+                    onOpen={session.checks.opened}
                     suspended={reviewing}
                     account={account}
                     item={item}
@@ -531,6 +537,7 @@ export function Reader({
                   <Related
                     ref={links}
                     key={thread.confirmed}
+                    thread={thread}
                     autoOpen={visits.index > 0}
                     openRecord={(record) => navigate('link', item.id, record)}
                     item={item}
@@ -542,7 +549,6 @@ export function Reader({
                     source={focusSource}
                   />
                 )}
-                {unavailable && <small role="status">{t('workLinks.missing')}</small>}
               </>
             )}
           </>

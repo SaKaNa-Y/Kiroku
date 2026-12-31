@@ -3,6 +3,7 @@ import { statusProvider, VerificationLimit, verificationFailure, withRecordsLimi
 import { allowance, object, secondaryLimit, timestamp } from '#src/status'
 import { targetResolver, targetUrl } from '#src/targets'
 import { workQuery } from '#src/work-query'
+import { createHash } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import type { RequestProvider, SyncOptions } from '#src/index'
 import type {
@@ -152,6 +153,13 @@ function withoutField(source: unknown, path: unknown[]): unknown {
   return undefined
 }
 
+// A change to a link target can leave GitHub's rendered text unchanged.
+// Only send the digest of the source Markdown across the desktop bridge.
+export function workSourceDigest(markdown: unknown) {
+  if (typeof markdown === 'string' && markdown.length <= 64 * 1024)
+    return createHash('sha256').update(markdown).digest('hex')
+}
+
 function thread(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'thread' }>,
@@ -197,7 +205,7 @@ function thread(
           ? entry.url
           : undefined
       comments.push({
-        ...(id && { id }),
+        ...(id && { id, sourceDigest: workSourceDigest(entry.body) }),
         ...(url && { url }),
         author: author(entry.author),
         body: entry.bodyText,
@@ -209,6 +217,7 @@ function thread(
     kind: 'thread',
     item: value,
     body: node.bodyText,
+    sourceDigest: workSourceDigest(node.body),
     comments,
     partial,
   }
@@ -268,6 +277,16 @@ function isThrottled(error: unknown) {
         (typeof error.message === 'string' && /api rate limit exceeded/i.test(error.message)) ||
         (object(error.extensions) && error.extensions.code === 'RATE_LIMITED')))
   )
+}
+
+// ResumeThread asks for one node by ID. A request-level rejection can
+// omit data entirely. Denials on individual fields still allow siblings.
+function deniesResume(error: unknown) {
+  if (!object(error) || isThrottled(error)) return false
+  const { path, type, extensions } = error
+  if (Array.isArray(path) && path.length && (path.length !== 1 || path[0] !== 'node')) return false
+  const code = type ?? (object(extensions) && extensions.code)
+  return ['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES', 'UNAUTHORIZED'].includes(String(code))
 }
 
 // A CLI credential check can outlive this caller and still serve other requests.
@@ -343,8 +362,11 @@ export async function readGitHubWork(
     if (response.status === 401) return account
     if (response.status === 403 || response.status === 404)
       return throttled ? failure : inaccessible(query)
-    if (response.status !== 200 || !object(data)) return failure
-    if (!object(data.viewer) || data.viewer.databaseId !== viewerId) return account
+    if (response.status !== 200) return failure
+    if (object(data) && (!object(data.viewer) || data.viewer.databaseId !== viewerId))
+      return account
+    if ('id' in query && errors.some(deniesResume)) return inaccessible(query)
+    if (!object(data)) return failure
 
     const roots = query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
     const readable = { ...data }

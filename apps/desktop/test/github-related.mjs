@@ -21,6 +21,15 @@ export async function prepareRelated(context) {
     const issue = nodes.find((x) => x.number === 27)
     const note = sample(92, 'Keep evening services in local time')
     nodes.push(next, note)
+    const description = {
+      body: 'See [the previous change](https://github.com/demo/transit/pull/32).',
+      bodyText: 'See the previous change.',
+    }
+    const reply = {
+      id: 'IC_reply',
+      body: 'Check **#27** and #92 before changing the transfer window.',
+      bodyText: 'Check #27 and #92 before changing the transfer window.',
+    }
     globalThis.relatedRequests = []
     const request = globalThis.fetch
     globalThis.fetch = async (url, init) => {
@@ -36,8 +45,8 @@ export async function prepareRelated(context) {
         const group = (nodes) => ({ nodes, pageInfo })
         const fields = {
           ...item,
-          body: '',
-          comments: group(number === 81 ? [{ id: 'IC_reply', body: 'Check #27 and #92' }] : []),
+          body: number === 81 ? description.body : '',
+          comments: group(number === 81 ? [{ id: reply.id, body: reply.body }] : []),
           timelineItems: group([]),
         }
         if (item.__typename === 'PullRequest') {
@@ -74,8 +83,10 @@ export async function prepareRelated(context) {
       if (query.includes('ResumeThread') || query.includes('WorkThread')) {
         const { data } = await response.json()
         const item = data.node ?? data.repository?.issueOrPullRequest
-        if (item?.number === 81)
-          item.comments.nodes[0].bodyText = 'Check #27 and #92 before changing the transfer window.'
+        if (item?.number === 81) {
+          Object.assign(item, description)
+          Object.assign(item.comments.nodes[0], reply)
+        }
         return Response.json({ data })
       }
       return response
@@ -88,6 +99,46 @@ export async function prepareRelated(context) {
 }
 
 export function registerRelated(fixture) {
+  test(
+    'only jumps to mentions when the visible comment or description still matches',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareRelated(context)
+      const reader = page.locator('.work-reader')
+      const row = (number) => reader.locator('.related-row').filter({ hasText: '#' + number })
+      const source = (number) => row(number).getByRole('button', { name: /Mentioned here/ })
+      await reader.getByRole('button', { name: 'Related work', exact: true }).click()
+      await source(27).click()
+      await reader.locator('[data-comment="IC_reply"]:focus').waitFor()
+      await reader.getByText('Stack 2 / 3').click()
+      await source(32).click()
+      await reader.locator('[data-description]:focus').waitFor()
+      await context.app.evaluate(() => {
+        const fetch = globalThis.fetch
+        globalThis.fetch = async (url, init) => {
+          const response = await fetch(url, init)
+          if (!init?.body || !JSON.parse(init.body).query?.includes('KirokuRelated'))
+            return response
+          const { data } = await response.json()
+          const item = data.repository.pullRequest
+          // The link label still renders as “the previous change”.
+          item.body = item.body.replace('pull/32', 'issues/27')
+          item.comments.nodes[0].body = 'Check #32 only.'
+          return Response.json({ data })
+        }
+      })
+      await reader.getByRole('button', { name: 'Refresh links' }).click()
+      await reader.getByText('Stack 2 / 3').click()
+      for (const number of [27, 32]) {
+        await row(number)
+          .getByText(/Refresh the conversation to see the source/)
+          .waitFor()
+        assert.equal(await source(number).count(), 0)
+      }
+    },
+  )
+
   test(
     'hides a denied conversation and restores only its visit positions after a later refresh succeeds',
     { timeout: 30000 },

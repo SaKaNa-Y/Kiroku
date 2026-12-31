@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { WorkItem, WorkComment } from '@kiroku/github-sync/work'
+import type { WorkItem, WorkComment, WorkResult } from '@kiroku/github-sync/work'
 import type { RelatedLink, RelatedGroup, RelatedOutput } from '../../../shared/related'
 import { omitDenied } from '../../../shared/related'
 import type { CollectionView, WorkScope } from '../../../shared/bridge'
@@ -8,6 +8,8 @@ import { related } from '../recap/context'
 import { useCheckLabels } from '../GitHubWorkStatus'
 import { nextRead, type Visits } from './visits'
 import './related.css'
+
+type Thread = Extract<WorkResult, { kind: 'thread' }>
 
 export function History({
   visits,
@@ -88,12 +90,14 @@ function Handoff({ item, comment }: { item: WorkItem; comment?: WorkComment }) {
 
 function Links({
   group,
+  thread,
   current,
   follow,
   source,
   busy,
 }: {
   group: RelatedGroup
+  thread: Thread
   current: WorkItem
   follow: (link: RelatedLink) => void
   source: (id?: string) => void
@@ -107,6 +111,10 @@ function Links({
   const mentions = links.filter((l) => !l.closing)
   function row(entry: RelatedLink) {
     const active = entry.id === current.id
+    const { outgoing } = entry
+    const visibleDigest = outgoing?.comment
+      ? thread.comments.find((comment) => comment.id === outgoing.comment)?.sourceDigest
+      : thread.sourceDigest
     return (
       <div key={entry.id} className="related-row" aria-current={active || undefined}>
         <button className="related-link" disabled={active || busy} onClick={() => follow(entry)}>
@@ -131,11 +139,14 @@ function Links({
             <small>{entry.pull ? t('workLinks.mayClose') : t('workLinks.addresses')}</small>
           )}
           {entry.incoming && <small>{t('workLinks.incoming')}</small>}
-          {entry.outgoing && (
-            <button title={t('workLinks.source')} onClick={() => source(entry.outgoing?.comment)}>
-              {t('workLinks.outgoing')} ↗
-            </button>
-          )}
+          {outgoing &&
+            (outgoing.digest && visibleDigest === outgoing.digest ? (
+              <button title={t('workLinks.source')} onClick={() => source(outgoing.comment)}>
+                {t('workLinks.outgoing')} ↗
+              </button>
+            ) : (
+              <small>{t('workLinks.refreshSource')}</small>
+            ))}
         </div>
       </div>
     )
@@ -199,6 +210,7 @@ export interface RelatedControl {
 export function Related({
   ref,
   item,
+  thread,
   comment,
   version,
   autoOpen,
@@ -213,6 +225,7 @@ export function Related({
   autoOpen?: boolean
   openRecord: (record: string) => void
   item: WorkItem
+  thread: Thread
   comment?: WorkComment
   collection?: CollectionView
   busy: boolean
@@ -308,7 +321,14 @@ export function Related({
             </small>
           )}
           {data?.kind === 'links' && (
-            <Links group={data} current={item} busy={busy} follow={follow} source={source} />
+            <Links
+              group={data}
+              thread={thread}
+              current={item}
+              busy={busy}
+              follow={follow}
+              source={source}
+            />
           )}
           {collection && records.length > 0 && (
             <details>

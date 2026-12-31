@@ -136,6 +136,7 @@ export function evaluate(rule: Rule, facts: Facts, now: number): Match {
       check('olderRelease', (value) => value === true)
       break
     case 'report':
+      check('type', (type) => type === 'PullRequest')
       // A new sender or report kind needs its own explicit preset decision.
       check('reportSender', (login) => login.toLowerCase() === 'codecov[bot]')
       check('reportType', (type) => type === 'coverage-summary')

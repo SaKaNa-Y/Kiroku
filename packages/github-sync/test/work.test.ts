@@ -201,6 +201,42 @@ test('reads only the requested thread with canonical variables and bounded recen
   }
 })
 
+test('identifies link target edits without returning the underlying Markdown', async () => {
+  const description = '[Please review](https://github.com/demo/transit/pull/81)'
+  const comment = {
+    ...thread.comments.nodes[0],
+    id: 'IC_one',
+    body: '[Looks good](https://github.com/demo/transit/issues/27)',
+  }
+  const node = { ...thread, body: description, comments: page(comment) }
+  const original = setup({ repository: { issueOrPullRequest: node } })
+  const before = await original.read({ kind: 'read', target: pull.url })
+  const edited = setup({
+    node: {
+      ...node,
+      body: description.replace('81', '82'),
+      comments: page({ ...comment, body: comment.body.replace('27', '28') }),
+    },
+  })
+  const after = await edited.read({ kind: 'resume', id: thread.id })
+  for (const { calls } of [original, edited]) {
+    const body = calls[0][2]?.body as { query: string }
+    assert.match(body.query, /body bodyText comments\(last: 10\)/)
+    assert.match(body.query, /createdAt body bodyText/)
+  }
+  assert.equal(before.kind, 'thread')
+  assert.equal(after.kind, 'thread')
+  for (const [a, b] of [
+    [before, after],
+    [before.comments[0], after.comments[0]],
+  ]) {
+    assert.equal(a.body, b.body)
+    assert.ok(a.sourceDigest && b.sourceDigest)
+    assert.notEqual(a.sourceDigest, b.sourceDigest)
+  }
+  assert.doesNotMatch(JSON.stringify([before, after]), /\]\(https:/)
+})
+
 test('rejects foreign hosts, credentials and invalid identifiers before dispatch', async () => {
   const { read, calls } = setup({})
   for (const target of [
@@ -388,6 +424,26 @@ test('isolates a failed author or comment within a conversation, including after
       ],
     )
   }
+})
+
+test('separates rejected resume requests from temporary failures and partial reads', async () => {
+  const request = { kind: 'resume', id: thread.id } as const
+  const read = (...errors: unknown[]) =>
+    readGitHubWork(
+      { request: async () => ({ status: 200, headers: new Headers(), data: { errors } }) },
+      56,
+      request,
+      { signal: new AbortController().signal },
+    )
+  const denied = { kind: 'error', reason: 'inaccessible' }
+  const limited = { type: 'RATE_LIMITED', path: ['rateLimit'] }
+  assert.deepEqual(await read({ type: 'NOT_FOUND' }), denied)
+  assert.deepEqual(await read(limited, { type: 'FORBIDDEN', path: ['node'] }), denied)
+  assert.deepEqual(await read({ extensions: { code: 'INSUFFICIENT_SCOPES' } }), denied)
+  assert.deepEqual(await read(limited), { kind: 'error', reason: 'limited' })
+  assert.deepEqual(await read({ type: 'INTERNAL' }), { kind: 'error', reason: 'unavailable' })
+  const partial = setup({ node: thread }, [{ type: 'FORBIDDEN', path: ['node', 'comments'] }])
+  assert.equal((await partial.read(request)).kind, 'thread')
 })
 
 test('reports a budget limit without hiding a separate access denial', async () => {
