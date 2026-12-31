@@ -505,7 +505,8 @@ function Review({ item, account, onFocusChange, observeHead, onSubmitted }: Prop
                             const viewed = data.local.viewed.filter(
                               (mark) =>
                                 mark.path !== file.path &&
-                                data.files.some((entry) => entry.path === mark.path),
+                                (data.partial ||
+                                  data.files.some((entry) => entry.path === mark.path)),
                             )
                             if (event.target.checked)
                               viewed.push({ path: file.path, version: file.version })
