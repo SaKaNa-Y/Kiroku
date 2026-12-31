@@ -8,7 +8,8 @@ import {
   lastGitHubDestination,
   rememberGitHubDestination,
   latestItem,
-  observedChecks,
+  observedHead,
+  withoutReview,
   mergeWork,
   updateListed,
   type Observation,
@@ -122,9 +123,33 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     }),
   )
 
+  const updateEvidence = useCallback((id: string, change: (entry: Observation) => Observation) => {
+    const update = <T extends Observation>(entry: T): T =>
+      entry.item.id === id ? { ...entry, ...change(entry) } : entry
+    setResults(({ list, recent }) => ({
+      list: list && { ...list, rows: list.rows.map(update), deferred: list.deferred.map(update) },
+      recent: recent.map(update),
+    }))
+    setThread((old) => {
+      if (!old || old.item.id !== id) return old
+      const next = update(old)
+      return { ...next, headMoved: old.headMoved || old.item.pull?.head !== next.item.pull?.head }
+    })
+  }, [])
+
+  const submitted = useRef(new Set<string>())
+  function invalidateReview(id: string) {
+    updateEvidence(id, (entry) => ({ ...entry, item: withoutReview(entry.item) }))
+  }
+  function reviewSubmitted(id: string) {
+    submitted.current.add(id)
+    invalidateReview(id)
+  }
+
   async function load(request: WorkRequest) {
     if (offline) return
     const ticket = invalidate()
+    submitted.current.clear()
     setPending(request)
     setError(undefined)
     const result = await window.kiroku.githubWork({ version, request })
@@ -195,37 +220,23 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       )
       remember(data.item.id)
     }
+    // A work read already in flight when the review was sent may still carry
+    // the old approval. Keep its navigation result, but discard that verdict.
+    for (const id of submitted.current) invalidateReview(id)
   }
 
-  // Checks and reviews can finish in a different order. A slow response
-  // must not roll a newer observed head back to the previous commit.
   const issued = useRef(0)
-  const accepted = useRef(0)
-  const observeHead = useCallback((id: string, ticket: number) => {
-    const order = ++issued.current
-    return (value: ChecksOverview | string) => {
-      if (order < accepted.current) return
-      accepted.current = order
-      const head: ChecksOverview =
-        typeof value === 'string'
-          ? { kind: 'overview', sha: value, state: 'unknown', partial: true, checks: [] }
-          : value
-      const update = <T extends Observation>(entry: T): T =>
-        entry.item.id === id &&
-        entry.confirmed <= ticket &&
-        (typeof value !== 'string' || entry.item.pull?.head !== value)
-          ? { ...entry, item: observedChecks(entry.item, head) }
-          : entry
-      setResults(({ list, recent }) => ({
-        list: list && { ...list, rows: list.rows.map(update), deferred: list.deferred.map(update) },
-        recent: recent.map(update),
-      }))
-      setThread((old) => {
-        if (!old || old.confirmed > ticket || old.item.id !== id) return old
-        return { ...update(old), headMoved: old.headMoved || old.item.pull?.head !== head.sha }
-      })
-    }
-  }, [])
+  const observeHead = useCallback(
+    (id: string, ticket: number) => {
+      const order = ++issued.current
+      return (value: ChecksOverview | string) => {
+        updateEvidence(id, (entry) =>
+          entry.confirmed > ticket ? entry : observedHead(entry, order, value),
+        )
+      }
+    },
+    [updateEvidence],
+  )
 
   function toggleWait({ id, updatedAt, state }: WorkItem) {
     if (thread?.item.id !== id || state !== 'OPEN') return
@@ -273,6 +284,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     waits,
     toggleWait,
     observeHead,
+    reviewSubmitted,
     evidenceVersion: Math.max(
       thread?.confirmed ?? 0,
       list?.rows.find((row) => row.item.id === thread?.item.id)?.confirmed ?? 0,

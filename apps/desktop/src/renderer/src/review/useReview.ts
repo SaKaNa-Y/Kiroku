@@ -42,6 +42,7 @@ export function useReview(
   item: WorkItem,
   account: Account,
   observeHead: () => (sha: string) => void,
+  onSubmitted: () => void,
 ) {
   const [data, setData] = useState<ReviewData>()
   const [status, setStatus] = useState<Status>()
@@ -213,6 +214,11 @@ export function useReview(
         ticket: preview.ticket,
         confirmed: true,
       })
+      if (
+        preview.action.kind === 'submit' &&
+        (result.kind === 'sent' || (result.kind === 'error' && result.reason === 'uncertain'))
+      )
+        onSubmitted()
       // Reload receipts and pending comments even on a failed or interrupted append.
       if (!active.current) return
       setReceipt(writeReceipt(preview.action, result))

@@ -1,6 +1,7 @@
+import type { ChecksOverview } from '../../shared/checks'
 import type { PullFacts, WorkItem, WorkRole } from '@kiroku/github-sync/work'
 import { expect, it } from 'vitest'
-import { filterWork, mergeWork, updateListed } from './github-work'
+import { filterWork, mergeWork, observedHead, updateListed } from './github-work'
 import { groupWork, workStatus } from './github-work-status'
 
 const pull: PullFacts = {
@@ -252,4 +253,26 @@ it('counts a multi-role PR once and keeps both filters when grouping loaded page
   expect(groupWork(updateListed(ready, { ...item, state: 'MERGED' }, 4).rows, waits).mine).toEqual(
     [],
   )
+})
+
+it('takes delayed check evidence only for the current head and before a newer check', () => {
+  const first = { item, confirmed: 1 }
+  const sha = 'a'.repeat(40)
+  const checks: ChecksOverview = {
+    kind: 'overview',
+    sha,
+    checks: [],
+    partial: false,
+    state: 'failed',
+  }
+  const reviewed = observedHead(first, 3, sha)
+  const failed = observedHead(reviewed, 2, checks)
+  expect(failed.item.pull).toMatchObject({ head: sha, checks: 'FAILURE', review: 'APPROVED' })
+  expect(observedHead(failed, 1, { ...checks, state: 'passed' })).toBe(failed)
+
+  const newer = 'b'.repeat(40)
+  const moved = observedHead(first, 2, newer)
+  expect(moved.item.pull).toMatchObject({ head: newer, checks: 'UNKNOWN', review: 'UNKNOWN' })
+  expect(observedHead(moved, 1, checks)).toBe(moved)
+  expect(observedHead(moved, 1, sha)).toBe(moved)
 })
