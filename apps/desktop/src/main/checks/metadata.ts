@@ -68,7 +68,14 @@ export function validPath(path: string) {
   )
 }
 
-function annotation(raw: unknown): Annotation {
+function annotationTarget(target: Target, sha: string, path: string, line: number, end: number) {
+  const encoded = path.split('/').map(encodeURIComponent).join('/')
+  const file = 'https://github.com/' + target.repo + '/blob/' + sha + '/' + encoded
+  const range = '#L' + line + (end > line ? '-L' + end : '')
+  return { file, url: file + range }
+}
+
+function annotation(raw: unknown, target: Target, sha: string): Annotation {
   const value = fields(raw)
   const location = fields(value.location)
   const start = fields(location.start).line
@@ -76,6 +83,13 @@ function annotation(raw: unknown): Annotation {
   const path = text(value.path, 1025)
   const line = positive(start) ? start : 0
   const end = positive(last) ? last : line
+  // A PR job may have checked out a merge commit. Only offer the source
+  // GitHub pins on this annotation, independently of the job's working tree.
+  let source = false
+  if (validPath(path) && line > 0 && positive(last) && end >= line && end <= 2147483647) {
+    const pinned = annotationTarget(target, sha, path, line, end)
+    source = value.blobUrl === pinned.file || value.blobUrl === pinned.url
+  }
   return {
     path,
     line,
@@ -87,7 +101,7 @@ function annotation(raw: unknown): Annotation {
         : value.annotationLevel === 'WARNING'
           ? 'warning'
           : 'notice',
-    source: validPath(path) && line > 0 && end >= line && end <= 2147483647,
+    source,
   }
 }
 
@@ -192,7 +206,10 @@ function check(raw: unknown, target: Target, sha: string): CheckRow | undefined 
     external: suite.workflowRun == null ? { address: providerAddress(node.detailsUrl) } : undefined,
     description: text(node.title || node.summary, 2048),
     state: state(node.conclusion, node.status),
-    annotations: values.slice(0, 5).filter(Boolean).map(annotation),
+    annotations: values
+      .slice(0, 5)
+      .filter(Boolean)
+      .map((note) => annotation(note, target, sha)),
     partial:
       !Array.isArray(annotations.nodes) ||
       fields(annotations.pageInfo).hasNextPage !== false ||
@@ -219,7 +236,7 @@ const commitFields = `
           id name status conclusion title summary detailsUrl repository { nameWithOwner }
           checkSuite { app { name } commit { oid } workflowRun { resourcePath runAttempt runNumber workflow { name } } }
           annotations(first: 5) { pageInfo { hasNextPage } nodes {
-            annotationLevel path title message location { start { line } end { line } }
+            annotationLevel blobUrl path title message location { start { line } end { line } }
           } }
         }
         ... on StatusContext { id context state creator { login } description targetUrl commit { oid } }
@@ -327,12 +344,13 @@ export async function overview(
     const commit = revision
       ? fields(repository.object)
       : fields(fields(Array.isArray(nodes) && nodes[0]).commit)
-    if ((!revision && pr.number !== target.number) || !isCommit(head) || head !== commit.oid) {
+    if ((!revision && pr.number !== target.number) || !isCommit(head)) {
       throw new GitHubFailure(409)
     }
-    if (output && output.sha !== head) {
-      // Both identifiers on the later page agree, but its cursor belonged to
-      // the previous head. Withdraw the old verdict until a fresh first page.
+    if (revision && head !== commit.oid) throw new GitHubFailure(409)
+    if (head !== commit.oid || (output && output.sha !== head)) {
+      // The PR confirms its head, but the rollup or cursor belongs to another
+      // commit. Withdraw the old verdict in the reader and work overview.
       return { kind: 'overview', sha: head, checks: [], state: 'unknown', partial: true }
     }
     const rollup = fields(commit.statusCheckRollup)
@@ -553,10 +571,8 @@ export async function sourceFile(
     start = newline + 1
   }
   if (number < note.end) return
-  const path = note.path.split('/').map(encodeURIComponent).join('/')
-  const range = '#L' + note.line + (note.end > note.line ? '-L' + note.end : '')
   return {
-    url: 'https://github.com/' + target.repo + '/blob/' + sha + '/' + path + range,
+    url: annotationTarget(target, sha, note.path, note.line, note.end).url,
     preview: {
       kind: 'source' as const,
       path: note.path,

@@ -48,8 +48,15 @@ export async function prepareChecks(context) {
           {
             annotationLevel: 'FAILURE',
             path: target,
+            blobUrl: 'https://github.com/' + repo + '/blob/' + sha + '/' + target,
             message: 'Expected 7 minutes',
             location: { start: { line: 3 }, end: { line: 3 } },
+          },
+          {
+            annotationLevel: 'WARNING',
+            path: 'src/route.ts',
+            message: 'No confirmed revision',
+            location: { start: { line: 4 }, end: { line: 4 } },
           },
         ],
       },
@@ -280,6 +287,8 @@ export function registerChecks(fixture) {
       await page.getByRole('searchbox', { name: 'Find exact text' }).fill('Received 5 minutes')
       await button('Find').click()
       await page.getByText('Matching lines · 1').waitFor()
+      await page.locator('.ci-note code').filter({ hasText: 'src/route.ts:4' }).waitFor()
+      assert.equal(await button('src/route.ts:4').count(), 0)
       await button('src/transfer.ts:3').click()
       await page
         .locator('.ci-source [data-focus=true] code .shiki-token')
