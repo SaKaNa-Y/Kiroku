@@ -19,6 +19,7 @@ export function useLabels() {
     account: t('ciReader.account'),
     limited: t('ciReader.limited'),
     unavailable: t('ciReader.unavailable'),
+    expired: t('ciReader.expired'),
     busy: t('ciReader.busy'),
     source: t('ciReader.invalidSource'),
   } satisfies Record<Issue, string>

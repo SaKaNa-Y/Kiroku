@@ -1,4 +1,5 @@
-.github-work {
+.github-work,
+.ci-notification {
   --work-failure: light-dark(#ac3729, #ff9889);
   --work-success: light-dark(#176f44, #73d79f);
 }

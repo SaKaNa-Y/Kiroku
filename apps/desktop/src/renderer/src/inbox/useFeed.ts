@@ -8,6 +8,7 @@ export type Send = (request: InboxInput['request']) => Promise<InboxOutput>
 
 export function useFeed(account?: Account, paused = false) {
   const [revision, reset] = useState(0)
+  const [withdrawal, withdraw] = useState(0)
   const [asleep, sleep] = useState(false)
   const [bookmarks, setBookmarks] = useState<ReturnType<typeof bookmarkRows>>()
   const [feed, setFeed] = useState<InboxSnapshot>()
@@ -20,6 +21,10 @@ export function useFeed(account?: Account, paused = false) {
       : undefined
   const generation = useRef(0)
   const fetching = useRef(false)
+  const invalidate = useCallback(() => {
+    generation.current++
+    fetching.current = false
+  }, [])
 
   const send = useCallback<Send>(
     async (request) => {
@@ -113,14 +118,38 @@ export function useFeed(account?: Account, paused = false) {
     const end = window.kiroku.onGitHubSessionEnded((ended) => {
       if (ended === version) reset((v) => v + 1)
     })
-    const deny = window.kiroku.onGitHubAccessDenied((owner) => {
-      if (owner === version) reset((v) => v + 1)
+    const deny = window.kiroku.onGitHubAccessDenied((owner, scope) => {
+      if (owner !== version) return
+      if (scope.number === undefined) {
+        reset((v) => v + 1)
+        return
+      }
+      // Invalidate in-flight snapshots and remove this conversation before
+      // reloading status. An independent Actions notification can stay open.
+      invalidate()
+      setLoading(false)
+      setPending(undefined)
+      setBookmarks(undefined)
+      setFeed(
+        (old) =>
+          old && {
+            ...old,
+            partial: true,
+            lastComplete: undefined,
+            threads: old.threads.filter(
+              (item) =>
+                item.number !== scope.number ||
+                item.repo.toLowerCase() !== scope.repo.toLowerCase(),
+            ),
+          },
+      )
+      withdraw((v) => v + 1)
     })
     return () => {
       end()
       deny()
     }
-  }, [version])
+  }, [version, invalidate])
 
   const scope = JSON.stringify([version, asleep, revision])
   const [previous, setPrevious] = useState(scope)
@@ -139,11 +168,8 @@ export function useFeed(account?: Account, paused = false) {
     queueMicrotask(() => {
       if (ticket === generation.current) void load({ kind: 'status' })
     })
-    return () => {
-      generation.current = ticket + 1
-      fetching.current = false
-    }
-  }, [load, version, asleep, revision])
+    return invalidate
+  }, [load, version, asleep, revision, withdrawal, invalidate])
 
   const pollAt = feed?.nextPoll
   useEffect(() => {

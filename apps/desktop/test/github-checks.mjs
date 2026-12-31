@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { prepareWork } from './github-work.mjs'
+import { fakeStorage, prepareWork } from './github-work.mjs'
 
 export async function prepareChecks(context) {
   const page = await prepareWork(context)
@@ -218,6 +218,246 @@ export async function prepareChecks(context) {
 }
 
 export function registerChecks(fixture) {
+  test(
+    'pages through earlier commits without disturbing an open step',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareChecks(context)
+      await context.app.evaluate(() => {
+        const previous = globalThis.fetch
+        const sha = 'a'.repeat(40)
+        const earlier = 'c'.repeat(40)
+        globalThis.fetch = async (url, init) => {
+          const { query, variables } = init?.body ? JSON.parse(init.body) : {}
+          const envelope = (data) =>
+            Response.json({
+              data: {
+                viewer: { databaseId: 42 },
+                repository: { nameWithOwner: 'demo/transit', ...data },
+              },
+            })
+          if (query?.startsWith('query CheckHistory')) {
+            const first = !variables.before
+            const ids = first
+              ? [...Array.from({ length: 49 }, (_, i) => String(i).padEnd(40, 'd')), sha]
+              : [earlier]
+            return envelope({
+              pullRequest: {
+                number: 81,
+                headRefOid: sha,
+                baseRefOid: 'f'.repeat(40),
+                commits: {
+                  nodes: ids.map((oid) => ({ commit: { oid } })),
+                  totalCount: 51,
+                  pageInfo: { hasPreviousPage: first, startCursor: 'first' },
+                },
+              },
+            })
+          }
+          if (query?.startsWith('query RevisionChecks') && variables.sha === earlier)
+            return envelope({ object: { oid: earlier, statusCheckRollup: null } })
+          if (String(url).includes('/actions/runs?head_sha=')) {
+            const head_sha = new URL(url).searchParams.get('head_sha')
+            return Response.json({
+              total_count: 2,
+              workflow_runs: [17, 18].map((id) => ({
+                id,
+                name: 'Tests',
+                repository: { full_name: 'demo/transit' },
+                run_number: id,
+                head_sha,
+                run_attempt: 2,
+              })),
+            })
+          }
+          return previous(url, init)
+        }
+      })
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await button('Checks and logs').click()
+      await button('Jobs and steps').click()
+      await button('View log').click()
+      const active = page.locator('.ci-log:visible')
+      await active.getByText('End of step confirmed', { exact: true }).waitFor()
+      await active.getByRole('searchbox').fill('Received 5 minutes')
+      await button('Find').click()
+      await active.getByText('Matching lines · 1').waitFor()
+      await button('History').click()
+      await page.getByText('Commits loaded · 50 of 51').waitFor()
+      await button('Load earlier commits').click()
+      await page.getByText('Commits loaded · 51 of 51').waitFor()
+      assert.equal(await button('Load earlier commits').count(), 0)
+      await page.getByRole('combobox', { name: 'Earlier commit' }).selectOption('c'.repeat(40))
+      const runs = page.getByRole('combobox', { name: 'Workflow runs' })
+      await runs.locator('option[value="18"]').waitFor({ state: 'attached' })
+      await runs.selectOption('18')
+      await active.getByText('Matching lines · 1').waitFor()
+      assert.equal(
+        await context.app.evaluate(() => globalThis.checks.filter((x) => x === 'download').length),
+        1,
+      )
+    },
+  )
+
+  test(
+    'opens an original CI notification independently of the PR head and read preference',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      await fakeStorage(context.app)
+      const page = await prepareChecks(context)
+      await page.locator('.work-toolbar .work-back').first().click()
+      await page.locator('.github-work').waitFor({ state: 'hidden' })
+      await context.app.evaluate(() => {
+        const previous = globalThis.fetch
+        globalThis.nextHead = true
+        const base = 'https://api.github.com/repos/demo/transit'
+        const active = ['/428/attempts/1', '/429'].map((suffix, index) => ({
+          id: String(5401 + index),
+          unread: true,
+          reason: 'ci_activity',
+          updated_at: '2026-06-03T10:00:00Z',
+          repository: { full_name: 'demo/transit' },
+          subject: {
+            type: 'CheckSuite',
+            title: index ? 'Nightly build' : 'Transfer check',
+            url: base + '/actions/runs' + suffix,
+          },
+        }))
+        globalThis.changes = []
+        globalThis.fetch = async (url, init) => {
+          const address = String(url)
+          const { pathname, searchParams } = new URL(url)
+          if (pathname.startsWith('/notifications')) {
+            if (pathname === '/notifications')
+              return Response.json(searchParams.get('is_done') === 'true' ? [] : active)
+            const item = active.find((row) => pathname === '/notifications/threads/' + row.id)
+            if (item && init.method === 'GET') return Response.json(item)
+            globalThis.changes.push(init.method + ' ' + pathname)
+            if (item && init.method === 'PATCH') {
+              item.unread = false
+              return new Response(null, { status: 205 })
+            }
+            throw new Error('Unexpected write')
+          }
+          if (address === base + '/actions/runs/429/attempts/1')
+            return Response.json({
+              id: 429,
+              repository: { full_name: 'demo/transit' },
+              head_sha: 'a'.repeat(40),
+              run_number: 94,
+              run_attempt: 1,
+              conclusion: 'success',
+            })
+          if (address.startsWith(base + '/actions/runs/429/attempts/1/jobs?'))
+            return Response.json({ total_count: 0, jobs: [] })
+          if (address === base + '/actions/runs/428/attempts/3')
+            return Response.json({
+              id: 428,
+              repository: { full_name: 'demo/transit' },
+              head_sha: 'a'.repeat(40),
+              run_number: 94,
+              run_attempt: 3,
+              conclusion: 'success',
+            })
+          if (address.startsWith(base + '/actions/runs/428/attempts/3/jobs?'))
+            return Response.json({ total_count: 0, jobs: [] })
+          for (const id of [428, 429])
+            if (address === base + '/actions/runs/' + id)
+              return Response.json({
+                id,
+                name: 'CI',
+                head_sha: 'a'.repeat(40),
+                run_number: 94,
+                run_attempt: id === globalThis.newAttempt ? 3 : 2,
+                repository: { full_name: 'demo/transit' },
+                pull_requests: id === 428 ? [{ number: 81, url: base + '/pulls/81' }] : [],
+              })
+          return previous(url, init)
+        }
+      })
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      const row = (title) => page.locator('.triage-open').filter({ hasText: title })
+      const original = row('Transfer check')
+      const changes = () => context.app.evaluate(() => globalThis.changes)
+      await button('Inbox').click()
+      await page.getByLabel('Read account notifications').check()
+      await page.evaluate(() => Object.defineProperty(document, 'hasFocus', { value: () => true }))
+      await original.click()
+      await page.locator('.ci-head code[title="' + 'b'.repeat(40) + '"]').waitFor()
+      await page.locator('.ci-check').getByRole('button', { name: 'CI #94 · Attempt 1' }).waitFor()
+      assert.deepEqual(await changes(), [])
+      assert.equal(await context.app.evaluate(() => globalThis.checks.includes('download')), false)
+      await button('View log').click()
+      const active = page.locator('.ci-log:visible')
+      await active.getByText('End of step confirmed', { exact: true }).waitFor()
+      await active.getByRole('searchbox').fill('Received 5 minutes')
+      await button('Find').click()
+      await active.getByText('Matching lines · 1').waitFor()
+      const line = active.locator('[data-line="3"][data-focus="true"]')
+      await active.getByRole('textbox', { name: 'Line number' }).fill('3')
+      await button('Go to line').click()
+      await line.waitFor()
+      await page.getByRole('combobox', { name: 'Attempt', exact: true }).selectOption('2')
+      await button('CI #94 · Attempt 2').waitFor()
+      await page.locator('.ci-check').getByRole('button', { name: 'View log' }).click()
+      await active.getByRole('button', { name: 'CI #94 · Attempt 2' }).waitFor()
+      await active.getByText('End of step confirmed', { exact: true }).waitFor()
+      assert.equal(await line.count(), 0)
+      await button('Show current checks').click()
+      await button('Original notification').click()
+      await page.locator('.ci-check').getByRole('button', { name: 'CI #94 · Attempt 1' }).waitFor()
+      await active.getByText('Matching lines · 1').waitFor()
+      await line.waitFor()
+      assert.equal(
+        await context.app.evaluate(() => globalThis.checks.filter((x) => x === 'download').length),
+        2,
+      )
+      assert.deepEqual(await changes(), [])
+      await context.app.evaluate(() => {
+        globalThis.denyCheckRead = true
+      })
+      await button('Refresh checks').click()
+      await page.getByText(/The linked PR is unavailable/).waitFor()
+      assert.equal(await page.locator('.ci-head').count(), 0)
+      assert.equal(await button('History').count(), 0)
+      await context.app.evaluate(() => {
+        globalThis.newAttempt = 428
+      })
+      await button('Refresh runs').click()
+      const selected = page.getByRole('combobox', { name: 'Attempt', exact: true })
+      await selected.locator('option[value="3"]').waitFor({ state: 'attached' })
+      assert.equal(await selected.inputValue(), '1')
+      assert.equal(await page.locator('.ci-head').count(), 0)
+      await line.waitFor()
+      await active.getByText('Matching lines · 1').waitFor()
+      assert.equal(
+        await context.app.evaluate(() => globalThis.checks.filter((x) => x === 'download').length),
+        2,
+      )
+      await page.getByLabel('Mark as read when I open a conversation').check()
+      await row('Nightly build').click()
+      await page.getByText('The original attempt is unknown.').waitFor()
+      assert.equal(await page.locator('.ci-head').count(), 0)
+      await page.getByRole('combobox', { name: 'Attempt', exact: true }).selectOption('1')
+      await page.locator('.ci-check [data-state="passed"]').waitFor()
+      const attempts = page.getByRole('combobox', { name: 'Attempt', exact: true })
+      assert.equal(await attempts.locator('option[value="3"]').count(), 0)
+      await context.app.evaluate(() => {
+        globalThis.newAttempt = 429
+      })
+      await button('Refresh runs').click()
+      await attempts.locator('option[value="3"]').waitFor({ state: 'attached' })
+      assert.equal(await attempts.inputValue(), '1')
+      await page.getByText('The original attempt is unknown.').waitFor()
+      assert.deepEqual(await changes(), [])
+      await original.click()
+      await page.locator('.ci-check').getByRole('button', { name: 'CI #94 · Attempt 1' }).waitFor()
+      await original.locator('.triage-dot').waitFor({ state: 'detached' })
+      assert.deepEqual(await changes(), ['PATCH /notifications/threads/5401'])
+    },
+  )
   test('keeps the exit line when ten log lines exceed the byte budget', async (t) => {
     const context = await fixture(t)
     const page = await prepareChecks(context)

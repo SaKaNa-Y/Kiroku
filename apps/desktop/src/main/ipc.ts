@@ -207,6 +207,7 @@ export function registerImports(
   handle('githubChecks', checksInput, async ({ version, request }, frame) => {
     const gesture =
       request.kind === 'browser' ||
+      request.kind === 'actionsPage' ||
       request.kind === 'source' ||
       request.kind === 'open' ||
       request.kind === 'retry' ||
