@@ -133,11 +133,13 @@ export function ChecksPanel(props: Props) {
 
 function useVisibility() {
   const [online, setOnline] = useState(navigator.onLine)
+  const [visible, setVisible] = useState(!document.hidden)
   const [foreground, setForeground] = useState(!document.hidden && document.hasFocus())
   useEffect(() => {
     let sleeping = false
     const update = () => {
       setOnline(navigator.onLine)
+      setVisible(!sleeping && !document.hidden)
       setForeground(!sleeping && !document.hidden && document.hasFocus())
     }
     window.addEventListener('focus', update)
@@ -158,15 +160,15 @@ function useVisibility() {
       window.removeEventListener('online', update)
     }
   }, [])
-  return { online, foreground }
+  return { online, foreground, visible }
 }
 
 function Reader(props: Props) {
-  const { online, foreground } = useVisibility()
+  const { online, foreground, visible } = useVisibility()
   const { t } = useLabels()
   if (!online || props.account.status === 'offline')
     return <p role="status">{t('ciReader.offline')}</p>
-  return <ConnectedReader {...props} foreground={foreground} />
+  return <ConnectedReader {...props} foreground={foreground} visible={visible} />
 }
 
 function ConnectedReader({
@@ -176,7 +178,8 @@ function ConnectedReader({
   evidenceVersion,
   observeHead,
   foreground,
-}: Props & { foreground: boolean }) {
+  visible,
+}: Props & { foreground: boolean; visible: boolean }) {
   const { t, errors, status } = useLabels()
   const [reader] = useState(() => crypto.randomUUID())
   const [layout, setLayout] = useState<'summary' | 'all' | 'split'>('summary')
@@ -193,7 +196,7 @@ function ConnectedReader({
   const [selected, setSelected] = useState<string[]>([])
   const [attempts, setAttempts] = useState<Record<string, Attempt>>({})
   const [chosen, setChosen] = useState<Record<string, number>>({})
-  const [tabs, setTabs] = useState<LogTab[]>([])
+  const [tabs, setTabs] = useState<(LogTab & { failed?: boolean })[]>([])
   const [active, setActive] = useState('')
   const [showPassed, setShowPassed] = useState(false)
   const [filter, setFilter] = useState('')
@@ -212,6 +215,12 @@ function ConnectedReader({
       if (result.kind === 'error') {
         if (result.reason === 'limited') setLimited(true)
         if (result.reason === 'account') setDenied(true)
+        // A denied log invalidates all copies of this step, even if the
+        // requesting tab has since been hidden or selected again.
+        if (request.kind === 'verify' && result.reason === 'access') {
+          setIssue('access')
+          setTabs((list) => list.filter((tab) => tab.view !== request.view))
+        }
         if (result.revokedJob) {
           setIssue('access')
           setTabs((list) => list.filter((tab) => tab.job.id !== result.revokedJob))
@@ -394,10 +403,16 @@ function ConnectedReader({
     return () => window.clearTimeout(timer)
   }, [latest, foreground, focus, limited, denied, loadAttempt, account.status])
 
+  const failed = useCallback((view: string) => {
+    setTabs((tabs) => tabs.map((tab) => (tab.view === view ? { ...tab, failed: true } : tab)))
+  }, [])
+
   function open(run: RunRef, job: Job, step: Step) {
     const tab = tabs.find((existing) => sameStep(existing, run, job, step))
-    const view = tab?.view ?? crypto.randomUUID()
-    if (!tab) setTabs((list) => [...list, { view, run, job, step, manual }])
+    if (tab && !tab.failed) return setActive(tab.view)
+    const view = crypto.randomUUID()
+    const next = { view, run, job, step, manual }
+    setTabs((list) => (tab ? list.map((item) => (item === tab ? next : item)) : [...list, next]))
     setActive(view)
   }
 
@@ -735,7 +750,11 @@ function ConnectedReader({
                 key={tab.view}
                 tab={tab}
                 call={call}
-                visible={compare === 'sides' ? activePair.includes(tab) : focus === tab}
+                visible={
+                  visible && (compare === 'sides' ? activePair.includes(tab) : focus === tab)
+                }
+                failed={failed}
+                reopen={() => open(tab.run, tab.job, tab.step)}
                 close={() => setTabs((list) => list.filter((other) => other !== tab))}
               />
             ))}

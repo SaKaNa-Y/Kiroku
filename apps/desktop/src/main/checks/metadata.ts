@@ -8,7 +8,7 @@ import type {
   RunRef,
   Step,
 } from '../../shared/checks'
-import { checkAccess } from '../work-access'
+import { AccessDenied, checkAccess } from '../work-access'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 
 type Fields = Record<string, unknown>
@@ -269,7 +269,15 @@ const historyQuery = `query CheckHistory($owner: String!, $repo: String!, $numbe
 
 async function query(session: GitHubSession, target: Target, document: string, variables: Fields) {
   const [owner, repo] = target.repo.split('/')
-  const result = fields(await session.graphql(document, { owner, repo, ...variables }))
+  const result = fields(
+    await session.graphql(document, { owner, repo, ...variables }).catch((error) => {
+      // An HTTP denial provides no repository confirmation. Field-level
+      // errors in a successful response still use their own narrower scope.
+      if (error instanceof GitHubFailure && (error.status === 403 || error.status === 404))
+        throw new AccessDenied({ repo: target.repo.toLowerCase() })
+      throw error
+    }),
+  )
   const data = fields(result.data)
   const repository = fields(data.repository)
   const errors = Array.isArray(result.errors) ? result.errors : []
@@ -491,13 +499,12 @@ export class JobDenied extends GitHubFailure {
   }
 }
 
-export async function stepStream(
+export async function verifiedStepPath(
   session: GitHubSession,
   target: Target,
   run: RunRef,
   jobId: number,
   step: number,
-  signal: AbortSignal,
 ) {
   const path = `/repos/${target.repo}/actions/jobs/${jobId}`
   const job = parseJob(
@@ -511,9 +518,21 @@ export async function stepStream(
   )
   if (job?.id !== jobId || !job.steps.some((entry) => entry.number === step && entry.completed))
     throw new GitHubFailure(409)
-  signal.throwIfAborted()
   if (!session.current() || session.lifetime.aborted) throw new GitHubFailure(401)
-  return session.stream(`${path}/steps/${step}/logs`, signal)
+  return `${path}/steps/${step}/logs`
+}
+
+export async function stepStream(
+  session: GitHubSession,
+  target: Target,
+  run: RunRef,
+  jobId: number,
+  step: number,
+  signal: AbortSignal,
+) {
+  const path = await verifiedStepPath(session, target, run, jobId, step)
+  signal.throwIfAborted()
+  return session.stream(path, signal)
 }
 
 const sourceQuery = `query CheckSource($owner: String!, $repo: String!, $sha: GitObjectID!, $path: String!) {

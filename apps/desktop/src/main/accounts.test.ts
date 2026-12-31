@@ -1385,6 +1385,10 @@ it('follows one trusted log redirect without forwarding the token or accepting a
   expect(String(download[0])).toBe(location)
   expect(download[1]?.redirect).toBe('manual')
   expect(new Headers(download[1]?.headers).has('authorization')).toBe(false)
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location))
+  await work.verifyLog(path)
+  expect(api.mock.calls.map(([url]) => String(url))).toEqual(['https://api.github.com' + path])
   for (const bad of [
     'http://example.blob.core.windows.net/log',
     'https://example.blob.core.windows.net.invalid/log',

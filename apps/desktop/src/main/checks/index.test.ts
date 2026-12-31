@@ -168,6 +168,7 @@ async function fixture() {
     current: () => !owner.signal.aborted,
     read,
     graphql,
+    verifyLog: vi.fn(async () => {}),
     stream,
     write,
     directory,
@@ -912,5 +913,119 @@ it.each([15, 99, undefined])(
     expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
       kind: id === 99 ? 'error' : 'rows',
     })
+  },
+)
+
+it.each([403, 404])(
+  'withdraws workspace access on an HTTP %i for the entire query',
+  async (status) => {
+    const { call, list, jobs, graphql, session } = await fixture()
+    const report = vi.fn()
+    session.denied = report
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    graphql.mockRejectedValueOnce(new GitHubFailure(429))
+    expect(await list()).toMatchObject({ reason: 'limited' })
+    expect(report).not.toHaveBeenCalled()
+    graphql.mockRejectedValueOnce(new GitHubFailure(status))
+    expect(await list()).toMatchObject({ reason: 'account' })
+    expect(report).toHaveBeenCalledWith({ repo })
+    expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+      reason: 'account',
+    })
+  },
+)
+
+it('rechecks access before sharing or redisplaying a step and discards every copy on expiry', async () => {
+  const { call, list, jobs, stream, session } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  const other = randomUUID()
+  expect(await call({ ...open, view: other })).toMatchObject({ kind: 'progress' })
+  expect(session.verifyLog).toHaveBeenCalledTimes(1)
+  const verify = { kind: 'verify', reader, view } as const
+  expect(await call(verify)).toEqual({ kind: 'done' })
+  expect(session.verifyLog).toHaveBeenCalledTimes(2)
+  expect(session.verifyLog).toHaveBeenCalledWith(
+    '/repos/demo/transit/actions/jobs/902/steps/3/logs',
+  )
+  vi.mocked(session.verifyLog).mockRejectedValueOnce(new GitHubFailure(404))
+  expect(await call(verify)).toEqual({ kind: 'error', reason: 'access' })
+  for (const id of [view, other]) {
+    expect(
+      await call({ kind: 'find', reader, view: id, start: 1, query: 'reading' }),
+    ).toMatchObject({ kind: 'error' })
+  }
+  expect(stream).toHaveBeenCalledTimes(1)
+  expect(verifiedRun(session, reader, 428, 2)).toBeDefined()
+})
+
+it('rejects a shared log when GitHub stops returning its job', async () => {
+  const { call, list, jobs, read, session, stream } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  read.mockRejectedValueOnce(new GitHubFailure(403))
+  expect(await call({ ...open, view: randomUUID() })).toMatchObject({
+    reason: 'access',
+    revokedJob: 902,
+  })
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+    kind: 'error',
+  })
+  expect(session.verifyLog).not.toHaveBeenCalled()
+  expect(stream).toHaveBeenCalledTimes(1)
+})
+
+it.each(['verify', 'retry'] as const)(
+  'blocks every read after an inconclusive %s until access is restored',
+  async (kind) => {
+    const { call, list, jobs, session, stream } = await fixture()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    const verify = { kind: 'verify', reader, view } as const
+    const rows = { kind: 'rows', reader, view, start: 1, count: 1 } as const
+    const probe = kind === 'verify' ? vi.mocked(session.verifyLog) : stream
+    probe.mockRejectedValueOnce(new GitHubFailure(429))
+    const result = await call(kind === 'verify' ? verify : { kind, reader, view, fromStart: false })
+    expect(result).toEqual({ kind: 'error', reason: 'limited' })
+    expect(await call(rows)).toMatchObject({ kind: 'error' })
+    expect(await call({ kind: 'cancel', reader, view })).toMatchObject({ kind: 'error' })
+    expect(await call(verify)).toEqual({ kind: 'done' })
+    expect(await call(rows)).toMatchObject({ rows: [{ text: 'reading' }] })
+    expect(stream).toHaveBeenCalledTimes(kind === 'verify' ? 1 : 2)
+  },
+)
+
+it.each([true, false])(
+  'handles overlapping access checks when the older request succeeds: %s',
+  async (allowed) => {
+    const { call, list, jobs, session } = await fixture()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    let finish!: () => void
+    const late = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(session.verifyLog).mockImplementationOnce(async () => {
+      await late
+      if (!allowed) throw new GitHubFailure(404)
+    })
+    const verify = { kind: 'verify', reader, view } as const
+    const first = call(verify)
+    await vi.waitFor(() => expect(session.verifyLog).toHaveBeenCalledTimes(1))
+    expect(await call(verify)).toEqual({ kind: 'done' })
+    finish()
+    expect(await first).toEqual({ kind: 'error', reason: allowed ? 'unavailable' : 'access' })
+    const rows = await call({ kind: 'rows', reader, view, start: 1, count: 1 })
+    expect(rows.kind).toBe(allowed ? 'rows' : 'error')
   },
 )
