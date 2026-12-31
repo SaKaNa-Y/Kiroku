@@ -685,7 +685,7 @@ class Inbox {
     )
       return this.send(session, item, action)
     if (action !== 'done') return 'stale'
-    if (this.rules.inSummary(item, local)) {
+    if (item.activity && this.rules.wasPresented(item.activity)) {
       const raw = await this.latest(session, item.id)
       const latest = raw && typeof raw === 'object' ? parseThread(raw, false) : undefined
       if (

@@ -61,6 +61,7 @@ export class RuleAccess {
   private quitAt?: number
   private returnedAt?: number
   private review = new Set<string>()
+  private presented = new Set<string>()
   private pending?: Preview & { expires: number }
   private generation = 0
 
@@ -122,7 +123,13 @@ export class RuleAccess {
     this.review.clear()
   }
 
-  inSummary(item: InboxThread, local: Local) {
+  // A UI can still hold a selection after its signals expire. Never
+  // downgrade the request to an unchecked manual action in that case.
+  wasPresented(activity: string) {
+    return this.presented.has(activity)
+  }
+
+  private inSummary(item: InboxThread, local: Local) {
     if (
       !item.activity ||
       !this.review.has(item.activity) ||
@@ -153,9 +160,11 @@ export class RuleAccess {
       remembered: grants.filter((grant) => grant.remember).map(({ id }) => id),
       handleAway: grants.filter((grant) => grant.away).map(({ id }) => id),
       reviewGrants: review.map(({ id, remember, away }) => ({ id, remember, away })),
-      returnReview: threads.flatMap((item) =>
-        item.activity && this.inSummary(item, local) ? [item.activity] : [],
-      ),
+      returnReview: threads.flatMap((item) => {
+        if (!item.activity || !this.inSummary(item, local)) return []
+        this.presented.add(item.activity)
+        return [item.activity]
+      }),
     }
   }
 

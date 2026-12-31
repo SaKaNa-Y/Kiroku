@@ -1190,23 +1190,27 @@ it('rejects return access without persistence or a remembered grant', async () =
   expect((await allow(true)).outcome).toBe('denied')
 })
 
-it('rechecks selected return items without marking a newer reply Done', async () => {
-  const { advance, grant, run, session, storage, write, ci } = await ruleFixture()
-  await grant(true)
-  await run(manual)
-  await markInboxExit(session.directory, storage, session.account)
-  session.lifetime = new AbortController().signal
-  advance()
-  const review = (await run(poll)).snapshot!
-  expect(review.returnReview).toHaveLength(1)
-  const before = ci.updated_at
-  advance()
-  const result = await run({ ...done, updatedAt: before })
-  expect(result.outcome).toBe('stale')
-  expect(result.snapshot?.threads[0]).toMatchObject({ updatedAt: ci.updated_at, unread: true })
-  expect(result.snapshot?.returnReview).toEqual([])
-  expect(write).not.toHaveBeenCalled()
-})
+it.each([0, 301_000])(
+  'rechecks return selections after a delay of %i ms without marking a newer reply Done',
+  async (delay) => {
+    const { advance, grant, run, session, storage, write, ci, time } = await ruleFixture()
+    await grant(true)
+    await run(manual)
+    await markInboxExit(session.directory, storage, session.account)
+    session.lifetime = new AbortController().signal
+    advance()
+    const review = (await run(poll)).snapshot!
+    expect(review.returnReview).toHaveLength(1)
+    const before = ci.updated_at
+    advance()
+    time.mockReturnValue(Date.now() + delay)
+    const result = await run({ ...done, updatedAt: before })
+    expect(result.outcome).toBe('stale')
+    expect(result.snapshot?.threads[0]).toMatchObject({ updatedAt: ci.updated_at, unread: true })
+    expect(result.snapshot?.returnReview).toEqual([])
+    expect(write).not.toHaveBeenCalled()
+  },
+)
 
 it('keeps session choices off disk but can explain them after rotation', async () => {
   const { grant, session, run, vault } = await ruleFixture()
