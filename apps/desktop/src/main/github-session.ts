@@ -82,7 +82,7 @@ async function decode(response: Response, maxBytes = maxPage): Promise<unknown> 
   }
 }
 
-function deadline(response: Response) {
+export function deadline(response: Response) {
   const { headers, status } = response
   const raw = headers.get('retry-after')
   const after = raw && /^\d+$/.test(raw) ? Date.now() + Number(raw) * 1000 : Date.parse(raw ?? '')
