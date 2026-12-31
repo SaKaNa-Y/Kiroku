@@ -31,7 +31,7 @@ export function focusLine(data: Progress, selection?: number) {
   )
 }
 
-export function retryLine(fromStart: boolean, choice: number | undefined, previous: number) {
+export function retryLine(fromStart: boolean, choice: number | undefined, previous?: number) {
   return fromStart ? 1 : (choice ?? previous)
 }
 
@@ -98,39 +98,75 @@ export function needsRefresh(run: RunRef, chosen: number | undefined, loaded: At
   return !loaded || loaded.partial || loaded.state === 'running' || loaded.state === 'unknown'
 }
 
-function sameJob(job: Job, other: Job) {
-  return (
-    job.name === other.name &&
-    job.labels.length > 0 &&
-    job.labels.length === other.labels.length &&
-    job.labels.every((label, i) => label === other.labels[i])
-  )
+export function jobLabel(job: Job) {
+  return [job.name, job.labels.join(', '), '#' + job.id].filter(Boolean).join(' · ')
 }
 
-export function compareJob(previous: Attempt, current: Attempt, job: Job) {
+// The main process sorts runner labels. Job IDs identify one execution only.
+function jobKey(job: Job) {
+  return job.name && job.labels.length ? JSON.stringify([job.name, job.labels]) : ''
+}
+
+function uniqueJobs(jobs: Job[]) {
+  const index = new Map<string, Job | undefined>()
+  for (const job of jobs) {
+    const key = jobKey(job)
+    index.set(key, key && !index.has(key) ? job : undefined)
+  }
+  return index
+}
+
+export function initialJob(
+  result: Attempt,
+  source: Attempt | undefined,
+  name: string,
+  id?: number,
+) {
+  if (id !== undefined && result.jobs.some((job) => job.id === id)) return id
   if (
-    previous.run.id !== current.run.id ||
-    previous.run.sha !== current.run.sha ||
-    previous.run.attempt >= current.run.attempt ||
-    !job.labels.length ||
-    previous.partial ||
-    current.partial
+    !source ||
+    result.partial ||
+    source.partial ||
+    source.run.id !== result.run.id ||
+    source.run.sha !== result.run.sha
   )
-    return 'unknown'
-  const matches = (other: Job) => sameJob(job, other)
-  if (previous.jobs.filter(matches).length !== 1) return 'unknown'
-  const candidates = current.jobs.filter(matches)
-  if (candidates.length === 1) return candidates[0].state
-  // An unfinished listing does not prove omission. Same-name variants can
-  // represent another matrix entry or have incomplete runner metadata.
-  if (
-    (current.state !== 'passed' && current.state !== 'failed') ||
-    !current.jobs.length ||
-    !previous.jobs.some((prior) => sameJob(prior, current.jobs[0])) ||
-    current.jobs.some((other) => other.name === job.name)
+    return
+  const matches = source.jobs.filter((job) =>
+    id === undefined ? job.name === name : job.id === id,
   )
-    return 'unknown'
-  return 'omitted'
+  if (matches.length !== 1) return
+  if (source.run.attempt === result.run.attempt) return matches[0].id
+  const key = jobKey(matches[0])
+  if (uniqueJobs(source.jobs).get(key)) return uniqueJobs(result.jobs).get(key)?.id
+}
+
+export function compareJobs(previous: Attempt, current: Attempt) {
+  const comparable =
+    previous.run.id === current.run.id &&
+    previous.run.sha === current.run.sha &&
+    previous.run.attempt < current.run.attempt &&
+    !previous.partial &&
+    !current.partial
+  const before = uniqueJobs(previous.jobs)
+  const after = uniqueJobs(current.jobs)
+  // An extra or renamed job can also explain a missing name. Check the entire
+  // listing before describing any job as absent from a partial rerun.
+  const subset =
+    comparable &&
+    (current.state === 'passed' || current.state === 'failed') &&
+    current.jobs.length > 0 &&
+    current.jobs.length < previous.jobs.length &&
+    current.jobs.every((job) => before.get(jobKey(job)) && after.get(jobKey(job)))
+  const names = new Set(current.jobs.map((job) => job.name))
+  return previous.jobs.map((job): { job: Job; state: Job['state'] | 'omitted' } => {
+    const key = jobKey(job)
+    if (!comparable || !before.get(key)) return { job, state: 'unknown' }
+    const match = after.get(key)
+    return {
+      job,
+      state: match?.state ?? (subset && !names.has(job.name) ? 'omitted' : 'unknown'),
+    }
+  })
 }
 
 export function sameStep(tab: LogTab, run: RunRef, job: Job, step: Step) {

@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LogRow, Progress } from '../../../shared/checks'
 import { Find, Highlight } from './Find'
 import { useLabels } from './labels'
 import {
   focusLine,
   focusedRange,
+  jobLabel,
   nearby,
   extendAt,
   pageRange,
@@ -41,17 +42,23 @@ export function LogReader({
   tab,
   call,
   visible,
+  reopen,
+  failed,
   close,
 }: {
   tab: LogTab
   call: Call
   visible: boolean
+  reopen: () => void
+  failed: (view: string) => void
   close: () => void
 }) {
   const { t, errors } = useLabels()
   const { view, run, step, job } = tab
   const [data, setData] = useState<Progress>()
   const [issue, setIssue] = useState<Issue>()
+  const [access, setAccess] = useState<'pending' | Issue>()
+  const readable = visible && !access
   const [busy, setBusy] = useState(false)
   const [manual, setManual] = useState(tab.manual)
   const [paused, setPaused] = useState(false)
@@ -80,7 +87,7 @@ export function LogReader({
   const excerptPage = useRef<Passage | undefined>(undefined)
 
   const perform = useCallback(
-    async (request: Request) => {
+    async (request: Extract<Request, { kind: 'advance' | 'cancel' | 'open' | 'retry' }>) => {
       const current = ++sequence.current.currentRequest
       setIssue(undefined)
       setBusy(true)
@@ -110,9 +117,22 @@ export function LogReader({
         setData(response)
         return true
       } else if (response.kind === 'error') {
-        setIssue(response.reason)
         setPaused(true)
-        if (response.reason === 'access' || response.reason === 'account') {
+        if (
+          request.kind === 'retry' &&
+          response.reason !== 'access' &&
+          response.reason !== 'account'
+        ) {
+          setAccess(response.reason)
+          return
+        }
+        setIssue(response.reason)
+        if (
+          request.kind === 'open' ||
+          response.reason === 'access' ||
+          response.reason === 'account'
+        ) {
+          failed(request.view)
           setRows([])
           setData(undefined)
           setPrevious(undefined)
@@ -123,7 +143,7 @@ export function LogReader({
         resetSearch((n) => n + 1)
       }
     },
-    [call],
+    [call, failed],
   )
 
   useEffect(() => {
@@ -147,9 +167,26 @@ export function LogReader({
     }
   }, [call, perform, view, run.id, run.attempt, job.id, step.number])
 
+  // Hide the passage before the next activation, including when a second
+  // column appears or closing another tab makes this one visible again.
+  if (!visible && access !== 'pending') setAccess('pending')
+
+  useEffect(() => {
+    if (!visible || access !== 'pending' || !data || busy) return
+    let current = true
+    void call({ kind: 'verify', view }).then((response) => {
+      if (!current) return
+      if (response.kind === 'done') setAccess(undefined)
+      else setAccess(response.kind === 'error' ? response.reason : 'unavailable')
+    })
+    return () => {
+      current = false
+    }
+  }, [access, busy, call, data, view, visible])
+
   useEffect(() => {
     if (
-      !visible ||
+      !readable ||
       busy ||
       paused ||
       data?.phase !== 'reading' ||
@@ -158,7 +195,7 @@ export function LogReader({
       return
     const timer = window.setTimeout(() => void perform({ kind: 'advance', view }), 0)
     return () => window.clearTimeout(timer)
-  }, [visible, busy, paused, manual, view, pending, data, perform])
+  }, [readable, busy, paused, manual, view, pending, data, perform])
 
   const selected = data ? focusLine(data, line) : 1
   const excerpt = expanded[selected] ?? nearby
@@ -181,7 +218,7 @@ export function LogReader({
   )
 
   useEffect(() => {
-    if (!count || !visible) return
+    if (!count || !readable) return
     let current = true
     void call({ kind: 'rows', view, start, count, focus }).then((response) => {
       if (!current) return
@@ -194,7 +231,7 @@ export function LogReader({
     return () => {
       current = false
     }
-  }, [call, view, visible, start, count, focus, generation])
+  }, [call, view, readable, start, count, focus, generation])
 
   // Anchor an expansion at its previous position. After changing pages,
   // ensure that a line in the middle of a long group is actually visible.
@@ -266,7 +303,7 @@ export function LogReader({
   )
 
   useEffect(() => {
-    if (!pending || !data) return
+    if (!readable || !pending || !data) return
     // Defer the jump until the new batch is visible. A new destination or a
     // manual selection clears this callback before it can move the viewport.
     const timer = window.setTimeout(() => {
@@ -277,7 +314,7 @@ export function LogReader({
       }
     }, 0)
     return () => window.clearTimeout(timer)
-  }, [data, jump, pending])
+  }, [data, jump, pending, readable])
 
   const comparable =
     previous &&
@@ -287,7 +324,7 @@ export function LogReader({
     previous.rows[0].number >= first &&
     previous.rows[previous.rows.length - 1].number <= (data?.lines ?? 0)
   useEffect(() => {
-    if (!previous || verified || unmatched || !comparable) return
+    if (!readable || !previous || verified || unmatched || !comparable) return
     let active = true
     const old = previous.rows
     void call({ kind: 'rows', view, start: old[0].number, count: old.length }).then((response) => {
@@ -308,7 +345,7 @@ export function LogReader({
     return () => {
       active = false
     }
-  }, [previous, verified, unmatched, comparable, call, view])
+  }, [previous, verified, unmatched, comparable, call, view, readable])
 
   function update(values: Partial<Excerpt>, boundary?: Page) {
     const current = viewport.current?.querySelector<HTMLElement>('[data-line]')
@@ -326,7 +363,7 @@ export function LogReader({
     const mark = { ...position(), rows }
     void perform({ kind: 'retry', view, fromStart }).then((started) => {
       if (!started) return
-      setLine((choice) => retryLine(fromStart, choice, mark.line))
+      setLine((choice) => retryLine(fromStart, choice, mark.rows.length ? mark.line : undefined))
       if (fromStart) {
         // Only compare against a fresh body. An older response can still
         // be visible while the new request is opening.
@@ -368,7 +405,7 @@ export function LogReader({
     <section
       className="ci-log"
       hidden={!visible}
-      aria-label={job.name + ' / ' + step.name}
+      aria-label={jobLabel(job) + ' / ' + step.name}
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
           const input = event.currentTarget.querySelector<HTMLInputElement>('input[type=search]')
@@ -383,7 +420,7 @@ export function LogReader({
     >
       <div className="ci-tools ci-log-head">
         <strong>
-          {job.name} / {step.number}. {step.name}
+          {jobLabel(job)} / {step.number}. {step.name}
         </strong>
         <button onClick={close} aria-label={t('ciReader.closeLog')} title={t('ciReader.closeLog')}>
           <span className="icon i-lucide-x" aria-hidden />
@@ -397,9 +434,18 @@ export function LogReader({
         </button>
       </div>
       {issue && <p role="alert">{errors[issue]}</p>}
-      {!data && !issue && <p role="status">{t('ciReader.connecting')}</p>}
+      {!data && issue && <button onClick={reopen}>{t('retryEvidence')}</button>}
+      {((!data && !issue) || (data && access === 'pending')) && (
+        <p role="status">{t('ciReader.connecting')}</p>
+      )}
+      {data && access && access !== 'pending' && (
+        <div>
+          <p role="alert">{errors[access]}</p>
+          <button onClick={() => setAccess('pending')}>{t('retryEvidence')}</button>
+        </div>
+      )}
       {data && (
-        <>
+        <Activity mode={readable ? 'visible' : 'hidden'}>
           <div className="ci-tools ci-progress">
             <span>{t('ciReader.received', { amount: amount(data.bytes), lines: data.lines })}</span>
             {data.cumulative !== data.bytes && (
@@ -744,7 +790,7 @@ export function LogReader({
             </>
           )}
           <small>{ended ? t('ciReader.end') : t('ciReader.incomplete')}</small>
-        </>
+        </Activity>
       )}
     </section>
   )

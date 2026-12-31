@@ -20,6 +20,7 @@ export interface GitHubSession {
     path: string,
     etag?: string,
   ): Promise<{ data?: unknown; etag?: string; interval?: number; unchanged?: boolean }>
+  verifyLog(path: string): Promise<void>
   stream(path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>
   /** A single attempt. A failed transport after dispatch leaves the effect unknown. */
   write(
@@ -87,7 +88,7 @@ async function decode(response: Response, maxBytes = maxPage): Promise<unknown> 
   }
 }
 
-function deadline(response: Response) {
+export function deadline(response: Response) {
   const { headers, status } = response
   const raw = headers.get('retry-after')
   const after = raw && /^\d+$/.test(raw) ? Date.now() + Number(raw) * 1000 : Date.parse(raw ?? '')
@@ -197,6 +198,11 @@ export function githubSession(options: SessionOptions): GitHubSession {
     return { response, data }
   }
 
+  function logRequest(path: string, signal: AbortSignal) {
+    if (!/^\/repos\/[\w-]+\/[\w.-]+\/actions\/jobs\/[1-9]\d*\/steps\/[1-9]\d*\/logs$/.test(path))
+      throw new GitHubFailure(400)
+    return send({ path, method: 'GET', mutation: false, signal })
+  }
   return {
     account,
     storage,
@@ -227,9 +233,14 @@ export function githubSession(options: SessionOptions): GitHubSession {
         interval: Number.isSafeInteger(interval) && interval > 0 ? interval : undefined,
       }
     },
+    async verifyLog(path) {
+      // Only ask GitHub for access. Never follow or retain the fresh signed
+      // redirect when the reader already has the text.
+      const response = await logRequest(path, signal)
+      await discard(response)
+      if (response.status !== 200 && !logLocation(response)) throw new GitHubFailure(502)
+    },
     async stream(path, cancel) {
-      if (!/^\/repos\/[\w-]+\/[\w.-]+\/actions\/jobs\/[1-9]\d*\/steps\/[1-9]\d*\/logs$/.test(path))
-        throw new GitHubFailure(400)
       // A reader may stay open for several minutes between user-approved
       // batches. Only time out establishing the stream, not the next scroll.
       const headers = new AbortController()
@@ -237,7 +248,7 @@ export function githubSession(options: SessionOptions): GitHubSession {
       timer.unref()
       const download = AbortSignal.any([lifetime, headers.signal, ...(cancel ? [cancel] : [])])
       try {
-        let response = await send({ path, method: 'GET', mutation: false, signal: download })
+        let response = await logRequest(path, download)
         if (response.status === 302) {
           const url = logLocation(response)
           await discard(response)

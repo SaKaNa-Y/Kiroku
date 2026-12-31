@@ -46,6 +46,7 @@ async function fixture() {
   })
   const annotation = {
     path: 'src/猫 #?.ts',
+    blobUrl: 'https://github.com/demo/transit/blob/' + sha + '/src/%E7%8C%AB%20%23%3F.ts',
     annotationLevel: 'FAILURE',
     message: 'Expected 5',
     location: { start: { line: 42 }, end: { line: 43 } },
@@ -167,6 +168,7 @@ async function fixture() {
     current: () => !owner.signal.aborted,
     read,
     graphql,
+    verifyLog: vi.fn(async () => {}),
     stream,
     write,
     directory,
@@ -245,14 +247,19 @@ it('lists check and provider evidence, opens only a confirmed completed step and
   expect(write).not.toHaveBeenCalled()
 })
 
-it('rejects an arbitrary revision, an old head, a changed job and an incomplete job listing', async () => {
-  const { list, call, jobs, read, stream, pullRequest } = await fixture()
+it('rejects an arbitrary revision, a changed job and an incomplete job listing', async () => {
+  const { list, call, jobs, read, stream, graphql, envelope } = await fixture()
   await list()
   expect(await call({ kind: 'revision', reader, sha: previous })).toMatchObject({ kind: 'error' })
   expect(await call({ kind: 'history', reader })).toMatchObject({ commits: [sha, previous] })
   expect(await call({ kind: 'revision', reader, sha: previous })).toMatchObject({
     sha: previous,
     state: 'none',
+  })
+  graphql.mockResolvedValueOnce(envelope({ object: { oid: sha, statusCheckRollup: null } }))
+  expect(await call({ kind: 'revision', reader, sha: previous })).toEqual({
+    kind: 'error',
+    reason: 'unavailable',
   })
   read
     .mockResolvedValueOnce({
@@ -267,7 +274,24 @@ it('rejects an arbitrary revision, an old head, a changed job and an incomplete 
   read.mockResolvedValueOnce({ ...job, run_attempt: 1 })
   expect(await call(open)).toMatchObject({ kind: 'error' })
   expect(stream).not.toHaveBeenCalled()
-  pullRequest.headRefOid = previous
+})
+
+it('withdraws a pass when the PR head changes before the commit list catches up', async () => {
+  const { list, pullRequest, contexts, check } = await fixture()
+  pullRequest.commits.nodes[0].commit.statusCheckRollup.state = 'SUCCESS'
+  check.conclusion = 'SUCCESS'
+  contexts.nodes = [check]
+  expect(await list()).toMatchObject({ sha, state: 'passed', partial: false })
+  const moved = '7'.repeat(40)
+  pullRequest.headRefOid = moved
+  expect(await list()).toEqual({
+    kind: 'overview',
+    sha: moved,
+    state: 'unknown',
+    checks: [],
+    partial: true,
+  })
+  pullRequest.headRefOid = 'invalid'
   expect(await list()).toEqual({ kind: 'error', reason: 'unavailable' })
 })
 
@@ -296,7 +320,9 @@ it('rejects misbound workflow links and limits the renderer to trusted routes', 
 
 it('opens the original annotation only on a pinned text blob, with path segments encoded once', async () => {
   const { list, call, graphql, browser, check } = await fixture()
+  check.annotations.nodes[0].blobUrl += '#L42-L43'
   await list()
+  expect(graphql.mock.calls[0][0]).toContain('blobUrl')
   const source = {
     kind: 'source',
     reader,
@@ -458,7 +484,13 @@ it('retains confirmed first-page evidence on transport failure but rejects evide
   graphql
     .mockResolvedValueOnce(envelope({ pullRequest }))
     .mockResolvedValueOnce(envelope({ pullRequest: { ...pullRequest, headRefOid: previous } }))
-  expect(await list()).toEqual({ kind: 'error', reason: 'unavailable' })
+  expect(await list()).toEqual({
+    kind: 'overview',
+    sha: previous,
+    state: 'unknown',
+    partial: true,
+    checks: [],
+  })
   graphql.mockResolvedValueOnce(envelope({ pullRequest })).mockResolvedValueOnce({
     data: { viewer: { databaseId: 18 }, repository: { nameWithOwner: repo, pullRequest } },
   })
@@ -497,6 +529,46 @@ it('rejects symlinks, shortened blobs, missing lines and paths that resolve to a
     graphql.mockResolvedValueOnce(envelope({ object: { oid: sha, file: { ...file, ...change } } }))
     expect(await call(source)).toEqual({ kind: 'error', reason: 'source' })
   }
+  expect(browser).not.toHaveBeenCalled()
+})
+
+it('keeps an annotation as text when its own file coordinates cannot confirm the target', async () => {
+  const { list, call, graphql, check, browser } = await fixture()
+  const note = check.annotations.nodes[0]
+  const { blobUrl, path } = note
+  const source = {
+    kind: 'source',
+    reader,
+    sha,
+    check: check.id,
+    index: 0,
+    path,
+    line: 42,
+  } as const
+  for (const url of [
+    undefined,
+    blobUrl.replace(sha, previous),
+    blobUrl.replace(sha, 'HEAD'),
+    blobUrl.replace(repo, 'demo/other'),
+    blobUrl.replace('github.com', 'example.com'),
+    blobUrl.replace('/src/', '/other/'),
+    blobUrl + '#L7',
+    blobUrl + '?token=private',
+  ]) {
+    Object.assign(note, { blobUrl: url })
+    const data = await list()
+    expect(data).toMatchObject({
+      state: 'failed',
+      checks: [
+        { annotations: [{ path, line: 42, source: false, message: note.message }] },
+        { state: 'running' },
+      ],
+    })
+    expect(JSON.stringify(data)).not.toContain('private')
+    expect(await call(source)).toEqual({ kind: 'error', reason: 'source' })
+    expect(await call({ ...source, browse: true })).toEqual({ kind: 'error', reason: 'source' })
+  }
+  expect(graphql.mock.calls.some(([query]) => query.includes('CheckSource'))).toBe(false)
   expect(browser).not.toHaveBeenCalled()
 })
 
@@ -841,5 +913,119 @@ it.each([15, 99, undefined])(
     expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
       kind: id === 99 ? 'error' : 'rows',
     })
+  },
+)
+
+it.each([403, 404])(
+  'withdraws workspace access on an HTTP %i for the entire query',
+  async (status) => {
+    const { call, list, jobs, graphql, session } = await fixture()
+    const report = vi.fn()
+    session.denied = report
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    graphql.mockRejectedValueOnce(new GitHubFailure(429))
+    expect(await list()).toMatchObject({ reason: 'limited' })
+    expect(report).not.toHaveBeenCalled()
+    graphql.mockRejectedValueOnce(new GitHubFailure(status))
+    expect(await list()).toMatchObject({ reason: 'account' })
+    expect(report).toHaveBeenCalledWith({ repo })
+    expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+      reason: 'account',
+    })
+  },
+)
+
+it('rechecks access before sharing or redisplaying a step and discards every copy on expiry', async () => {
+  const { call, list, jobs, stream, session } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  const other = randomUUID()
+  expect(await call({ ...open, view: other })).toMatchObject({ kind: 'progress' })
+  expect(session.verifyLog).toHaveBeenCalledTimes(1)
+  const verify = { kind: 'verify', reader, view } as const
+  expect(await call(verify)).toEqual({ kind: 'done' })
+  expect(session.verifyLog).toHaveBeenCalledTimes(2)
+  expect(session.verifyLog).toHaveBeenCalledWith(
+    '/repos/demo/transit/actions/jobs/902/steps/3/logs',
+  )
+  vi.mocked(session.verifyLog).mockRejectedValueOnce(new GitHubFailure(404))
+  expect(await call(verify)).toEqual({ kind: 'error', reason: 'access' })
+  for (const id of [view, other]) {
+    expect(
+      await call({ kind: 'find', reader, view: id, start: 1, query: 'reading' }),
+    ).toMatchObject({ kind: 'error' })
+  }
+  expect(stream).toHaveBeenCalledTimes(1)
+  expect(verifiedRun(session, reader, 428, 2)).toBeDefined()
+})
+
+it('rejects a shared log when GitHub stops returning its job', async () => {
+  const { call, list, jobs, read, session, stream } = await fixture()
+  await list()
+  await jobs()
+  await call(open)
+  read.mockRejectedValueOnce(new GitHubFailure(403))
+  expect(await call({ ...open, view: randomUUID() })).toMatchObject({
+    reason: 'access',
+    revokedJob: 902,
+  })
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+    kind: 'error',
+  })
+  expect(session.verifyLog).not.toHaveBeenCalled()
+  expect(stream).toHaveBeenCalledTimes(1)
+})
+
+it.each(['verify', 'retry'] as const)(
+  'blocks every read after an inconclusive %s until access is restored',
+  async (kind) => {
+    const { call, list, jobs, session, stream } = await fixture()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    const verify = { kind: 'verify', reader, view } as const
+    const rows = { kind: 'rows', reader, view, start: 1, count: 1 } as const
+    const probe = kind === 'verify' ? vi.mocked(session.verifyLog) : stream
+    probe.mockRejectedValueOnce(new GitHubFailure(429))
+    const result = await call(kind === 'verify' ? verify : { kind, reader, view, fromStart: false })
+    expect(result).toEqual({ kind: 'error', reason: 'limited' })
+    expect(await call(rows)).toMatchObject({ kind: 'error' })
+    expect(await call({ kind: 'cancel', reader, view })).toMatchObject({ kind: 'error' })
+    expect(await call(verify)).toEqual({ kind: 'done' })
+    expect(await call(rows)).toMatchObject({ rows: [{ text: 'reading' }] })
+    expect(stream).toHaveBeenCalledTimes(kind === 'verify' ? 1 : 2)
+  },
+)
+
+it.each([true, false])(
+  'handles overlapping access checks when the older request succeeds: %s',
+  async (allowed) => {
+    const { call, list, jobs, session } = await fixture()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    let finish!: () => void
+    const late = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(session.verifyLog).mockImplementationOnce(async () => {
+      await late
+      if (!allowed) throw new GitHubFailure(404)
+    })
+    const verify = { kind: 'verify', reader, view } as const
+    const first = call(verify)
+    await vi.waitFor(() => expect(session.verifyLog).toHaveBeenCalledTimes(1))
+    expect(await call(verify)).toEqual({ kind: 'done' })
+    finish()
+    expect(await first).toEqual({ kind: 'error', reason: allowed ? 'unavailable' : 'access' })
+    const rows = await call({ kind: 'rows', reader, view, start: 1, count: 1 })
+    expect(rows.kind).toBe(allowed ? 'rows' : 'error')
   },
 )

@@ -193,6 +193,7 @@ async function fixture() {
     read,
     write,
     graphql,
+    verifyLog: vi.fn(),
     stream: async () => {
       throw new Error('Unexpected stream')
     },
