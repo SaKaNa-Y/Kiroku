@@ -4,6 +4,8 @@ import type { CollectionView, RecordLink } from '../../../../shared/bridge'
 import { hasConflict, hasReviewHold } from '../../../../shared/records/reading'
 import { workSummary } from '../../../../shared/records/work'
 import type { HomeItem } from '../../homeItems'
+import { counts, entryKey, type Entry } from '../model'
+import { eligible } from '../actions'
 import { baseline, collect, scopes } from './facts'
 import {
   relatedNotices,
@@ -13,6 +15,7 @@ import {
   resolve,
   storageKey,
   update,
+  unavailableReminder,
   writeHistory,
 } from './history'
 
@@ -389,4 +392,121 @@ it('stores identifiers without titles, prose or view handles and isolates local 
     },
   })
   expect(writeHistory(key, history)).toBe(false)
+})
+
+it('keeps conflicts on different builds, phases and conditions independent', () => {
+  const projectCase = [
+    '## Undated',
+    '- **Decision** `selected` `id=save` Save the selected date.',
+    '  - **Case** `date` The date persists.',
+  ]
+  const pair = (build: string, phase = 'patch', conditions = 'compact') => [
+    '### `' + phase + '` `for=save`',
+    '- **Check** `build=' + build + '` [Run](run.md)',
+    '  - `failed` `covers=date` `conditions=' + conditions + '`',
+    '- **Check** `build=' + build + '` [Retry](retry.md)',
+    '  - `passed` `covers=date` `conditions=' + conditions + '`',
+  ]
+  const action = '- **Next action** `now` `build=first` Check the selected date.'
+  const original = collect(view, [row([action, ...projectCase, ...pair('first')])])
+  const first = refresh(start(), original, now)
+  const conflict = first.events.find((e) => e.kind === 'conflict')!
+  const snoozed = update(first, conflict.id, 'snooze', now, now + 10)!
+  const next = collect(view, [
+    row([
+      action.replace('first', 'second'),
+      ...projectCase,
+      ...pair('first'),
+      ...pair('second'),
+      ...pair('second', 'integrated'),
+      ...pair('second', 'integrated', 'wide'),
+    ]),
+  ])
+  const after = refresh(snoozed, next, now + 10)
+  const fresh = after.events.filter((e) => e.kind === 'conflict' && e.id !== conflict.id)
+  expect(fresh.map((e) => resolve(next, e)?.fact?.evidence)).toEqual([
+    [16, 18],
+    [21, 23],
+    [26, 28],
+  ])
+  expect(resolve(next, conflict)?.fact?.line).toBeUndefined()
+  expect(after.events.find((e) => e.id === conflict.id)?.remindAt).toBe(now + 10)
+  expect(refresh(after, next, now + 11).events).toEqual(after.events)
+})
+
+it('opens tool holds at the check, result and judgment independently of case holds', () => {
+  const judgment =
+    '    - **Disposition** `review=hold` `reset` `by=reviewer` `on=2001-03-13` [note](#note)'
+  const body = [
+    '## Undated',
+    '- **Decision** `selected` `id=save` Save the selected date.',
+    '  - **Case** `date` The date persists.',
+    '### `patch` `for=save`',
+    '- **Check** `build=preview` [Run](run.md)',
+    '  - `failed` `covers=date`',
+    judgment,
+    '- **Check** `build=preview` [Lint](lint.md)',
+    '  - `blocked` `tool=lint`',
+  ]
+  const before = refresh(null, collect(view, [row(body)]), now)
+  const next = collect(view, [row([...body, judgment])])
+  const after = refresh(before, next, now + 1)
+  expect(after.events).toHaveLength(1)
+  expect(resolve(next, after.events[0])?.fact).toMatchObject({
+    kind: 'hold',
+    line: 12,
+    evidence: [13, 14],
+    text: 'lint',
+  })
+  const resumed = collect(view, [row([...body, judgment.replace('hold', 'continue')])])
+  expect(resolve(resumed, after.events[0])?.fact?.latest).toBe('continued')
+  expect(resumed.get(uuid)?.record.reviewHold).toBe(true)
+})
+
+it('applies record-wide stops to immediate steps and leaves scoped limits independent', () => {
+  const step = '- **Next action** `now` Retest printing.'
+  const pause = '- **Decision** `paused` `id=stop` Pause all work.'
+  const inputs = (decision: string) => collect(view, [row([step, '## Undated', decision])])
+  const paused = inputs(pause)
+  expect(refresh(start(), paused, now).events).toHaveLength(0)
+  expect(refresh(start(), inputs(pause.replace('paused', 'stopped')), now).events).toHaveLength(0)
+  const available = inputs(
+    pause.replace('Pause all work.', '`scope=product-commit` Pause commits.'),
+  )
+  const before = refresh(start(), available, now)
+  expect(before.events).toMatchObject([{ kind: 'ready' }])
+  const waiting = refresh(before, paused, now + 1)
+  expect(resolve(paused, waiting.events[0])?.fact).toMatchObject({
+    latest: 'waiting',
+    line: 5,
+    evidence: [7],
+  })
+  const resumed = inputs(
+    pause + '\n- **Decision** `resumed` `id=start` `replaces=stop` Resume work.',
+  )
+  expect(refresh(waiting, resumed, now + 2).events).toHaveLength(2)
+})
+
+it('keeps a due reminder clearable without revealing a PR when Sync lacks a current observation', () => {
+  const { facts } = waiting()
+  const first = refresh(null, facts('open'), now)
+  const closed = refresh(first, facts('closed'), now + 1)
+  const [event] = closed.events
+  const scheduled = update(closed, event.id, 'snooze', now + 1, now + 2)!
+  const checking = refresh(scheduled, facts(), now + 2)
+  const [item] = checking.events
+  expect(resolve(facts(), item)).toBeUndefined()
+  const unavailable = unavailableReminder(item, 'Records', 'Unavailable')!
+  const entry: Entry = { source: 'records', item: unavailable }
+  expect(counts([entry], now + 1)).toMatchObject({ due: 0, records: 0 })
+  expect(counts([entry], now + 2)).toMatchObject({ due: 1, records: 1 })
+  expect(JSON.stringify(unavailable)).not.toMatch(/#42|calendar|pull|Retest|step\//)
+  expect(entryKey(entry)).not.toBe(
+    entryKey({ source: 'records', item: { ...unavailable, unavailable: false } }),
+  )
+  expect(eligible('done', entry, true)).toBe(false)
+  expect(eligible('clear', entry, false)).toBe(true)
+  const cleared = update(checking, item.id, 'clear', now + 2)!
+  expect(unavailableReminder(cleared.events[0], 'Records', 'Unavailable')).toBeUndefined()
+  expect(refresh(cleared, facts('closed'), now + 3).events).toEqual(closed.events)
 })

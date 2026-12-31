@@ -15,6 +15,7 @@ export interface Plan {
 
 export function eligible(action: Command, entry: Entry, manual: boolean) {
   const { item } = entry
+  if (entry.source === 'records' && entry.item.unavailable) return action === 'clear'
   if (entry.item.detached) return action === 'unsave'
   const writable = entry.source === 'records' || (manual && !entry.item.unknown)
   switch (action) {

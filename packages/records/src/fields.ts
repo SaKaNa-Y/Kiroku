@@ -12,6 +12,15 @@ export function commitIdentity(url: string) {
     return (match[1] + '@' + match[2]).toLowerCase()
 }
 
+// A scoped limit (for example, on commits) need not stop an independent retest.
+export function stopsActions(decision: Decision) {
+  return (
+    decision.effective &&
+    !decision.scope &&
+    (decision.choice === 'paused' || decision.choice === 'stopped')
+  )
+}
+
 export function isDay(value: string) {
   if (!date.test(value)) return false
   const day = new Date(value)

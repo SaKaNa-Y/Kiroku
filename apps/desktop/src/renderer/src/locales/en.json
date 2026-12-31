@@ -301,6 +301,7 @@
     "noCurrent": "No confirmed decision for this scope"
   },
   "recordInbox": {
+    "unavailable": "This notice is temporarily unavailable.",
     "previous": "View previous notice",
     "latestNotice": "View latest notice",
     "read": "Read",

@@ -11,6 +11,7 @@ export interface RecordNotice {
   latest?: string
   expires?: number
   detached?: boolean
+  unavailable?: boolean
   description: string
   updatedAt: string
   unread: boolean
@@ -108,7 +109,8 @@ export function entryKey({ source, item }: Entry) {
     item.id +
     '/' +
     item.updatedAt +
-    (source === 'github' && item.activity ? '/' + item.activity : '')
+    (source === 'github' && item.activity ? '/' + item.activity : '') +
+    (source === 'records' && item.unavailable ? '/unavailable' : '')
   )
 }
 

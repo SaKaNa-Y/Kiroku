@@ -1,22 +1,24 @@
 import type { Attempt, VerificationCase } from '../bridge'
 
 // Cases already belong to one record and one effective decision.
-export function conflictLines(attempts: Attempt[], target?: string) {
-  const seen = new Map<string, Attempt>()
+export function comparisons(attempts: Attempt[], target?: string) {
+  const groups = new Map<string, { first: Attempt; lines: number[] }>()
   for (const attempt of attempts) {
     const { build, phase, conditions, status } = attempt
     if (!build || !conditions || (target && target !== build)) continue
     if (status !== 'passed' && status !== 'failed') continue
     const key = JSON.stringify([build, phase, conditions])
-    const previous = seen.get(key)
-    if (previous && previous.status !== status) return [previous.line, attempt.line]
-    seen.set(key, attempt)
+    const group = groups.get(key)
+    if (!group) groups.set(key, { first: attempt, lines: [] })
+    else if (group.first.status !== status && !group.lines.length)
+      group.lines.push(group.first.line, attempt.line)
   }
-  return []
+  return groups
 }
 
 export function conflicts(attempts: Attempt[], target?: string) {
-  return conflictLines(attempts, target).length > 0
+  for (const group of comparisons(attempts, target).values()) if (group.lines.length) return true
+  return false
 }
 
 export function statusFor(row: VerificationCase, target?: string) {

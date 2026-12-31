@@ -89,10 +89,28 @@ export function registerInbox(fixture) {
         )
       const actions = ['Check shortcut hints.', 'Try an external keyboard.']
       await add(actions)
+      const search = page.locator('.inbox-window input[type="search"]')
+      await search.fill('Return to today')
       const row = page.locator('.triage-open').filter({ hasText: 'Return to today' })
       await row.click()
       const mark = page.getByRole('button', { name: 'Mark 2 as read' })
       await mark.waitFor()
+      await mark.focus()
+      await page.evaluate(() => {
+        window.kiroku.onGitHubPower((asleep) => {
+          requestAnimationFrame(() => {
+            window.lastPowerEvent = asleep
+          })
+        })
+      })
+      for (const sleeping of [true, false]) {
+        await app.evaluate(({ powerMonitor }, value) => {
+          powerMonitor.emit(value ? 'lock-screen' : 'unlock-screen')
+        }, sleeping)
+        await page.waitForFunction((value) => window.lastPowerEvent === value, sleeping)
+      }
+      assert.equal(await search.inputValue(), 'Return to today')
+      assert.equal(await mark.evaluate((node) => node === document.activeElement), true)
       await add([...actions, 'Check another layout.'])
       const arrivals = page.getByRole('button', { name: 'New notices (1)' })
       await arrivals.waitFor()
@@ -107,12 +125,29 @@ export function registerInbox(fixture) {
         const history = JSON.parse(localStorage.getItem(key))
         const item = history.events.at(-1)
         item.remindAt = Date.now() - 1000
+        // Another reminder needs a PR observation no longer available on this device.
+        const link = 'https://github.com/example/private/pull/82'
+        history.events.unshift({
+          ...item,
+          id: crypto.randomUUID(),
+          group: crypto.randomUUID(),
+          anchor: item.anchor + '/' + link,
+          link,
+          kind: 'closed',
+          remindAt: item.remindAt - 1000,
+        })
         localStorage.setItem(key, JSON.stringify(history))
         return item.id
       })
       const next = await restart()
       const restored = await next.firstWindow()
       await restored.locator('.inbox-window .triage-open').first().waitFor({ timeout: 7500 })
+      await restored.getByRole('button', { name: 'Records reminders due (2) · View' }).click()
+      const reader = restored.locator('.triage-reader')
+      await reader.getByText('This notice is temporarily unavailable.').waitFor()
+      assert.doesNotMatch(await reader.textContent(), /private|#82|Return to today|Open record/)
+      await reader.getByRole('button', { name: 'Clear this reminder' }).click()
+      await restored.getByRole('button', { name: 'Records reminders due (1) · View' }).waitFor()
       assert.equal(await restored.locator('.triage-open').count(), 2)
       assert.equal(await restored.locator('.triage-open .triage-dot').count(), 1)
       assert.equal(await restored.locator('.inbox-baseline').count(), 0)

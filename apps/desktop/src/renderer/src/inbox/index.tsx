@@ -110,6 +110,8 @@ function Queue({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const { feed, load, send, problem, loading, pending } = client
+  // A wake must not reopen a previously visible conversation on its own.
+  if (client.asleep && opened) setOpened(undefined)
   const all = entries(feed, records)
   const currentKeys = new Set(all.map(entryKey))
   const picked = currentPicks(previousPicks, currentKeys)
@@ -546,7 +548,7 @@ function Queue({
   function open(row: Row, entry: Entry) {
     select(row)
     if (entry.source === 'records') {
-      records?.open(entry.item.id)
+      if (!entry.item.unavailable) records?.open(entry.item.id)
       return
     }
     const ticket = navigation.current

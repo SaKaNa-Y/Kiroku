@@ -301,6 +301,7 @@
     "noCurrent": "此范围内没有已确认生效的决策"
   },
   "recordInbox": {
+    "unavailable": "这条通知暂时无法查看。",
     "previous": "查看上一条通知",
     "latestNotice": "查看最新通知",
     "read": "已读",

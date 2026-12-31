@@ -86,9 +86,17 @@ function Destination({
   const labels = useLabels()
   const { item, source } = entry
   const time = reminderTime(item)
+  const unavailable = source === 'records' && item.unavailable
   function control(action: Command, label: string = labels[action]) {
     if (!eligible(action, entry, manual)) return null
-    return <button onClick={() => invoke({ action, targets: [entry], rows: 1 })}>{label}</button>
+    return (
+      <button
+        data-notice={unavailable ? item.id : undefined}
+        onClick={() => invoke({ action, targets: [entry], rows: 1 })}
+      >
+        {label}
+      </button>
+    )
   }
   return (
     <section className="triage-destination">
@@ -114,13 +122,15 @@ function Destination({
         </p>
       )}
       <div className="triage-actions">
-        <button
-          className="triage-primary"
-          data-notice={source === 'records' ? item.id : undefined}
-          onClick={() => open(entry)}
-        >
-          {source === 'github' ? t('triage.open') : t('triage.openRecord')}
-        </button>
+        {!unavailable && (
+          <button
+            className="triage-primary"
+            data-notice={source === 'records' ? item.id : undefined}
+            onClick={() => open(entry)}
+          >
+            {source === 'github' ? t('triage.open') : t('triage.openRecord')}
+          </button>
+        )}
         {entry.source === 'github' && entry.item.unknown === 'unsubscribe' && (
           <button onClick={() => manage(entry.item, 'check')}>{t('triage.check')}</button>
         )}
@@ -193,7 +203,10 @@ export function Details({
     )
   const row = visible ?? selected
   const active = row.entries.filter(
-    (entry) => !entry.item.done && !(entry.source === 'github' && entry.item.detached),
+    (entry) =>
+      !entry.item.done &&
+      !entry.item.detached &&
+      !(entry.source === 'records' && entry.item.unavailable),
   )
   const done = plan('done', [row], manual)
   const save = plan('save', [row], manual)
