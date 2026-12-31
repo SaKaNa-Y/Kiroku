@@ -385,8 +385,11 @@ it('keeps failed edits in the authorized frame until an encrypted save succeeds'
     await run({ kind: 'save', snapshot: first.snapshot, generation: first.generation, local }),
   ).toEqual({ kind: 'error', reason: 'storage' })
   expect(await readdir(session.directory)).toEqual([])
+  expect(await hasReviewDraft(session, open.repo.toUpperCase(), open.number)).toBe(true)
+  expect(await hasReviewDraft(session, open.repo, open.number + 1)).toBe(false)
   const lifetime = session.lifetime
   session.lifetime = new AbortController().signal
+  expect(await hasReviewDraft(session, open.repo, open.number)).toBe(false)
   expect((await load()).local.lines).toEqual([])
   session.lifetime = lifetime
   graphql.mockRejectedValueOnce(new GitHubFailure(403))
