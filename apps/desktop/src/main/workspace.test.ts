@@ -97,7 +97,7 @@ it('rejects unauthorized senders and extra fields for every workspace request', 
   const activated = vi.fn(async () => false)
   const openForm = vi.fn(async (_url: string) => {})
   const readWork = vi.fn(async () => ({ kind: 'thread', body: 'Private conversation' }))
-  const accounts = { readWork, onSessionEnded: () => () => {} }
+  const accounts = { readWork, onLibraryDenied: () => () => {}, onSessionEnded: () => () => {} }
   registerImports(
     contents as unknown as WebContents,
     frame.url,

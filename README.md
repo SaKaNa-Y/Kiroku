@@ -36,6 +36,14 @@ Open an item in the overview and choose **Wait for a reply**. When you reload th
 
 Recent visits and wait markers last for the session. For a remembered account, Kiroku can reopen the workspace after a restart. It saves the account binding and an optional conversation ID. Choose **Resume conversation** to check access before displaying the content.
 
+### Follow and save conversations
+
+Choose **Follow on this device** on an issue or PR. **Library** shows what changed since your last read. Kiroku checks followed items while the window is active. Following leaves GitHub subscriptions and Records waits unchanged.
+
+For offline access, choose **Save for offline reading** and optionally **Include available file changes**. Open the encrypted copy under **Library** → **Offline copies**. Each copy includes the description and published discussion. Logs, drafts and attachments stay out. The limits are 8 MiB per copy and 32 MiB per account. You can delete a copy and keep following the conversation.
+
+Kiroku cannot detect permission changes while disconnected. A remembered personal access token can reopen a copy after restart if the same credential is available in the system vault. GitHub CLI and session-only connections require fresh verification after restart. If access is denied, the title and text stay hidden until you verify access. Signing out lets you remove copies and follows separately.
+
 ## Run on macOS
 
 Use Node.js 26.15.1 from [`.node-version`](.node-version) and pnpm 12.21.0 from [`package.json`](package.json). Install the Xcode Command Line Tools or Xcode. The reader uses Clang and the headers in the Node.js distribution to build a native module for read-only folder access.

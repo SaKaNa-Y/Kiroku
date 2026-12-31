@@ -37,6 +37,17 @@ export function importBridge(
     githubReview: (...args) => invoke('githubReview', ...args),
     githubInbox: (...args) => invoke('githubInbox', ...args),
     githubActions: (...args) => invoke('githubActions', ...args),
+    githubOffline: (...args) => {
+      if (globalThis.navigator && 'onLine' in navigator && navigator.onLine === false)
+        args[0] = { ...args[0], disconnected: true }
+      return invoke('githubOffline', ...args)
+    },
+    onLibraryDenied(listener) {
+      const forward = (_event: IpcRendererEvent, ...args: Parameters<typeof listener>) =>
+        listener(...args)
+      ipc.on(channels.libraryDenied, forward)
+      return () => ipc.removeListener(channels.libraryDenied, forward)
+    },
     githubRelated: (...args) => invoke('githubRelated', ...args),
     githubWork: (...args) => invoke('githubWork', ...args),
     onGitHubAccessDenied(listener) {

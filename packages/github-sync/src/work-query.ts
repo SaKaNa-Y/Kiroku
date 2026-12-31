@@ -19,10 +19,16 @@ const pull = `isDraft isInMergeQueue mergeable mergeStateStatus reviewDecision
 function fields(detail = '') {
   return `__typename
     ... on Issue { ${common} issueState: state ${detail} }
-    ... on PullRequest { ${common} pullState: state ${pull} ${detail} }`
+    ... on PullRequest { ${common} pullState: state ${pull} ${detail} ${detail && activity} }`
 }
 
+// Only detail reads need counts. Match the published reviews in a follow check.
+const activity = `baseRefOid
+  reviewCount: reviews(first: 1, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount }
+  threadCount: reviewThreads(first: 1) { totalCount }`
+
 const detail = `bodyText comments(last: 10) {
+  totalCount
   nodes { id url author { login } createdAt bodyText }
   pageInfo { hasPreviousPage }
 }`

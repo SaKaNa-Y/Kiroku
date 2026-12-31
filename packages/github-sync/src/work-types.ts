@@ -54,8 +54,25 @@ export interface WorkComment {
   createdAt: string
 }
 
+/** Facts shared by a conversation and the lightweight follow query. */
+export interface WorkActivity extends Pick<WorkItem, 'id' | 'title' | 'updatedAt' | 'state'> {
+  comments: number
+  head?: string
+  base?: string
+  review?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null
+  reviews?: number
+  threads?: number
+}
+
 export type WorkResult =
   | { kind: 'overview'; pages: WorkPage[]; partial: boolean }
-  | { kind: 'thread'; item: WorkItem; body: string; comments: WorkComment[]; partial: boolean }
+  | {
+      kind: 'thread'
+      item: WorkItem
+      body: string
+      comments: WorkComment[]
+      activity?: WorkActivity
+      partial: boolean
+    }
   | { kind: 'error'; reason: 'invalid' | 'unavailable' | 'limited' | 'account' }
   | { kind: 'error'; reason: 'inaccessible'; denied?: { repo: string; number?: number } }

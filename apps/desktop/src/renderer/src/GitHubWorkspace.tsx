@@ -1,6 +1,8 @@
 import type { CollectionView } from '../../shared/bridge'
 import { related, type Level } from './recap/context'
 import { Related, History } from './related'
+import { OfflineControls, OfflineManager, OfflineTracker } from './offline'
+import type { OfflineCounts } from '../../shared/offline'
 import { PullActions, RerunAction } from './actions'
 import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
@@ -77,7 +79,21 @@ function useRoleLabels() {
   }
 }
 
-function Header({ session, login }: { session: Session; login: string }) {
+function Header({
+  session,
+  login,
+  library,
+  toggle,
+  attention,
+  reviewing,
+}: {
+  session: Session
+  login: string
+  library: boolean
+  toggle: () => void
+  attention: number
+  reviewing: boolean
+}) {
   const { t } = useTranslation()
   const [target, setTarget] = useState('')
   return (
@@ -90,7 +106,7 @@ function Header({ session, login }: { session: Session; login: string }) {
         <span className="icon i-lucide-github" aria-hidden />
         {t('work.github')} <small>@{login}</small>
       </Dialog.Title>
-      {!session.offline && (
+      {!library && !session.offline && (
         <form
           className="work-link"
           onSubmit={(event) => {
@@ -115,7 +131,7 @@ function Header({ session, login }: { session: Session; login: string }) {
           </button>
         </form>
       )}
-      {!session.offline && session.recent.length > 0 && (
+      {!library && !session.offline && session.recent.length > 0 && (
         <select
           aria-label={t('work.recent')}
           value=""
@@ -131,6 +147,22 @@ function Header({ session, login }: { session: Session; login: string }) {
           ))}
         </select>
       )}
+      <button
+        className="shelf-toggle"
+        aria-pressed={library}
+        title={t('offlineWork.device')}
+        onClick={toggle}
+        disabled={reviewing}
+      >
+        <span
+          className={library ? 'icon i-lucide-arrow-left' : 'icon i-lucide-library'}
+          aria-hidden
+        />
+        {library ? t('offlineWork.backToWork') : t('offlineWork.library')}
+        {!library && attention > 0 && (
+          <strong aria-label={t('offlineWork.attention', { value: attention })}>{attention}</strong>
+        )}
+      </button>
     </header>
   )
 }
@@ -452,6 +484,13 @@ export function Reader({
                     onRefresh={() => void session.load({ kind: 'read', target: item.url })}
                   />
                 )}
+                {account && !reviewing && !session.pending && !session.offline && (
+                  <OfflineControls
+                    account={account}
+                    item={thread.item}
+                    activity={stale ? undefined : thread.activity}
+                  />
+                )}
                 {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
                 {account && (
                   <ChecksPanel
@@ -572,6 +611,8 @@ export function Reader({
 function Workspace({ account, collection }: { account: Account; collection?: CollectionView }) {
   const { t } = useTranslation()
   const [reviewing, setReviewing] = useState(false)
+  const [library, setLibrary] = useState(false)
+  const [counts, setCounts] = useState<OfflineCounts>()
   const session = useGitHubWork(account)
   const { error, pending, destination, thread, load, offline } = session
   const retry = () =>
@@ -587,73 +628,98 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
             ? t('work.inaccessible')
             : t('work.unavailable')
   return (
-    <Dialog.Root
-      handle={handle}
-      open={session.open}
-      onOpenChange={(open, details) =>
-        session.toggle(open, details.trigger?.getAttribute('data-target') ?? undefined)
-      }
-    >
-      <Dialog.Portal>
-        <Dialog.Popup
-          className="github-work"
-          onKeyDown={(event) => {
-            if (event.metaKey && event.key.toLowerCase() === 'r') {
-              event.stopPropagation()
-              event.preventDefault()
-              if (!reviewing && !pending && !event.repeat) retry()
-            }
-          }}
-        >
-          <Header key={String(offline)} session={session} login={account.login} />
-          {error && (
-            <p className="work-notice" role="alert">
-              {message}
-            </p>
-          )}
-          {pending && (
-            <p className="work-loading" role="status">
-              {t('work.loading')}
-            </p>
-          )}
-          {offline ? (
-            <div className="work-resume" role="status">
-              <span aria-hidden className="icon i-lucide-wifi-off" />
-              <h1>{t('work.offline')}</h1>
-              <p>{t('work.offlineNote')}</p>
-            </div>
-          ) : destination ? (
-            <div className="work-resume">
-              <span aria-hidden className="icon i-lucide-lock-keyhole" />
-              <h1>{t('work.resumeTitle')}</h1>
-              <p>{t('work.resumeNote', { login: account.login })}</p>
-              <button disabled={!!pending} onClick={retry}>
-                {destination.id ? t('work.resume') : t('work.overview')}
-              </button>
-              {destination.id && (
-                <button disabled={!!pending} onClick={() => void load({ kind: 'overview' })}>
-                  {t('work.overview')}
-                </button>
-              )}
-            </div>
-          ) : (
-            <div
-              className="work-body"
-              data-reading={!!thread}
-              data-list={!!session.list && !reviewing}
-            >
-              <Overview session={session} />
-              <Reader
-                reviewing={reviewing}
-                onFocusChange={setReviewing}
-                key={thread?.item.id + '-' + session.visits.index}
-                session={session}
-                collection={collection}
+    <>
+      <OfflineTracker account={account} onCounts={setCounts} />
+      <Dialog.Root
+        handle={handle}
+        open={session.open}
+        onOpenChange={(open, details) => {
+          setLibrary(false)
+          session.toggle(open, details.trigger?.getAttribute('data-target') ?? undefined)
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Popup
+            className="github-work"
+            onKeyDown={(event) => {
+              if (event.metaKey && event.key.toLowerCase() === 'r') {
+                event.stopPropagation()
+                event.preventDefault()
+                if (!library && !reviewing && !pending && !event.repeat) retry()
+              }
+            }}
+          >
+            <Header
+              key={String(offline)}
+              session={session}
+              login={account.login}
+              library={library}
+              reviewing={reviewing}
+              toggle={() => setLibrary(!library)}
+              attention={counts?.attention ?? 0}
+            />
+            {library ? (
+              <OfflineManager
+                account={account}
+                open={(target) => {
+                  if (offline) return
+                  setLibrary(false)
+                  void load({ kind: 'read', target })
+                }}
               />
-            </div>
-          )}
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+            ) : (
+              <>
+                {error && (
+                  <p className="work-notice" role="alert">
+                    {message}
+                  </p>
+                )}
+                {pending && (
+                  <p className="work-loading" role="status">
+                    {t('work.loading')}
+                  </p>
+                )}
+                {offline ? (
+                  <div className="work-resume" role="status">
+                    <span aria-hidden className="icon i-lucide-wifi-off" />
+                    <h1>{t('work.offline')}</h1>
+                    <p>{t('work.offlineNote')}</p>
+                  </div>
+                ) : destination ? (
+                  <div className="work-resume">
+                    <span aria-hidden className="icon i-lucide-lock-keyhole" />
+                    <h1>{t('work.resumeTitle')}</h1>
+                    <p>{t('work.resumeNote', { login: account.login })}</p>
+                    <button disabled={!!pending} onClick={retry}>
+                      {destination.id ? t('work.resume') : t('work.overview')}
+                    </button>
+                    {destination.id && (
+                      <button disabled={!!pending} onClick={() => void load({ kind: 'overview' })}>
+                        {t('work.overview')}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    className="work-body"
+                    data-reading={!!thread}
+                    data-list={!!session.list && !reviewing}
+                  >
+                    <Overview session={session} />
+                    <Reader
+                      reviewing={reviewing}
+                      onFocusChange={setReviewing}
+                      key={thread?.item.id + '-' + session.visits.index}
+                      session={session}
+                      collection={collection}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </>
   )
 }

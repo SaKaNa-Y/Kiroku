@@ -88,7 +88,11 @@ function repositoryVisibility(value: unknown): SyncData['visibility'] {
 function observation(ref: TargetRef, repo: unknown, checkedAt: Date): Outcome {
   const failed = { ref, ok: false, error: invalid() } as const
   if (repo === null || (object(repo) && repo.target === null))
-    return { ref, ok: false, error: failure('NOT_FOUND') }
+    return {
+      ref,
+      ok: false,
+      error: { ...failure('NOT_FOUND'), scope: repo === null ? 'repository' : 'target' },
+    }
   if (!object(repo)) return failed
   const node = repo.target
   if (
@@ -244,17 +248,28 @@ export async function readStatus(
       ? failure(429, retryAt)
       : failure(code, retryAt ?? limitReset)
     if (reason.code === 'rate_limited') limit(reason.retryAt)
-    const alias = Array.isArray(error.path) ? error.path[0] : undefined
+    const path = Array.isArray(error.path) ? error.path : []
+    const alias = path[0]
     if (alias === 'rateLimit') continue
     // A pathless error cannot establish which observations are still trustworthy.
     if (typeof alias !== 'string' || !aliases.has(alias)) unscoped ??= reason
-    else failures.set(alias, reason)
+    else {
+      if (reason.code === 'forbidden' || reason.code === 'not_found') {
+        if (path.length === 1) reason.scope = 'repository'
+        else if (path.length === 2 && path[1] === 'target') reason.scope = 'target'
+      }
+      // A sibling field error or a cooldown cannot narrow a repository denial.
+      const previous = failures.get(alias)
+      if (!previous?.scope || reason.scope === 'repository') failures.set(alias, reason)
+    }
   }
-  if (unscoped) return failAll(unscoped)
   const checkedAt = new Date()
   return targets.map((ref, i) => {
     const alias = `t${i}`
-    const error = failures.get(alias)
+    const scoped = failures.get(alias)
+    // A pathless error invalidates all successes. It cannot undo a separate
+    // refusal already attributed to this repository or item.
+    const error = scoped?.scope ? scoped : (unscoped ?? scoped)
     if (error) return { ref, ok: false, error }
     const repo = object(data) ? data[alias] : undefined
     return observation(ref, repo, checkedAt)

@@ -1,5 +1,7 @@
 import { nextVerification, type VerificationPlan } from '../shared/verification'
 import { inboxSignOut } from './inbox/store'
+import { denyOffline, drainOffline, offlineSignOut } from './offline/storage'
+import type { OfflineScope } from '../shared/offline'
 import { deadline, githubSession } from './github-session'
 import { AvatarCache } from './avatar'
 import { randomUUID } from 'node:crypto'
@@ -100,8 +102,10 @@ export class Accounts {
   >()
   private readonly readers = new WeakMap<Verified, ReturnType<typeof createGitHubSync>>()
   private readonly graphQLLimits = new WeakMap<Binding, { until: number }>()
+  private readonly libraryListeners = new Set<(version: string, scopes: OfflineScope[]) => void>()
   private readonly sessionListeners = new Set<(version: string) => void>()
   private readonly clients = new Map<number, Verified>()
+  private readonly credentialIds = new WeakMap<Verified, string>()
   private selection?: {
     candidate?: Binding
     client?: Verified
@@ -148,11 +152,16 @@ export class Accounts {
 
   async drain() {
     let pending
+    let locked
     do {
       pending = this.tail
       await pending
+      locked = await drainOffline(this.profile)
     } while (pending !== this.tail)
-    return { deactivationNotSaved: this.unsavedDeactivations.size > 0 }
+    return {
+      deactivationNotSaved: this.unsavedDeactivations.size > 0,
+      ...(!locked ? { offlineLockNotSaved: true as const } : {}),
+    }
   }
 
   private list(restore = false): AccountResult {
@@ -185,6 +194,7 @@ export class Accounts {
   private install(row: Binding, client: Verified) {
     const id = row.info.id
     this.clients.set(id, client)
+    if (!this.credentialIds.has(client)) this.credentialIds.set(client, randomUUID())
     const current = () => this.clients.get(id) === client && this.rows.includes(row)
     client.bindSession?.({
       retryAt: (resource, response) =>
@@ -199,6 +209,8 @@ export class Accounts {
         }),
       rotated: () => {
         if (!current()) return
+        this.credentialIds.set(client, randomUUID())
+        this.lockOffline(row.info.version)
         // The same login and scopes do not grant the new token access to old previews.
         for (const notify of this.sessionListeners) notify(row.info.version)
         this.onRotated?.(row.info.version)
@@ -225,6 +237,7 @@ export class Accounts {
     this.clients.delete(id)
     const current = this.rows.find((r) => r.info.id === id)?.info
     if (current?.state === 'connected') {
+      this.lockOffline(current.version)
       for (const notify of this.sessionListeners) notify(current.version)
     }
   }
@@ -257,6 +270,10 @@ export class Accounts {
         row.info,
         options ?? { bookmarks: false, reminders: false },
       )
+      await offlineSignOut(this.profile, this.storage, row.info, {
+        copies: options?.copies === true,
+        follows: options?.follows === true,
+      })
       await this.avatars.clear()
       if (!row.info.sessionOnly) await this.persist(remaining)
       this.rows = remaining
@@ -322,7 +339,8 @@ export class Accounts {
             const owner = this.rows.find((row) => row.info.version === input.version)
             if (!owner) return { kind: 'stale' }
             const counts = await inboxSignOut(this.profile, this.storage, owner.info)
-            return { kind: 'removal-info', ...counts }
+            const { copies, follows } = await offlineSignOut(this.profile, this.storage, owner.info)
+            return { kind: 'removal-info', ...counts, copies, follows }
           })
         case 'remove':
           return await this.exclusive(() => this.remove(input.version, input.cleanup))
@@ -481,6 +499,86 @@ export class Accounts {
     }
   }
 
+  onLibraryDenied(listener: (version: string, scopes: OfflineScope[]) => void) {
+    this.libraryListeners.add(listener)
+    return () => this.libraryListeners.delete(listener)
+  }
+
+  // A direct read, resume or Records Sync can outlive the initiating window.
+  // Invalidate once for the batch, before any renderer reloads its list.
+  private denyLibrary(version: string, scopes: OfflineScope[]) {
+    if (!scopes.length) return
+    this.lockOffline(version, scopes)
+    this.notifyLibraryDenied(version, scopes)
+  }
+
+  notifyLibraryDenied(version: string, scopes: OfflineScope[]) {
+    for (const notify of this.libraryListeners) notify(version, scopes)
+  }
+
+  lockOffline(version: string, scope?: OfflineScope | OfflineScope[]) {
+    const owner = this.rows.find((row) => row.info.version === version)
+    // Invalidate in-flight private reads before notifying the renderer.
+    if (owner) void denyOffline(this.profile, this.storage, owner.info, scope).catch(() => {})
+  }
+
+  rejectIdentity(version: string) {
+    return this.exclusive(async () => {
+      const row = this.rows.find((item) => item.info.version === version)
+      if (row?.info.state === 'connected') await this.pause(row)
+    })
+  }
+
+  // Opening the library must not contact GitHub or start a CLI process.
+  // Persisted tokens can reopen an explicit copy in the same OS vault. CLI
+  // and session-only copies also require the original in-memory lifetime.
+  async localSession(version: string, lifetime: AbortSignal, isCurrent: () => boolean) {
+    const row = await this.exclusive(async () =>
+      this.rows.find((item) => item.info.version === version),
+    )
+    if (!row || row.info.state !== 'connected' || lifetime.aborted || !isCurrent()) return
+    const account = row.info
+    const client = this.clients.get(account.id)
+    const credential = client && this.credentialIds.get(client)
+    let verified = !!client && !client.isPaused()
+    if (!client && row.ciphertext && account.method !== 'cli' && !account.sessionOnly) {
+      try {
+        await unlock(this.storage, row.ciphertext)
+        verified = true
+      } catch {
+        // Keep locked copies manageable when the credential cannot be read.
+      }
+    }
+    const current = () =>
+      this.rows.includes(row) &&
+      row.info === account &&
+      !lifetime.aborted &&
+      isCurrent() &&
+      this.clients.get(account.id) === client &&
+      (!client || this.credentialIds.get(client) === credential)
+    if (!current()) return
+    const deny = async (): Promise<never> => {
+      throw new Error('Local GitHub library')
+    }
+    const local: import('./github-session').GitHubSession = {
+      account,
+      storage: this.storage,
+      directory: this.profile,
+      current,
+      signal: lifetime,
+      lifetime,
+      read: deny,
+      write: deny,
+      graphql: deny,
+      verifyLog: deny,
+      stream: deny,
+      offlineCredential: credential,
+      offlineOnly: !client || account.status === 'offline',
+      offlineVerified: () => current() && verified && !client?.isPaused(),
+    }
+    return local
+  }
+
   async session(version: string, lifetime: AbortSignal, isCurrent: () => boolean) {
     const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
     if (!row || row.info.state !== 'connected' || lifetime.aborted || !isCurrent()) return
@@ -491,7 +589,7 @@ export class Accounts {
     if (!client?.exchange || client.isPaused() || !current() || lifetime.aborted || !isCurrent())
       return
     const cooldown = this.graphQLCooldown(row)
-    return githubSession({
+    const session = githubSession({
       account: row.info,
       storage: this.storage,
       directory: this.profile,
@@ -515,6 +613,13 @@ export class Accounts {
         })
       },
     })
+    const credential = this.credentialIds.get(client)
+    session.offlineCredential = credential
+    session.offlineVerified = () =>
+      session.current() &&
+      session.account === row.info &&
+      this.credentialIds.get(client) === credential
+    return session
   }
 
   async readWork(version: string, request: WorkRequest): Promise<WorkResult> {
@@ -548,6 +653,10 @@ export class Accounts {
       if (current() && client.isPaused()) {
         await this.pause(row)
         return stale
+      }
+      if (current() && result.kind === 'error' && result.reason === 'inaccessible') {
+        if (result.denied) this.denyLibrary(version, [result.denied])
+        else if (request.kind === 'resume') this.denyLibrary(version, [{ id: request.id }])
       }
       await this.rememberCooldown(row)
       return current() ? result : stale
@@ -659,7 +768,22 @@ export class Accounts {
         const outcome = await this.pause(row)
         if (outcome.kind === 'deactivation-not-saved')
           throw new Error('Account paused only until restart.')
-      } else await this.rememberCooldown(row)
+      } else {
+        const denied: OfflineScope[] = []
+        for (const item of result) {
+          if (item.ok || !item.ref || !['forbidden', 'not_found'].includes(item.error.code))
+            continue
+          const { repo, number } = item.ref
+          const name = repo.owner + '/' + repo.name
+          denied.push(
+            item.error.scope === 'repository'
+              ? { repo: name }
+              : { repo: name, number: Number(number) },
+          )
+        }
+        this.denyLibrary(row.info.version, denied)
+        await this.rememberCooldown(row)
+      }
       return result
     })
   }

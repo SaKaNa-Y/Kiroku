@@ -199,6 +199,52 @@ test('rejects unscoped failures, missing aliases and invalid status fields', asy
   assert.ok(!('movedTo' in missing.error))
 })
 
+test('distinguishes repository access from a missing item or a failed nested field', async () => {
+  const { client } = fixture({
+    data: { t0: null, t1: { target: null }, t2: null, t3: null, t4: null, t5: null },
+    errors: [
+      { path: ['t0'], type: 'FORBIDDEN' },
+      { path: ['t1', 'target'], type: 'NOT_FOUND' },
+      { path: ['t2', 'target', 'title'], type: 'FORBIDDEN' },
+      { path: ['t3'], type: 'RATE_LIMITED' },
+      { path: ['t4'], type: 'NOT_FOUND' },
+      { path: ['t4', 'target'], type: 'FORBIDDEN' },
+    ],
+  })
+  const results = await client.fetch([
+    pr,
+    issue,
+    issue + '3',
+    issue + '4',
+    issue + '5',
+    issue + '6',
+  ])
+  assert.deepEqual(
+    results.map((r) => !r.ok && r.error.scope),
+    ['repository', 'target', undefined, undefined, 'repository', 'repository'],
+  )
+})
+
+test('keeps scoped denials when a pathless error invalidates the rest of a batch', async () => {
+  const refusal = { path: ['t0'], type: 'FORBIDDEN' }
+  for (const type of ['RATE_LIMITED', 'INTERNAL']) {
+    for (const errors of [
+      [{ type }, refusal],
+      [refusal, { type }],
+    ]) {
+      const { client } = fixture({ data: { t0: null, t1: { target: closed } }, errors })
+      const [denied, other] = await client.fetch([pr, issue])
+      assert.ok(
+        !denied.ok && denied.error.code === 'forbidden' && denied.error.scope === 'repository',
+      )
+      assert.ok(
+        !other.ok &&
+          other.error.code === (type === 'RATE_LIMITED' ? 'rate_limited' : 'provider_error'),
+      )
+    }
+  }
+})
+
 test('checks HTTP status even for JSON providers returning a complete object', async () => {
   for (const [status, code] of [
     [401, 'unauthorized'],

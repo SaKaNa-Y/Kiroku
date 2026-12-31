@@ -19,6 +19,7 @@ const failures: Record<
     | 'githubRelated'
     | 'githubInbox'
     | 'githubActions'
+    | 'githubOffline'
     | 'sync'
   >,
   SessionCode
@@ -100,6 +101,7 @@ export class Diagnostics {
       operation === 'githubRelated' ||
       operation === 'githubInbox' ||
       operation === 'githubActions' ||
+      operation === 'githubOffline' ||
       operation === 'githubReview' ||
       operation === 'githubChecks' ||
       operation === 'githubWork' ||
