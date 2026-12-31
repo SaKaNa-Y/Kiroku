@@ -6,7 +6,7 @@
 
 <p align="center">A desktop workspace for engineering records, GitHub notifications and pull request reviews.</p>
 
-Kiroku is in development. Today you can read local engineering records offline without a GitHub account.
+Kiroku is in development. You can read local engineering records offline without a GitHub account or open GitHub work without a Records collection.
 
 The planned GitHub Inbox and pull request reviews will work without a Records collection. For example, you can open a review request in your Inbox and inspect the diff. If a local record links to that pull request, you can also see why the change matters and what to test next.
 
@@ -18,9 +18,21 @@ In Calendar, choose **Findings** and open **002** to read the record. Choose **A
 
 Kiroku reads Records v1 files offline and leaves them unchanged. If a record changes after import, reopen the collection to read the latest version. Links and images in Markdown appear as text.
 
-Kiroku does not check GitHub status yet. If you cancel an import or the folder fails validation, the previous collection stays open.
+If you cancel an import or the folder fails validation, the previous collection stays open.
 
 Open **Settings** to change the language or appearance. Both follow your system by default. You can select English or Simplified Chinese and use light or dark mode. Kiroku remembers your language and appearance choices across launches.
+
+## Find work on GitHub
+
+Connect a GitHub.com account in **Settings** using GitHub CLI or a personal access token. Choose **GitHub workspace** on the launch screen or **GitHub** in the toolbar. Opening the workspace requests your open PRs, incoming review requests and assigned issues. You can load more for each list. Search and repository filters apply to the items already loaded.
+
+Select a result, paste a GitHub issue or PR link, or enter `owner/repo#123`. Kiroku reads the description and up to ten recent conversation comments. Choose **Open on GitHub** for the full discussion. These reads leave notifications, subscriptions and Records unchanged.
+
+The overview groups each item once under **My turn**, **Waiting on others** or **Other work**. Use the role buttons to narrow the list. Open a PR to see its review decision, checks for the current commit, merge status and your access. **Ready to merge** is a guide. Confirm the final conditions on GitHub.
+
+Open an item in the overview and choose **Wait for a reply**. When you reload the item, a newer update appears as **New activity**. A comment or label change can trigger it. Review requests and required changes take priority. Choose **Clear wait** to return to the current GitHub status. Direct links outside the loaded lists have no wait button.
+
+Recent visits and wait markers last for the session. For a remembered account, Kiroku can reopen the workspace after a restart. It saves the account binding and an optional conversation ID. Choose **Resume conversation** to check access before displaying the content.
 
 ## Run on macOS
 
@@ -57,7 +69,7 @@ After `pnpm run ci` or `pnpm build`, run `pnpm test:e2e` to exercise the built a
 
 CI runs both suites in stages. Ubuntu checks the source, runs `pnpm test:portable`, builds the Electron bundle and runs the profile tests under Xvfb. After those checks pass, macOS uses that bundle, builds the native file reader once with `pnpm test:macos`, and runs the collection and native suites. Only GitHub-hosted runners repeat the copy tests with the system clipboard. Local runs use a test clipboard.
 
-Desktop unit tests run on Ubuntu by default. Add suites that need the macOS file reader to `nativeTests` in [vite.config.ts](vite.config.ts). The required `desktop` check combines both jobs. Changes limited to the documentation, tooling and portable test paths listed in [ci.yml](.github/workflows/ci.yml) can finish on Ubuntu alone.
+Desktop unit tests run on Ubuntu by default. Add suites that need the macOS file reader to `nativeTests` in [vite.config.ts](vite.config.ts). The required `desktop` check combines both jobs. The [job selector](.github/scripts/desktop-scope.mjs) reads the list of portable Vitest suites. Changes limited to those suites and the listed documentation, tooling and library or profile tests can finish on Ubuntu alone. If CI cannot read the base commit or list the suites, it requests macOS.
 
 | Command           | Purpose                                                                                                   |
 | ----------------- | --------------------------------------------------------------------------------------------------------- |
@@ -66,6 +78,14 @@ Desktop unit tests run on Ubuntu by default. Add suites that need the macOS file
 | `pnpm typecheck`  | Check the tools, desktop host and preload, renderer and library. Both desktop projects check shared code. |
 | `pnpm check:i18n` | Check both local translation catalogs and message uses.                                                   |
 | `pnpm knip`       | Find unused files, exports and dependencies.                                                              |
-| `pnpm test`       | Load the private library in Node.js and run desktop unit tests.                                           |
+| `pnpm test`       | Run the GitHub Sync and Records tests in Node.js and the desktop unit tests in Vitest.                    |
+
+### Inspect unit test coverage
+
+Run `pnpm test:coverage` on macOS. Node.js prints a report for the two libraries. Vitest prints a separate desktop summary and writes `coverage/index.html`. Both reports include source files that the tests never import. They exclude Electron end-to-end tests and the native C++ reader.
+
+Run `pnpm test:coverage:packages` to inspect only the libraries on Ubuntu or macOS. Use `pnpm test:coverage:desktop` for the desktop report on macOS. Coverage does not affect the required CI checks.
+
+### Check staged changes
 
 Use `pnpm staged` to check formatting and lint on staged files. To run it before each commit in a checkout without an existing hook setup, run `git config --local core.hooksPath .githooks`. If you already use hooks, call `pnpm staged` from your current pre-commit hook.

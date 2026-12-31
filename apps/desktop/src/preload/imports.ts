@@ -33,6 +33,12 @@ export function importBridge(
   return {
     sync: (...args) => invoke('sync', ...args),
     githubAccounts: (...args) => invoke('githubAccounts', ...args),
+    githubWork: (...args) => invoke('githubWork', ...args),
+    onGitHubSessionEnded(listener) {
+      const forward = (_event: IpcRendererEvent, version: string) => listener(version)
+      ipc.on(channels.githubSessionEnded, forward)
+      return () => ipc.removeListener(channels.githubSessionEnded, forward)
+    },
     openTokenForm: (...args) => invoke('openTokenForm', ...args),
     async getGitHubCliHint(...args) {
       if (args.length !== 0) return { status: 'error', error: { code: 'INVALID_REQUEST' } }

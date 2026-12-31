@@ -1,5 +1,6 @@
 import { SettingsScope } from './GitHubSettings'
 import { GitHubProvider } from './GitHubProvider'
+import { GitHubWorkspace } from './GitHubWorkspace'
 import type { PreferenceState } from '../../shared/preferences'
 import { usePreferences } from './preferences'
 import type { Language } from '../../shared/language'
@@ -99,6 +100,7 @@ export function App({
   return (
     <main className="shell">
       <GitHubProvider>
+        <GitHubWorkspace />
         <SettingsScope>
           <Workspace firstUseControls={controls('first-')}>
             <Settings

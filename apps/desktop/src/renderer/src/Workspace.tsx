@@ -1,5 +1,6 @@
 import { markTutorial, tutorialStatus, lastPage, rememberPage, type WorkPage } from './workPage'
 import { GitHubShortcut, SettingsScope } from './GitHubSettings'
+import { GitHubWorkButton } from './GitHubWorkspace'
 import { GitHubSignIn } from './GitHubSignIn'
 import { useGitHub } from './GitHubProvider'
 import { LayoutContext, useReaderLayout } from './ReaderLayout'
@@ -472,7 +473,15 @@ export function Workspace({
           {ready &&
             !importing &&
             (account ? (
-              <GitHubShortcut />
+              <>
+                <GitHubWorkButton
+                  launch
+                  onVisit={() => {
+                    touched.current = true
+                  }}
+                />
+                <GitHubShortcut />
+              </>
             ) : (
               <button
                 className="open gh-launch"
@@ -559,6 +568,7 @@ export function Workspace({
           </Dialog.Portal>
         </Dialog.Root>
         <div className="reader-tools" ref={layout.setBeforeRefresh} />
+        <GitHubWorkButton />
         {!unavailable && (
           <Sync
             key={session + '/' + (account?.version ?? '') + '/' + account?.state}
