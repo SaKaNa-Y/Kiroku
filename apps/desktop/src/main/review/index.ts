@@ -119,11 +119,14 @@ export function denyReview(
   const active = views.get(lifetime)
   for (const [id, view] of active ?? []) {
     if (
-      (order === undefined || view.openedAt <= order) &&
-      view.target.repo.toLowerCase() === scope.repo.toLowerCase() &&
-      (scope.number === undefined || view.target.number === scope.number)
+      view.target.repo.toLowerCase() !== scope.repo.toLowerCase() ||
+      (scope.number !== undefined && view.target.number !== scope.number)
     )
-      active?.delete(id)
+      continue
+    // A confirmation can still be waiting for user activation in IPC.
+    // Even a newer read must obtain a fresh preview before it can write.
+    view.ticket = undefined
+    if (order === undefined || view.openedAt <= order) active?.delete(id)
   }
 }
 
