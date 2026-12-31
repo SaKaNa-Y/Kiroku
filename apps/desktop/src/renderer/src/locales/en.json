@@ -49,6 +49,7 @@
     "open": "Read with context",
     "lost": "This reply is missing from the latest preview.",
     "openWork": "Open in Kiroku",
+    "build": "Build",
     "noCurrent": "No confirmed decision for this scope"
   },
   "workState": {

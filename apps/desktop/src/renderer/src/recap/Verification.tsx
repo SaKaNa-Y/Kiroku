@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ComparisonRead, useComparisons } from '../Comparison'
 import { Source, type SourceProps } from './Source'
 import { verification, headId } from './context'
+import { historyFor } from './history'
 
 export function Verification({
   item,
@@ -18,11 +19,21 @@ export function Verification({
   const [mode, setMode] = useState<'cases' | 'pending' | 'history'>('cases')
   const { reading, observe } = useComparisons(source.detail)
   const rows = verification(reading, item)
-  const sameHead = !!reading.currentBuild && reading.currentBuild === headId(item)
+  const [selected, setSelected] = useState<string>()
+  const head = headId(item)
+  const sameHead = !!reading.currentBuild && reading.currentBuild === head
+  const history = full && mode === 'history' ? historyFor(reading, head, selected) : undefined
   const targetLabel = sameHead ? t('recap.both') : t('recap.target')
-  const label = (id?: string) =>
-    reading.builds.find((build) => build.id === id)?.label ?? t('buildUnknown')
+  const builds = new Map(
+    [...reading.builds, ...(reading.previous?.builds ?? [])].map((build) => [
+      build.id,
+      build.label,
+    ]),
+  )
+  const label = (id?: string) => (id && builds.get(id)) ?? t('buildUnknown')
   const pending = rows.filter((row) => row.pending)
+  const visible = history?.rows ?? (mode === 'pending' ? pending : rows)
+  const hasCases = !!rows.length || !!reading.previous?.cases.length
   const statuses = new Map([
     ['passed', t('passed')],
     ['reused', t('reused')],
@@ -51,7 +62,7 @@ export function Verification({
       <div className="recap-controls">
         <strong>{t('verification')}</strong>
         <span>{title}</span>
-        {full && !!rows.length && (
+        {full && hasCases && (
           <>
             <button aria-pressed={mode === 'cases'} onClick={() => setMode('cases')}>
               {t('recap.byCase')}
@@ -68,7 +79,7 @@ export function Verification({
           </>
         )}
       </div>
-      {!!rows.length && (
+      {hasCases && (
         <small>
           {targetLabel} · {label(reading.currentBuild)}
           {item.pull && !sameHead && (
@@ -94,60 +105,97 @@ export function Verification({
         </p>
       )}
       {full && mode === 'pending' && !pending.length && <p>{t('recap.none')}</p>}
+      {history && (
+        <div className="recap-controls">
+          {history.options.size > 0 && (
+            <select
+              aria-label={t('recap.build')}
+              value={history.build}
+              onChange={(event) => setSelected(event.target.value)}
+            >
+              {[...history.options].map(([id, entry]) => (
+                <option key={id} value={id}>
+                  {id === reading.currentBuild
+                    ? targetLabel + ' · '
+                    : id === head
+                      ? t('recap.head') + ' · '
+                      : ''}
+                  {'label' in entry
+                    ? entry.label
+                    : [t('buildUnknown'), entry.day, t('sourceLine', { line: entry.line })].join(
+                        ' · ',
+                      )}
+                </option>
+              ))}
+            </select>
+          )}
+          {!visible.length && <p>{t('noCheck')}</p>}
+        </div>
+      )}
       {full &&
-        (mode === 'pending' ? pending : rows).map(({ row, result, head }) => (
-          <div key={row.line} className="recap-case">
-            <strong>{row.text || row.id}</strong>{' '}
-            {row.decisionId && <small>{row.decisionId}</small>}{' '}
-            <Source {...source} line={row.line} />
-            {mode !== 'history' && (
-              <div className="recap-case-result">
-                <span>
-                  {targetLabel} · {status(result)}
-                </span>
-                {item.pull && !sameHead && (
+        visible.map((entry) => {
+          const { row } = entry
+          return (
+            <div key={row.line} className="recap-case">
+              {'former' in entry && entry.former && <small>{t('recap.before')} · </small>}
+              <strong>{row.text || row.id}</strong>{' '}
+              {row.decisionId && (
+                <small>
+                  {row.decisionId}
+                  {history && ' · ' + row.id}
+                </small>
+              )}{' '}
+              <Source {...source} line={row.line} />
+              {'result' in entry && (
+                <div className="recap-case-result">
                   <span>
-                    {t('recap.head')} · {status(head)}
+                    {targetLabel} · {status(entry.result)}
                   </span>
-                )}
-              </div>
-            )}
-            {row.reviewHold && <p>{t('reviewHold')}</p>}
-            {!row.attempts.length && <p>{t('noCheck')}</p>}
-            {row.attempts.map((a) => (
-              <div className="recap-attempt" key={a.line}>
-                <span>
-                  {status(a.status)} · {label(a.build)} · {a.day}
-                </span>{' '}
-                <Source {...source} line={a.line} />
-                {mode === 'history' && (
-                  <p>{[a.phase, a.conditions, a.text].filter(Boolean).join(' · ')}</p>
-                )}
-                {citations(a.citationIds)}
-                {mode === 'history' &&
-                  a.dispositions.map((d) => (
-                    <p key={d.line}>
-                      {d.stage} · {d.action} · {d.reason} <Source {...source} line={d.line} />
-                    </p>
-                  ))}
-              </div>
-            ))}
-            {row.reuses.map((reuse) => (
-              <p key={reuse.line}>
-                {reuse.pending ? t('pendingComparison') : t('reused')} · {label(reuse.target)} ·{' '}
-                {reuse.text}
-                <Source {...source} line={reuse.line} />{' '}
-                <Source {...source} line={reuse.sourceLine} />
-                {citations(reuse.citationIds)}
-              </p>
-            ))}
-            {row.reuseGaps?.map((gap, i) => (
-              <p key={i}>
-                {label(gap.target)} · {t(`reuseGap.${gap.reason}`)}
-              </p>
-            ))}
-          </div>
-        ))}
+                  {item.pull && !sameHead && (
+                    <span>
+                      {t('recap.head')} · {status(entry.head)}
+                    </span>
+                  )}
+                </div>
+              )}
+              {row.reviewHold && <p>{t('reviewHold')}</p>}
+              {!row.attempts.length && !row.reuses.length && <p>{t('noCheck')}</p>}
+              {row.attempts.map((a) => (
+                <div className="recap-attempt" key={a.line}>
+                  <span>
+                    {status(a.status)} · {label(a.build)} · {a.day}
+                  </span>{' '}
+                  <Source {...source} line={a.line} />
+                  {mode === 'history' && (
+                    <p>{[a.phase, a.conditions, a.text].filter(Boolean).join(' · ')}</p>
+                  )}
+                  {citations(a.citationIds)}
+                  {mode === 'history' &&
+                    a.dispositions.map((d) => (
+                      <p key={d.line}>
+                        {d.stage} · {d.action} · {d.reason} <Source {...source} line={d.line} />
+                        {citations(d.citationIds)}
+                      </p>
+                    ))}
+                </div>
+              ))}
+              {row.reuses.map((reuse) => (
+                <p key={reuse.line}>
+                  {reuse.pending ? t('pendingComparison') : t('reused')} · {label(reuse.target)} ·{' '}
+                  {reuse.text}
+                  <Source {...source} line={reuse.line} />{' '}
+                  <Source {...source} line={reuse.sourceLine} />
+                  {citations(reuse.citationIds)}
+                </p>
+              ))}
+              {row.reuseGaps?.map((gap, i) => (
+                <p key={i}>
+                  {label(gap.target)} · {t(`reuseGap.${gap.reason}`)}
+                </p>
+              ))}
+            </div>
+          )
+        })}
     </div>
   )
 }
