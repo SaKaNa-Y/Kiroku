@@ -100,6 +100,7 @@ export function InboxScope({
           open(next)
         },
         github,
+        reviewGrants: !!feed?.reviewGrants?.length,
         partial,
         asOf: partial ? feed?.lastComplete?.at : undefined,
         records: records && total.records,

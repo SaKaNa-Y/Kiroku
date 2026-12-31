@@ -158,6 +158,7 @@ export function GitHubSignIn({
           {preview?.previous && (
             <>
               <p>{preview.previous.method === 'cli' ? t('gh.replaceCli') : t('gh.replaceToken')}</p>
+              <p>{t('gh.replaceGrants')}</p>
               <p>
                 {next.notifications === 'unavailable'
                   ? t('gh.notificationsOff')

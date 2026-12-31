@@ -116,6 +116,8 @@ export function githubCliEnvironment(): NodeJS.ProcessEnv {
   }
 }
 
+class CliDeadline extends Error {}
+
 async function cliToken(
   host: string,
   user: string | undefined,
@@ -125,11 +127,26 @@ async function cliToken(
   const args = ['auth', 'token', '--hostname', host]
   if (user) args.push('--user', user)
   try {
-    const { stdout } = await run('gh', args, { env, timeout: desktop ? 15_000 : 0 })
+    // gh can renew an expiring token in the credential store. Stop waiting
+    // after the desktop deadline, but let that renewal finish without a signal.
+    const reading = run('gh', args, { env })
+    let timer: NodeJS.Timeout | undefined
+    const { stdout } = await (desktop
+      ? Promise.race([
+          reading,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new CliDeadline()), 15_000)
+            timer.unref()
+          }),
+        ]).finally(() => clearTimeout(timer))
+      : reading)
     const token = stdout.trim()
     if (token && !/\s/.test(token)) return token
   } catch (error) {
-    if (error instanceof Error && 'killed' in error && error.killed)
+    if (
+      error instanceof CliDeadline ||
+      (error instanceof Error && 'killed' in error && error.killed)
+    )
       throw new Error('GitHub CLI timed out.')
     // The exception may contain the token or CLI diagnostics.
   }

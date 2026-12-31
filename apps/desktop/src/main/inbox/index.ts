@@ -12,7 +12,7 @@ import type { WorkScope } from '../../shared/bridge'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 import { EarlierComments } from './history'
 import { RuleAccess, sameActivity } from './rules'
-import { disabled, load, save, serial, type Local } from './store'
+import { disabled, load, noGrants, save, serial, type Local } from './store'
 import { emptyPage, page, parseThread, restoreBookmark } from './notifications'
 export { inboxSignOut } from './store'
 
@@ -135,7 +135,15 @@ class Inbox {
     let outcome: InboxOutcome
     try {
       if (!this.local) {
-        this.local = await serial(directory, account, (path) => load(path, storage, account))
+        this.local = await serial(directory, account, async (path) => {
+          const local = await load(path, storage, account)
+          const consume = local.automation.quitAt !== undefined
+          this.rules.restore(local)
+          // Consume a clean exit before exposing any write permission. A crash
+          // or a second frame must never replay the same absence.
+          if (consume && storage && current(session)) await save(path, storage, local)
+          return local
+        })
       }
       // Do not touch the OS vault for an empty, disabled Inbox on launch.
       if (!this.persistent && (this.local.permissions.read || request.kind === 'permission'))
@@ -209,8 +217,17 @@ class Inbox {
       preview: request.kind === 'preview' && outcome === 'ok' ? this.rules.preview() : undefined,
       snapshot: {
         ...(permissions.read
-          ? { settings: this.local.rules, ...this.rules.snapshot(session) }
-          : {}),
+          ? {
+              settings: this.local.rules,
+              ...this.rules.snapshot(session, this.local, threads, this.persistent),
+            }
+          : {
+              reviewGrants: this.local.automation.review.map(({ id, remember, away }) => ({
+                id,
+                remember,
+                away,
+              })),
+            }),
         threads,
         permissions,
         receivedAt: Date.now(),
@@ -257,11 +274,16 @@ class Inbox {
       if (setting !== 'read' && !local.permissions.read) return 'denied'
       const permissions =
         setting === 'read' && !enabled ? disabled : { ...local.permissions, [setting]: enabled }
+      if (!permissions.read) local.automation = noGrants(local.automation.paused)
       await this.update(session, { ...local, permissions })
       if (!permissions.read) this.reset()
       return 'ok'
     }
     if (!local.permissions.read) return 'denied'
+    if (request.kind === 'dismissReturn') {
+      this.rules.dismissReturn()
+      return 'ok'
+    }
     if (request.kind === 'batch') {
       this.batch = undefined
       if (!local.permissions.manual || !session.foreground?.()) return 'denied'
@@ -294,6 +316,8 @@ class Inbox {
       return 'ok'
     }
     if (request.kind === 'rules') {
+      local.automation = noGrants(local.automation.paused)
+      this.rules.clear()
       await this.update(session, { ...local, rules: request.settings })
       for (const item of this.items.values()) delete item.signals
       return 'ok'
@@ -308,8 +332,18 @@ class Inbox {
       const active = [...this.items.values()].filter(
         (item) => !item.done && this.active.ids.has(item.id) && !this.unavailable.has(item.id),
       )
-      if (request.kind !== 'inspect')
-        return this.rules.control(session, request, local, active, ticket)
+      if (request.kind !== 'inspect') {
+        if (request.kind === 'authorize' && request.remember && !this.persistent) return 'denied'
+        const next = { ...local, automation: structuredClone(local.automation) }
+        const result = this.rules.control(session, request, next, active, ticket)
+        if (result === 'ok' && request.kind !== 'preview') {
+          // Even if the vault becomes unavailable, stop revoked work now.
+          if (request.kind === 'revoke' || (request.kind === 'pause' && request.paused))
+            local.automation = next.automation
+          await this.update(session, next)
+        }
+        return result
+      }
       if (!local.rules.enabled) return 'denied'
       await this.rules.inspect(session, active, local, ticket)
       return 'ok'
@@ -378,14 +412,17 @@ class Inbox {
         !this.active.partial &&
         !this.done.partial
       ) {
-        const active = fresh.filter(
+        const returning = this.rules.beginRefresh(session, ticket)
+        const candidates = returning ? [...this.items.values()] : fresh
+        const active = candidates.filter(
           (item) =>
+            !item.done &&
             this.items.get(item.id) === item &&
             this.active.ids.has(item.id) &&
             !this.unavailable.has(item.id),
         )
         if (automatic && session.foreground?.() === false) return outcome
-        if (automatic)
+        if (automatic || returning)
           await this.rules.automatic(
             session,
             active,
@@ -393,6 +430,7 @@ class Inbox {
             ticket,
             (id) => this.latest(session, id),
             (item, allowed) => this.send(session, item, 'done', allowed),
+            returning,
           )
         await this.rules.inspect(
           session,
@@ -400,6 +438,7 @@ class Inbox {
           local,
           ticket,
         )
+        if (returning) this.rules.summarize(local, active)
       }
       return outcome
     }
@@ -482,7 +521,7 @@ class Inbox {
   }
 
   private reset() {
-    this.rules = new RuleAccess()
+    this.rules.interrupt()
     this.history = new EarlierComments()
     this.unavailable.clear()
     this.cleanupPending = false
@@ -639,6 +678,27 @@ class Inbox {
     )
       return this.send(session, item, action)
     if (action !== 'done') return 'stale'
+    if (item.activity && this.rules.inSummary(item.activity)) {
+      const raw = await this.latest(session, item.id)
+      const latest = raw && typeof raw === 'object' ? parseThread(raw, false) : undefined
+      if (
+        !latest ||
+        !sameActivity(item, latest) ||
+        (raw && typeof raw === 'object' && 'is_done' in raw && raw.is_done !== false)
+      ) {
+        if (
+          latest &&
+          latest.id === item.id &&
+          !this.hidden(latest) &&
+          raw &&
+          typeof raw === 'object' &&
+          (!('is_done' in raw) || raw.is_done === false)
+        )
+          this.accept(latest)
+        return 'stale'
+      }
+    }
+    if (revision !== this.revision || !current(session)) return 'stale'
     const outcome = await this.send(session, item, action)
     if (outcome === 'ok' && reminder) await this.cleanReminders(session, local)
     return outcome

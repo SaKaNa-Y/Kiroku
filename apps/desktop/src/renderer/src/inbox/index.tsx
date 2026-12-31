@@ -102,6 +102,7 @@ function Queue({
   const [collapsed, setCollapsed] = useState(new Set<string>())
   const [previousPicks, setPicked] = useState(new Set<string>())
   const [extended, setExtended] = useState(false)
+  const [selectedReturn, setSelectedReturn] = useState<string[]>([])
   const [scope, setScope] = useState<string>()
   const [selected, setSelected] = useState<Row>()
   const [opened, setOpened] = useState<Opened>()
@@ -112,6 +113,14 @@ function Queue({
   const { feed, load, send, problem, loading, pending } = client
   const all = entries(feed, records)
   const currentKeys = new Set(all.map(entryKey))
+  const returned = all.filter(
+    (entry) =>
+      entry.source === 'github' &&
+      entry.item.activity &&
+      feed?.returnReview?.includes(entry.item.activity) &&
+      !hasDraft?.(entry.item),
+  )
+  const chosenReturn = returned.filter((entry) => selectedReturn.includes(entryKey(entry)))
   const picked = currentPicks(previousPicks, currentKeys)
   if (picked.size !== previousPicks.size) {
     setPicked(picked)
@@ -732,6 +741,54 @@ function Queue({
             </select>
           </div>
         </div>
+        {!!returned.length && filter.source !== 'records' && (
+          <section className="triage-return">
+            <details>
+              <summary>{t('triage.returned', { value: returned.length })}</summary>
+              {returned.map((entry) => {
+                const key = entryKey(entry)
+                return (
+                  <label key={key}>
+                    {manual && (
+                      <input
+                        type="checkbox"
+                        checked={selectedReturn.includes(key)}
+                        disabled={locked}
+                        onChange={(event) =>
+                          setSelectedReturn(
+                            event.target.checked
+                              ? [...selectedReturn, key]
+                              : selectedReturn.filter((id) => id !== key),
+                          )
+                        }
+                      />
+                    )}
+                    {entry.item.repo} · {entry.item.title}
+                  </label>
+                )
+              })}
+              {manual ? (
+                <button
+                  disabled={locked || !chosenReturn.length}
+                  onClick={() =>
+                    invoke({ action: 'done', rows: chosenReturn.length, targets: chosenReturn })
+                  }
+                >
+                  {t('triage.doneSelected', { value: chosenReturn.length })}
+                </button>
+              ) : (
+                <p>{t('triage.returnReadOnly')}</p>
+              )}
+            </details>
+            <button
+              className="triage-link"
+              disabled={locked}
+              onClick={() => void changeRule({ kind: 'dismissReturn' })}
+            >
+              {t('triage.dismissReturn')}
+            </button>
+          </section>
+        )}
         {feed?.permissions.read && filter.view === 'saved' && filter.source !== 'records' && (
           <div className="triage-line triage-hint">
             {feed.unavailable && !feed.unavailableBookmarks?.length && (

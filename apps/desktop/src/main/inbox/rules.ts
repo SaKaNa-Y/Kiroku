@@ -18,7 +18,12 @@ type Control = Extract<Request, { kind: 'preview' | 'authorize' | 'pause' | 'rev
 type Preview = NonNullable<InboxOutput['preview']>
 
 function supported(session: GitHubSession) {
-  return !!session.poll && !!session.hasDraft && !!session.foreground
+  return (
+    !!session.poll &&
+    !!session.hasDraft &&
+    !!session.foreground &&
+    (!session.account.status || session.account.status === 'connected')
+  )
 }
 
 export function sameActivity(item: InboxThread, other: InboxThread) {
@@ -50,11 +55,12 @@ function decision(item: InboxThread, local: Local) {
   )
 }
 
-// Grants apply only to this verified credential lifetime. A saved rule,
-// refreshed document or newly signed-in account never carries a write grant.
 export class RuleAccess {
-  private grants = new Map<string, number>()
-  private paused = false
+  // Only the first verified foreground page can establish the return boundary.
+  private restored = new Set<string>()
+  private quitAt?: number
+  private returnedAt?: number
+  private review = new Set<string>()
   private pending?: Preview & { expires: number }
   private generation = 0
 
@@ -69,21 +75,88 @@ export class RuleAccess {
     if (request.kind !== 'status' && !(request.kind === 'refresh' && request.automatic))
       this.generation++
     if (request.kind !== 'authorize') this.pending = undefined
-    if (
-      request.kind === 'rules' ||
-      (request.kind === 'permission' && request.setting === 'read' && !request.enabled)
-    )
-      this.grants.clear()
-    if (request.kind === 'revoke') this.grants.delete(request.id)
-    if (request.kind === 'pause' && request.paused) this.paused = true
     return this.generation
   }
 
-  snapshot(session: GitHubSession) {
+  restore(local: Local) {
+    const { grants, quitAt } = local.automation
+    this.quitAt = quitAt
+    this.restored = new Set(grants.map(({ id }) => id))
+    delete local.automation.quitAt
+  }
+
+  returning() {
+    return this.restored.size > 0 && this.returnedAt === undefined
+  }
+
+  beginRefresh(session: GitHubSession, ticket: number) {
+    if (
+      !this.returning() ||
+      !supported(session) ||
+      !this.current(session, ticket) ||
+      !session.foreground?.()
+    )
+      return false
+    this.returnedAt = Date.now()
+    return true
+  }
+
+  private duringAbsence(item: InboxThread, id: string, since: number) {
+    const time = Date.parse(item.updatedAt)
+    return (
+      this.restored.has(id) &&
+      this.quitAt !== undefined &&
+      this.returnedAt !== undefined &&
+      time > Math.max(since, this.quitAt) &&
+      time <= this.returnedAt
+    )
+  }
+
+  summarize(local: Local, items: InboxThread[]) {
+    for (const item of items) {
+      if (!item.activity || item.done || item.unknown || item.ruleAction) continue
+      const { winner, blocked } = decision(item, local)
+      const grant = local.automation.grants.find(({ id }) => id === winner?.id)
+      if (!blocked && grant && this.duringAbsence(item, grant.id, grant.since))
+        this.review.add(item.activity)
+    }
+  }
+
+  dismissReturn() {
+    this.review.clear()
+  }
+
+  inSummary(activity: string) {
+    return this.review.has(activity)
+  }
+
+  clear() {
+    this.interrupt()
+    this.restored.clear()
+    this.review.clear()
+  }
+
+  snapshot(session: GitHubSession, local: Local, threads: InboxThread[], persistent: boolean) {
+    const { grants, paused, review } = local.automation
     return {
-      grants: [...this.grants.keys()],
-      paused: this.paused,
+      grants: grants.map(({ id }) => id),
+      paused,
       canAuthorize: supported(session),
+      canRemember: persistent && !session.account.sessionOnly,
+      remembered: grants.filter((grant) => grant.remember).map(({ id }) => id),
+      handleAway: grants.filter((grant) => grant.away).map(({ id }) => id),
+      reviewGrants: review.map(({ id, remember, away }) => ({ id, remember, away })),
+      returnReview: threads.flatMap((item) =>
+        item.activity &&
+        this.review.has(item.activity) &&
+        !item.cached &&
+        !item.done &&
+        !item.unknown &&
+        !item.ruleAction &&
+        !decision(item, local).blocked
+          ? [item.activity]
+          : [],
+      ),
     }
   }
 
@@ -101,10 +174,19 @@ export class RuleAccess {
     ticket: number,
   ): InboxOutcome {
     if (ticket !== this.generation) return 'stale'
-    if (request.kind === 'revoke') return 'ok'
+    const state = local.automation
+    if (request.kind === 'revoke') {
+      state.grants = state.grants.filter(({ id }) => id !== request.id)
+      state.review = state.review.filter(({ id }) => id !== request.id)
+      this.restored.delete(request.id)
+      return 'ok'
+    }
     if (request.kind === 'pause') {
-      this.paused = request.paused
-      if (!this.paused) for (const id of this.grants.keys()) this.grants.set(id, Date.now())
+      state.paused = request.paused
+      if (!state.paused) {
+        for (const grant of state.grants) grant.since = Date.now()
+        this.restored.clear()
+      }
       return 'ok'
     }
     if (
@@ -134,7 +216,16 @@ export class RuleAccess {
       preview.expires < Date.now()
     )
       return 'stale'
-    this.grants.set(rule.id, Date.now())
+    if ((request.away && !request.remember) || (request.remember && session.account.sessionOnly))
+      return 'denied'
+    if (state.grants.some((grant) => grant.id === rule.id)) return 'denied'
+    state.review = state.review.filter(({ id }) => id !== rule.id)
+    state.grants.push({
+      id: rule.id,
+      since: Date.now(),
+      remember: !!request.remember,
+      away: !!request.away,
+    })
     return 'ok'
   }
 
@@ -166,16 +257,27 @@ export class RuleAccess {
     ticket: number,
     latestThread: (id: string) => Promise<unknown>,
     send: (item: InboxThread, allowed: () => boolean) => Promise<InboxOutcome>,
+    returning = false,
   ) {
+    const { grants, paused } = local.automation
+    const eligible = (id: string, item: InboxThread) => {
+      const grant = grants.find((entry) => entry.id === id)
+      const time = Date.parse(item.updatedAt)
+      if (!grant || !(time > grant.since && time <= Date.now())) return false
+      if (!this.restored.has(id)) return true
+      if (this.returnedAt !== undefined && time > this.returnedAt) return true
+      return returning && grant.away && this.duringAbsence(item, id, grant.since)
+    }
     const allowed = () =>
       this.current(session, ticket) &&
       session.foreground?.() === true &&
-      !this.paused &&
+      !paused &&
+      supported(session) &&
       local.permissions.read &&
       local.rules.enabled &&
-      !!this.grants.size
+      !!grants.length
     if (!allowed()) return
-    const since = Math.min(...this.grants.values())
+    const since = Math.min(...grants.map((grant) => grant.since))
     const candidates = fresh.filter(
       (item) =>
         Date.parse(item.updatedAt) > since &&
@@ -189,15 +291,10 @@ export class RuleAccess {
       if (!allowed()) return
       item.signals = await inspectThread(session, item, local.rules)
       const { winner, blocked, matches } = decision(item, local)
-      if (
-        !winner ||
-        blocked ||
-        Date.parse(item.updatedAt) <= (this.grants.get(winner.id) ?? Infinity)
-      )
-        continue
+      if (!winner || blocked || !eligible(winner.id, item)) continue
       // When two rules have equal priority, a local fold takes precedence
       // over an authorized automatic action in the same group.
-      if (matches.some(({ rule }) => rule.custom === winner.custom && !this.grants.has(rule.id)))
+      if (matches.some(({ rule }) => rule.custom === winner.custom && !eligible(rule.id, item)))
         continue
       // The fresh first page proved active status. Recheck that exact
       // thread for newer activity without polling the whole list again.
@@ -211,7 +308,7 @@ export class RuleAccess {
       }
       if ((await session.hasDraft?.(item).catch(() => undefined)) !== false || !allowed()) return
       const verified = decision(item, local)
-      if (verified.blocked || verified.winner?.id !== winner.id || !this.grants.has(winner.id))
+      if (verified.blocked || verified.winner?.id !== winner.id || !eligible(winner.id, item))
         continue
       // GitHub has no revision condition for DELETE. Never queue a retry,
       // including after a transport error or a pause followed by resume.

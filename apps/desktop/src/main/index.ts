@@ -244,7 +244,7 @@ else
       // Settings can still submit a sign-out while the other stores finish.
       void Promise.all([sync.drain(), connections.drain(), preferences.drain(), layout.drain()])
         .then(() => accounts.drain())
-        .then((result) => {
+        .then(async (result) => {
           if (result.deactivationNotSaved || result.offlineLockNotSaved) {
             const chinese =
               resolveLanguage(app.getPreferredSystemLanguages(), app.getLocale()) === 'zh-Hans'
@@ -267,6 +267,7 @@ else
               return
             }
           }
+          await accounts.finishInbox()
           app.off('before-quit', beforeQuit)
           app.quit()
         })
