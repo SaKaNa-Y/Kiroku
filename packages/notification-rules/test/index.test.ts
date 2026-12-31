@@ -49,6 +49,31 @@ test('the two presets differ and none of their rules infer a missing outcome fro
   assert.equal(check('report', { ...pull, bot: true }), 'insufficient')
 })
 
+test('requires the verified routine report sender and type, independent of PR authorship', () => {
+  const report = {
+    ...pull,
+    author: 'reader',
+    bot: false,
+    routineReport: true,
+    reportSender: 'codecov[bot]',
+    reportType: 'coverage-summary',
+  }
+  assert.equal(check('report', { ...pull, bot: true, routineReport: true }), 'insufficient')
+  assert.equal(check('report', { ...report, reportSender: undefined }), 'insufficient')
+  assert.equal(check('report', { ...report, reportType: undefined }), 'insufficient')
+  assert.equal(check('report', { ...report, reportSender: 'other[bot]' }), 'none')
+  assert.equal(check('report', { ...report, reportType: 'new-issue' }), 'none')
+  assert.equal(check('report', { ...report, routineReport: false }), 'none')
+  assert.equal(check('report', report), 'match')
+  const { evidence } = evaluate({ id: 'report', category: 'report' }, report, now)
+  assert.ok(
+    evidence.some((entry) => entry.field === 'reportSender' && entry.value === report.reportSender),
+  )
+  assert.ok(
+    evidence.some((entry) => entry.field === 'reportType' && entry.value === report.reportType),
+  )
+})
+
 test('run identity, workflow and outcome are separate facts', () => {
   const rule = { id: '1', category: 'cancelled', repo: 'fiction/Calendar', workflow: 11 } as const
   const preview = evaluate(rule, run, now)

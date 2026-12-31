@@ -41,6 +41,10 @@ export interface Facts {
   dependency?: 'routine' | 'security' | 'major' | 'other'
   pushWithoutComment?: boolean
   olderRelease?: boolean
+  /** Verified sender and kind of the latest report. A title or the PR author's identity is insufficient. */
+  reportSender?: string
+  reportType?: string
+  /** The provider verified that this report raises no new problem. */
   routineReport?: boolean
 }
 
@@ -132,7 +136,9 @@ export function evaluate(rule: Rule, facts: Facts, now: number): Match {
       check('olderRelease', (value) => value === true)
       break
     case 'report':
-      check('bot', (value) => value === true)
+      // A new sender or report kind needs its own explicit preset decision.
+      check('reportSender', (login) => login.toLowerCase() === 'codecov[bot]')
+      check('reportType', (type) => type === 'coverage-summary')
       check('routineReport', (value) => value === true)
       break
   }
