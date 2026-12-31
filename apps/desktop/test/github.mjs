@@ -1,4 +1,5 @@
 import { registerRelated } from './github-related.mjs'
+import { registerRelatedAccess } from './github-related-access.mjs'
 import { registerReview } from './github-review.mjs'
 import { registerReviewDrafts } from './github-review-drafts.mjs'
 import { registerReviewStatus } from './github-review-status.mjs'
@@ -57,6 +58,7 @@ async function fixture(t) {
 export function registerGitHub() {
   registerWork(fixture)
   registerRelated(fixture)
+  registerRelatedAccess(fixture)
   registerReview(fixture)
   registerReviewDrafts(fixture)
   registerReviewStatus(fixture)

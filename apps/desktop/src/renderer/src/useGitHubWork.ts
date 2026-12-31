@@ -1,3 +1,4 @@
+import { within } from '../../shared/related'
 import type { RelatedControl } from './related'
 import { nextRead, arrive, dropRecord, initialVisits, type Move } from './related/visits'
 import type { ChecksOverview } from '../../shared/checks'
@@ -42,6 +43,23 @@ function applyPermissions(results: Results, incoming: WorkItem[]): Results {
   }
 }
 
+// A refreshed conversation does not renew an existing review snapshot or
+// log reader. Reset only the panels whose own handles the main process revoked.
+function usePanel() {
+  const [key, reset] = useState(0)
+  const started = useRef(0)
+  const opened = useCallback((ticket: number) => {
+    started.current = ticket
+  }, [])
+  function deny(ticket: number) {
+    if (started.current && started.current <= ticket) {
+      started.current = 0
+      reset(ticket)
+    }
+  }
+  return { key, opened, deny }
+}
+
 export function useGitHubWork({ version, sessionOnly }: Account) {
   const { reload, offline } = useGitHub()
   const [destination, setDestination] = useState(() =>
@@ -50,6 +68,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   const [open, setOpen] = useState(!!destination)
   const [{ list, recent }, setResults] = useState<Results>({ recent: [] })
   const links = useRef<RelatedControl>(null)
+  const review = usePanel()
+  const checks = usePanel()
   const [visits, setVisits] = useState(initialVisits)
   const [thread, setThread] = useState<Reader>()
   const visible = useRef(thread)
@@ -103,13 +123,12 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   function hideDenied(ticket: number, denied?: WorkScope, resume?: string) {
     const thread = visible.current
     if (thread && thread.confirmed <= ticket) links.current?.deny(ticket, denied)
-    const keep = ({ item, confirmed }: Observation) => {
-      if (confirmed > ticket) return true
-      if (!denied) return !!resume && item.id !== resume
-      return (
-        item.repo.toLowerCase() !== denied.repo.toLowerCase() ||
-        (denied.number !== undefined && item.number !== denied.number)
-      )
+    const affected = (item: WorkItem) =>
+      denied ? within(denied, item) : !resume || item.id === resume
+    const keep = ({ item, confirmed }: Observation) => confirmed > ticket || !affected(item)
+    if (thread && affected(thread.item)) {
+      review.deny(ticket)
+      checks.deny(ticket)
     }
     // A later page confirms only the row. It cannot renew access to the previous body.
     setResults((old) => {
@@ -311,6 +330,8 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     open,
     visits,
     links,
+    review,
+    checks,
     recordUnavailable(selection: string) {
       setVisits((previous) => dropRecord(previous, selection))
     },

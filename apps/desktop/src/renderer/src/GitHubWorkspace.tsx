@@ -431,6 +431,8 @@ function Reader({
               <>
                 {account && (
                   <ReviewPanel
+                    key={'review-' + session.review.key}
+                    onOpen={session.review.opened}
                     item={item}
                     account={account}
                     onFocusChange={onFocusChange}
@@ -441,6 +443,8 @@ function Reader({
                 {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
                 {account && (
                   <ChecksPanel
+                    key={'checks-' + session.checks.key}
+                    onOpen={session.checks.opened}
                     suspended={reviewing}
                     account={account}
                     item={item}

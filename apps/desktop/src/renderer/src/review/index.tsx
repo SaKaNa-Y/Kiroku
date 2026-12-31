@@ -15,6 +15,7 @@ interface Props {
   account: Account
   onFocusChange: (full: boolean) => void
   observeHead: () => (sha: string) => void
+  onOpen: (ticket: number) => void
   onSubmitted: () => void
 }
 
@@ -104,10 +105,10 @@ export function ReviewPanel(props: Props) {
   return <Review key={props.account.version + '/' + props.item.id} {...props} />
 }
 
-function Review({ item, account, onFocusChange, observeHead, onSubmitted }: Props) {
+function Review({ item, account, onFocusChange, observeHead, onSubmitted, onOpen }: Props) {
   const { t } = useTranslation()
   const label = useLineLabel()
-  const controller = useReview(item, account, observeHead, onSubmitted)
+  const controller = useReview(item, account, observeHead, onSubmitted, onOpen)
   const { data, edit, prepare, status, busy, preview, receipt, expired } = controller
   const disabled = busy || !!preview || expired
   const [full, setFull] = useState(false)
