@@ -51,7 +51,7 @@ Development and preview use separate profiles named `Kiroku Dev` and `Kiroku Pre
 
 ## Verify a checkout
 
-See [Contributing](CONTRIBUTING.md) for a safe example to use in a report. The [testing guide](TESTING.md) maps changes to focused commands and explains the CI results.
+The [testing guide](TESTING.md) maps changes to focused commands and explains the CI results.
 
 ```sh
 pnpm skills:install

@@ -20,7 +20,6 @@ test('a diagnostic or empty list cannot certify a change as portable', () => {
 test('Ubuntu covers documentation, library tests, portable desktop suites and profile tests', () => {
   const paths = [
     'README.md',
-    'CONTRIBUTING.md',
     'TESTING.md',
     '.github/ISSUE_TEMPLATE/bug_report.yml',
     '.github/ISSUE_TEMPLATE/feature_request.yml',
