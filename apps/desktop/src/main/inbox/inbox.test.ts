@@ -196,6 +196,41 @@ it('preserves unknown subjects, paginates account-wide data, and keeps the last 
   expect(failed.snapshot).toMatchObject({ partial: true, lastComplete: more.lastComplete })
 })
 
+it.each([false, true])(
+  'retries a failed next page without losing coverage (Done %s)',
+  async (done) => {
+    const { run, server, enable, get } = await fixture()
+    const list = done ? 'done' : 'active'
+    const more = { kind: 'more', done } as const
+    server[list] = Array.from({ length: 50 }, (_, i) => thread(String(i + 1)))
+    await enable()
+    get.mockRejectedValueOnce(new GitHubFailure(503))
+    const failed = await run(more)
+    expect(failed.outcome).toBe('failed')
+    expect(failed.snapshot?.more[list]).toBe(true)
+    server[list] = [thread('51')]
+    const retried = await run(more)
+    expect(retried.snapshot?.more[list]).toBe(false)
+    expect(retried.snapshot?.threads.filter((item) => item.done === done)).toHaveLength(51)
+    expect(retried.snapshot?.donePartial).toBe(false)
+    expect(retried.snapshot?.partial).toBe(false)
+    if (!done) expect(retried.snapshot?.lastComplete?.count).toBe(51)
+  },
+)
+
+it('retains incomplete coverage for a malformed earlier page after a successful retry', async () => {
+  const { run, server, enable, get } = await fixture()
+  server.active = Array.from({ length: 50 }, (_, i) => thread(String(i)))
+  await enable()
+  const more = { kind: 'more', done: false } as const
+  get.mockRejectedValueOnce(new GitHubFailure(503))
+  await run(more)
+  server.active = [thread('51')]
+  const retried = await run(more)
+  expect(retried.snapshot?.partial).toBe(true)
+  expect(retried.snapshot?.lastComplete).toBeUndefined()
+})
+
 it('lets the reader clear a denied reminder without exposing the conversation or contacting GitHub', async () => {
   const { run, enable, lifetime, get, write, server } = await fixture()
   await enable()

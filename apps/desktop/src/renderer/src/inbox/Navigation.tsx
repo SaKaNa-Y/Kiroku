@@ -142,6 +142,16 @@ export function Navigation({
   )
 }
 
+export function useScopeLabels() {
+  const { t } = useTranslation()
+  return {
+    all: t('triage.scopeAll'),
+    projects: t('triage.scopeProjects'),
+    linked: t('triage.scopeLinked'),
+    ci: t('triage.scopeCi'),
+  }
+}
+
 export function ScopeSelector({
   feed,
   filter,
@@ -149,12 +159,7 @@ export function ScopeSelector({
   records,
 }: Pick<NavigationProps, 'feed' | 'filter' | 'choose'> & { records?: RecordInbox }) {
   const { t, i18n } = useTranslation()
-  const labels = {
-    all: t('triage.scopeAll'),
-    projects: t('triage.scopeProjects'),
-    linked: t('triage.scopeLinked'),
-    ci: t('triage.scopeCi'),
-  }
+  const labels = useScopeLabels()
   const unread = entries(feed).filter(
     (e) => e.source === 'github' && !e.item.cached && !e.item.done && e.item.unread,
   )

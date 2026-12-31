@@ -300,6 +300,61 @@ export function registerInbox(fixture) {
   )
 
   test(
+    'shows the active filters before bulk Done after a failed page loads on retry',
+    { timeout: 25000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareInbox(context)
+      await page.getByLabel('Allow manual notification actions').check()
+      await context.app.evaluate(() => {
+        const request = globalThis.fetch
+        let retry = false
+        globalThis.fetch = async (url, init) => {
+          const { pathname, searchParams } = new URL(url)
+          const response = await request(url, init)
+          if (pathname !== '/notifications' || searchParams.get('is_done') !== 'false')
+            return response
+          const rows = await response.json()
+          if (searchParams.get('page') === '1')
+            return Response.json([
+              ...rows,
+              ...Array.from({ length: 45 }, (_, i) => ({ ...rows[0], id: String(6000 + i) })),
+            ])
+          if (!retry) {
+            retry = true
+            return new Response(null, { status: 503 })
+          }
+          return Response.json([
+            { ...rows[1], id: '7000', subject: { ...rows[1].subject, url: null } },
+          ])
+        }
+      })
+      await page.getByRole('button', { name: 'Refresh notifications' }).click()
+      await page.locator('.triage-nav').getByRole('button', { name: 'Unread', exact: true }).click()
+      await page.getByLabel('GitHub filter').selectOption('ci')
+      await page.getByLabel('Search loaded notifications').fill('ci_activity')
+      await page.getByLabel('Select all loaded rows').check()
+      const extend = page.getByRole('button', { name: 'Load and select all matches' })
+      await extend.click()
+      await page.getByText('Some results did not load', { exact: false }).waitFor()
+      await extend.click()
+      await page
+        .locator('.triage-bulk')
+        .getByRole('button', { name: 'Done (2)', exact: true })
+        .click()
+      const panel = page.locator('.triage-panel')
+      await panel.getByText('GitHub · Unread · CI activity · ci_activity').waitFor()
+      await panel.getByRole('button', { name: 'Cancel' }).click()
+      assert.deepEqual(
+        await context.app.evaluate(() =>
+          globalThis.notificationRequests.filter((row) => !row.startsWith('GET')),
+        ),
+        [],
+      )
+    },
+  )
+
+  test(
     'keeps a new mention in Inbox when it arrives during bulk Done',
     { timeout: 25000 },
     async (t) => {

@@ -377,7 +377,9 @@ class Inbox {
           outcome = failure(error)
           const next = Math.max(this.active.pollAt ?? 0, this.done.pollAt ?? 0, Date.now() + 60_000)
           if (outcome === 'denied') this.reset()
-          this[key].partial = true
+          // A failed extension retains its next page. Leave partial for gaps
+          // in previously received data so a successful retry can finish.
+          if (!more) this[key].partial = true
           this[key].pollAt = next
           break
         }
