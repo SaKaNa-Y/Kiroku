@@ -1,5 +1,6 @@
 import { registerRelated } from './github-related.mjs'
 import { registerRelatedAccess } from './github-related-access.mjs'
+import { testRelatedRecovery } from './github-related-recovery.mjs'
 import { registerReview } from './github-review.mjs'
 import { registerReviewDrafts } from './github-review-drafts.mjs'
 import { registerReviewStatus } from './github-review-status.mjs'
@@ -59,6 +60,7 @@ export function registerGitHub() {
   registerWork(fixture)
   registerRelated(fixture)
   registerRelatedAccess(fixture)
+  testRelatedRecovery(fixture)
   registerReview(fixture)
   registerReviewDrafts(fixture)
   registerReviewStatus(fixture)

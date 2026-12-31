@@ -228,13 +228,20 @@ it('bounds work on untrusted prose, skips code and restricts links to GitHub', (
   }
 })
 
-it.each([403, 404])(
-  'clears only the requested item on HTTP %s reading the parent',
-  async (status) => {
+it.each([403, 404])('clears the repository on HTTP %s reading the parent', async (status) => {
+  const { session } = fixture()
+  session.graphql = vi.fn().mockRejectedValueOnce(new GitHubFailure(status))
+  expect(await runRelated(session, target)).toEqual({ kind: 'error', reason: 'inaccessible' })
+  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo })
+})
+
+it.each(['NOT_FOUND', 'FORBIDDEN'])(
+  'clears the repository on a rejected %s request',
+  async (type) => {
     const { session } = fixture()
-    session.graphql = vi.fn().mockRejectedValueOnce(new GitHubFailure(status))
+    session.graphql = async () => ({ errors: [{ type, message: 'Unavailable' }] })
     expect(await runRelated(session, target)).toEqual({ kind: 'error', reason: 'inaccessible' })
-    expect(session.denied).toHaveBeenCalledWith({ repo, number: 81 })
+    expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo })
   },
 )
 
