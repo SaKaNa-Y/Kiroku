@@ -23,6 +23,7 @@
     "run": "{{name}} #{{number}} · Attempt {{attempt}}",
     "attempt": "Attempt",
     "job": "Job",
+    "chooseJob": "Choose a job",
     "log": "View log",
     "showPassed": "Show {{total}} passed or skipped checks",
     "noSteps": "GitHub did not provide steps for this job.",

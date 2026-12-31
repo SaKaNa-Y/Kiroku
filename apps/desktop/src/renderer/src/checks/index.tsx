@@ -14,8 +14,10 @@ import { LogReader } from './LogReader'
 import { useCodeLines } from '../code/lines'
 import { useLabels } from './labels'
 import {
-  compareJob,
+  compareJobs,
+  initialJob,
   invoke,
+  jobLabel,
   needsRefresh,
   sameStep,
   type Call,
@@ -656,7 +658,12 @@ function ConnectedReader({
                         <Jobs
                           key={loaded.run.id + '/' + loaded.run.attempt}
                           result={loaded}
-                          initial={row.job}
+                          initial={initialJob(
+                            loaded,
+                            attempts[run.id + '/' + run.attempt],
+                            row.name,
+                            row.job,
+                          )}
                           open={open}
                         />
                       </>
@@ -684,14 +691,18 @@ function ConnectedReader({
                   </strong>
                   {primary &&
                     secondary &&
-                    primary.jobs.map((job) => (
+                    compareJobs(primary, secondary).map(({ job, state }) => (
                       <div key={job.id}>
-                        {job.name} · {status[job.state]} →{' '}
-                        {status[compareJob(primary, secondary, job)]}
+                        {jobLabel(job)} · {status[job.state]} → {status[state]}
                       </div>
                     ))}
                   {secondary && (
-                    <Jobs key={latest.id + '/' + latest.attempt} result={secondary} open={open} />
+                    <Jobs
+                      key={focus.view + '/' + latest.attempt}
+                      result={secondary}
+                      initial={initialJob(secondary, primary, focus.job.name, focus.job.id)}
+                      open={open}
+                    />
                   )}
                 </>
               ) : head && focus.run.sha !== head.sha ? (
@@ -710,7 +721,7 @@ function ConnectedReader({
                   aria-pressed={tab === focus}
                   onClick={() => setActive(tab.view)}
                 >
-                  {tab.job.name} · #{tab.run.number}.{tab.run.attempt} · {tab.step.number}
+                  {jobLabel(tab.job)} · #{tab.run.number}.{tab.run.attempt} · {tab.step.number}
                 </button>
               ))}
             </div>
@@ -766,27 +777,29 @@ function Jobs({
   open: (run: RunRef, job: Job, step: Step) => void
 }) {
   const { t, status } = useLabels()
-  const [id, select] = useState(initial)
-  const job =
-    result.jobs.find((job) => job.id === id) ??
-    result.jobs.find((job) => job.state === 'failed') ??
-    result.jobs[0]
-  if (!job) return <p>{t('ciReader.noSteps')}</p>
+  const [id, select] = useState<number>()
+  const job = result.jobs.find((job) => job.id === (id ?? initial))
+  if (!result.jobs.length) return <p>{t('ciReader.noSteps')}</p>
   return (
     <div className="ci-jobs">
       <select
         aria-label={t('ciReader.job')}
-        value={job.id}
+        value={job?.id ?? ''}
         onChange={(event) => select(Number(event.target.value))}
       >
+        {!job && (
+          <option disabled value="">
+            {t('ciReader.chooseJob')}
+          </option>
+        )}
         {result.jobs.map((item) => (
           <option key={item.id} value={item.id}>
-            {item.name} · {status[item.state]}
+            {jobLabel(item)} · {status[item.state]}
           </option>
         ))}
       </select>
-      {!job.steps.length && <small>{t('ciReader.noSteps')}</small>}
-      {job.steps.map((step) => (
+      {job && !job.steps.length && <small>{t('ciReader.noSteps')}</small>}
+      {job?.steps.map((step) => (
         <div className="ci-tools" key={step.number}>
           <span>
             {step.number}. {step.name}

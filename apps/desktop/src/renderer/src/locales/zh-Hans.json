@@ -23,6 +23,7 @@
     "run": "{{name}} #{{number}} · 第 {{attempt}} 次运行",
     "attempt": "运行次数",
     "job": "作业",
+    "chooseJob": "选择作业",
     "log": "查看日志",
     "showPassed": "显示通过或跳过的 {{total}} 项检查",
     "noSteps": "GitHub 未提供此作业的步骤。",

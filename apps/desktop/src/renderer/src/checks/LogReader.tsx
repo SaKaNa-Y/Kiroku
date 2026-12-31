@@ -5,6 +5,7 @@ import { useLabels } from './labels'
 import {
   focusLine,
   focusedRange,
+  jobLabel,
   nearby,
   extendAt,
   pageRange,
@@ -368,7 +369,7 @@ export function LogReader({
     <section
       className="ci-log"
       hidden={!visible}
-      aria-label={job.name + ' / ' + step.name}
+      aria-label={jobLabel(job) + ' / ' + step.name}
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
           const input = event.currentTarget.querySelector<HTMLInputElement>('input[type=search]')
@@ -383,7 +384,7 @@ export function LogReader({
     >
       <div className="ci-tools ci-log-head">
         <strong>
-          {job.name} / {step.number}. {step.name}
+          {jobLabel(job)} / {step.number}. {step.name}
         </strong>
         <button onClick={close} aria-label={t('ciReader.closeLog')} title={t('ciReader.closeLog')}>
           <span className="icon i-lucide-x" aria-hidden />
