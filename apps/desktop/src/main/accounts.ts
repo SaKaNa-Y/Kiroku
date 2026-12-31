@@ -1,5 +1,5 @@
 import { nextVerification, type VerificationPlan } from '../shared/verification'
-import { githubSession } from './github-session'
+import { deadline, githubSession } from './github-session'
 import { AvatarCache } from './avatar'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
@@ -178,8 +178,11 @@ export class Accounts {
     this.clients.set(id, client)
     const current = () => this.clients.get(id) === client && this.rows.includes(row)
     client.bindSession?.({
-      retryAt: (resource) =>
-        resource === 'graphql' ? this.graphQLCooldown(row).until : (row.info.retryAt ?? 0),
+      retryAt: (resource, response) =>
+        Math.max(
+          resource === 'graphql' ? this.graphQLCooldown(row).until : (row.info.retryAt ?? 0),
+          response ? deadline(response) : 0,
+        ),
       limited: (until) => this.exclusive(() => this.limitRest(row, until)),
       rejected: () =>
         this.exclusive(async () => {

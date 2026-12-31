@@ -18,6 +18,7 @@ import {
   overview,
   sourceFile,
   stepStream,
+  verifiedStepPath,
   type Target,
 } from './metadata'
 import { Transfer } from './transfer'
@@ -58,6 +59,7 @@ class Reader {
   readonly runs = new Map<number, RunRef>()
   readonly attempts = new Map<string, Attempt>()
   readonly views = new Map<string, OpenStep>()
+  readonly unconfirmed = new Map<string, object>()
   readonly pending = new Map<string, { run: RunRef; job: number }>()
   readonly loading = new Map<string, object>()
   generation = 0
@@ -108,6 +110,7 @@ class Scope {
 
   async close(reader: Reader, view: string) {
     reader.pending.delete(view)
+    reader.unconfirmed.delete(view)
     const step = reader.views.get(view)
     if (!step) return
     reader.views.delete(view)
@@ -165,6 +168,23 @@ class Scope {
     await Promise.all(closes)
   }
 
+  async verify(session: GitHubSession, reader: Reader, view: string, step: OpenStep) {
+    const { run, job } = step
+    const ticket = {}
+    reader.unconfirmed.set(view, ticket)
+    try {
+      const path = await verifiedStepPath(session, reader.target, run, job, step.step)
+      if (reader.views.get(view) !== step) throw new GitHubFailure(409)
+      await session.verifyLog(path)
+    } catch (error) {
+      if (reader.views.get(view) === step && accessChanged(error)) await this.revoke(run, step)
+      throw error
+    }
+    // A newer check owns this view. A stale success is not a denial.
+    if (reader.unconfirmed.get(view) !== ticket) throw new GitHubFailure(0)
+    reader.unconfirmed.delete(view)
+  }
+
   async start(
     session: GitHubSession,
     reader: Reader,
@@ -199,6 +219,7 @@ class Scope {
         existing.readers++
         reader.views.set(view, existing)
         try {
+          await this.verify(session, reader, view, existing)
           const result = await existing.transfer.serial(async () => existing.transfer.progress())
           if (reader.views.get(view) !== existing) throw new GitHubFailure(409)
           return result
@@ -358,10 +379,17 @@ async function dispatch(
   const step = reader.views.get(request.view)
   if (!step) throw new GitHubFailure(409)
   const { transfer, run, job } = step
+  if (request.kind === 'verify') {
+    await scope.verify(session, reader, request.view, step)
+    return { kind: 'done' }
+  }
+  const readable = () =>
+    reader.views.get(request.view) === step && !reader.unconfirmed.has(request.view)
+  if (!readable()) throw new GitHubFailure(409)
   if (request.kind === 'cancel') return transfer.cancel()
   const result = await transfer
     .serial<ChecksOutput>(async () => {
-      if (reader.views.get(request.view) !== step) throw new GitHubFailure(409)
+      if (!readable()) throw new GitHubFailure(409)
       switch (request.kind) {
         case 'advance':
           return transfer.advance(request.approve === true, session.signal)
@@ -379,10 +407,13 @@ async function dispatch(
     .catch(async (error) => {
       // If the step can no longer be verified, invalidate every lease of
       // this body without removing the still-authorized check summary.
-      if (request.kind === 'retry' && accessChanged(error)) await scope.revoke(run, step)
+      if (request.kind === 'retry' && reader.views.get(request.view) === step) {
+        if (accessChanged(error)) await scope.revoke(run, step)
+        else reader.unconfirmed.set(request.view, {})
+      }
       throw error
     })
-  if (reader.views.get(request.view) !== step) throw new GitHubFailure(409)
+  if (!readable()) throw new GitHubFailure(409)
   return result
 }
 
@@ -456,7 +487,10 @@ export async function runChecks(
       return denied
     }
     if (request.kind === 'source' && status === 404) return { kind: 'error', reason: 'source' }
-    if ((request.kind === 'retry' || request.kind === 'attempt') && accessChanged(error))
+    if (
+      (request.kind === 'retry' || request.kind === 'verify' || request.kind === 'attempt') &&
+      accessChanged(error)
+    )
       return { kind: 'error', reason: 'access' }
     return { kind: 'error', reason: status === 403 ? 'access' : 'unavailable' }
   }
