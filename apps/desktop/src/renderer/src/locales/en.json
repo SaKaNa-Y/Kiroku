@@ -492,7 +492,7 @@
     "cannotAuthorize": "Automatic processing is unavailable for this connection.",
     "authorize": "Preview access",
     "revoke": "Revoke access",
-    "grantNotice": "{{value}} current matches stay for manual review. Allow this rule to mark new matches Done on GitHub while Kiroku has focus? This affects other clients. GitHub has no undo. New activity can arrive during the change.",
+    "grantNotice": "With this permission, {{value}} current notifications meet all the rules for automatic Done. Existing activity stays for manual review. Allow this rule to mark new matches Done on GitHub while Kiroku has focus? This affects other clients. GitHub has no undo. New activity can arrive during the change.",
     "confirmGrant": "Allow this rule for new activity",
     "pause": "Pause automatic Done",
     "resume": "Resume automatic Done",

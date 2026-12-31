@@ -50,6 +50,27 @@ function decision(item: InboxThread, local: Local) {
   )
 }
 
+// Preview the effect of adding one grant. Existing matches stay for manual
+// review, so only execution checks the activity time against every grant.
+function automaticDecision(
+  item: InboxThread,
+  local: Local,
+  grants: ReadonlyMap<string, number>,
+  preview?: string,
+) {
+  const { winner, blocked, matches } = decision(item, local)
+  if (!winner || blocked || !supportsAutomatic(winner)) return
+  const group = matches.filter(({ rule }) => rule.custom === winner.custom)
+  if (preview && !group.some(({ id }) => id === preview)) return
+  const activity = Date.parse(item.updatedAt)
+  for (const { id } of group) {
+    if (id === preview) continue
+    const granted = grants.get(id)
+    if (granted === undefined || (!preview && activity <= granted)) return
+  }
+  return { winner, matches }
+}
+
 // Grants apply only to this verified credential lifetime. A saved rule,
 // refreshed document or newly signed-in account never carries a write grant.
 export class RuleAccess {
@@ -57,9 +78,23 @@ export class RuleAccess {
   private paused = false
   private pending?: Preview & { expires: number }
   private generation = 0
+  private deferred = new Map<string, { activity: string; unread: boolean }>()
+
+  // Keep only untouched first-page activities across polling intervals.
+  // Resolve each against the live list, including after a 304 response.
+  takeDeferred(items: ReadonlyMap<string, InboxThread>) {
+    const remaining: InboxThread[] = []
+    for (const [id, queued] of this.deferred) {
+      const item = items.get(id)
+      if (item?.activity === queued.activity && item.unread === queued.unread) remaining.push(item)
+    }
+    this.deferred.clear()
+    return remaining
+  }
 
   interrupt() {
     this.generation++
+    this.deferred.clear()
     this.pending = undefined
   }
 
@@ -68,12 +103,17 @@ export class RuleAccess {
     // is ahead of the user's request on the account queue.
     if (request.kind !== 'status' && !(request.kind === 'refresh' && request.automatic))
       this.generation++
+    if (request.kind === 'pause' || request.kind === 'revoke') this.deferred.clear()
+    if ('id' in request && 'updatedAt' in request) this.deferred.delete(request.id)
+    if (request.kind === 'batch') for (const { id } of request.targets) this.deferred.delete(id)
     if (request.kind !== 'authorize') this.pending = undefined
     if (
       request.kind === 'rules' ||
       (request.kind === 'permission' && request.setting === 'read' && !request.enabled)
-    )
+    ) {
+      this.deferred.clear()
       this.grants.clear()
+    }
     if (request.kind === 'revoke') this.grants.delete(request.id)
     if (request.kind === 'pause' && request.paused) this.paused = true
     return this.generation
@@ -117,10 +157,9 @@ export class RuleAccess {
     const rule = enabledRules(local.rules).find((rule) => rule.id === request.id)
     if (!rule || !supportsAutomatic(rule)) return 'denied'
     if (request.kind === 'preview') {
-      const count = items.filter((item) => {
-        const { winner, blocked } = decision(item, local)
-        return !blocked && winner?.id === rule.id
-      }).length
+      const count = items.filter((item) =>
+        automaticDecision(item, local, this.grants, rule.id),
+      ).length
       this.pending = { id: rule.id, token: randomUUID(), count, expires: Date.now() + 60_000 }
       return 'ok'
     }
@@ -138,15 +177,23 @@ export class RuleAccess {
     return 'ok'
   }
 
-  async inspect(session: GitHubSession, items: InboxThread[], local: Local, ticket: number) {
+  async inspect(
+    session: GitHubSession,
+    items: InboxThread[],
+    local: Local,
+    ticket: number,
+    automatic = false,
+  ) {
     // A few independent subject reads at a time, only after opting in. On the
     // next request prioritize unverified and then least recent facts.
+    const allowed = () =>
+      this.current(session, ticket) && (!automatic || session.foreground?.() === true)
     const candidates = items
-      .filter((item) => candidate(item, local.rules))
+      .filter((item) => (!automatic || !this.deferred.has(item.id)) && candidate(item, local.rules))
       .sort((a, b) => (a.signals?.at ?? 0) - (b.signals?.at ?? 0))
     for (const item of candidates.slice(0, 8)) {
-      if (!this.current(session, ticket)) break
-      item.signals = await inspectThread(session, item, local.rules)
+      if (!allowed()) break
+      item.signals = await inspectThread(session, item, local.rules, allowed)
     }
   }
 
@@ -164,7 +211,7 @@ export class RuleAccess {
     fresh: InboxThread[],
     local: Local,
     ticket: number,
-    latestThread: (id: string) => Promise<unknown>,
+    latestThread: (id: string, allowed: () => boolean) => Promise<unknown>,
     send: (item: InboxThread, allowed: () => boolean) => Promise<InboxOutcome>,
   ) {
     const allowed = () =>
@@ -185,38 +232,47 @@ export class RuleAccess {
         !local.reminders.some(({ id }) => id === item.id) &&
         candidate(item, local.rules),
     )
+    for (const { id, activity, unread } of candidates)
+      if (activity) this.deferred.set(id, { activity, unread })
     for (const item of candidates.slice(0, 4)) {
       if (!allowed()) return
-      item.signals = await inspectThread(session, item, local.rules)
-      const { winner, blocked, matches } = decision(item, local)
-      if (
-        !winner ||
-        blocked ||
-        Date.parse(item.updatedAt) <= (this.grants.get(winner.id) ?? Infinity)
-      )
-        continue
-      // When two rules have equal priority, a local fold takes precedence
-      // over an authorized automatic action in the same group.
-      if (matches.some(({ rule }) => rule.custom === winner.custom && !this.grants.has(rule.id)))
-        continue
+      this.deferred.delete(item.id)
+      item.signals = await inspectThread(session, item, local.rules, allowed)
+      const eligible = automaticDecision(item, local, this.grants)
+      if (!eligible) continue
+      const { winner } = eligible
       // The fresh first page proved active status. Recheck that exact
       // thread for newer activity without polling the whole list again.
       if (!allowed()) return
-      const raw = await latestThread(item.id)
-      if (!allowed() || !raw || typeof raw !== 'object') return
+      const raw = await latestThread(item.id, allowed)
+      if (!allowed() || !raw || typeof raw !== 'object') {
+        item.signals.uncertain = true
+        return
+      }
       const latest = parseThread(raw, false)
       if (!latest || !sameActivity(item, latest) || ('is_done' in raw && raw.is_done !== false)) {
         item.signals.uncertain = true
         continue
       }
-      if ((await session.hasDraft?.(item).catch(() => undefined)) !== false || !allowed()) return
-      const verified = decision(item, local)
-      if (verified.blocked || verified.winner?.id !== winner.id || !this.grants.has(winner.id))
+      const draft = await session.hasDraft?.(item).catch(() => undefined)
+      if (draft !== false || !allowed()) {
+        item.signals.hasDraft = draft
+        item.signals.uncertain = true
+        return
+      }
+      const verified = automaticDecision(item, local, this.grants)
+      if (verified?.winner.id !== winner.id) {
+        item.signals.uncertain = true
         continue
+      }
       // GitHub has no revision condition for DELETE. Never queue a retry,
       // including after a transport error or a pause followed by resume.
       const outcome = await send(item, allowed)
-      item.ruleAction = { id: winner.id, matches: matches.map((entry) => entry.id), outcome }
+      item.ruleAction = {
+        id: winner.id,
+        matches: verified.matches.map((entry) => entry.id),
+        outcome,
+      }
       if (outcome !== 'ok') return
     }
   }

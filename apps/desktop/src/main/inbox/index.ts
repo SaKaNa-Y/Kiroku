@@ -391,7 +391,8 @@ class Inbox {
         !this.active.partial &&
         !this.done.partial
       ) {
-        const active = fresh.filter(
+        const deferred = automatic ? this.rules.takeDeferred(this.items) : []
+        const active = [...deferred, ...fresh].filter(
           (item) =>
             this.items.get(item.id) === item &&
             this.active.ids.has(item.id) &&
@@ -404,7 +405,7 @@ class Inbox {
             active,
             local,
             ticket,
-            (id) => this.latest(session, id),
+            (id, allowed) => this.latest(session, id, allowed),
             (item, allowed) => this.send(session, item, 'done', allowed),
           )
         await this.rules.inspect(
@@ -412,6 +413,7 @@ class Inbox {
           active.filter((item) => !item.signals),
           local,
           ticket,
+          automatic,
         )
       }
       return outcome
@@ -566,7 +568,7 @@ class Inbox {
 
   private async latest(session: GitHubSession, id: string, permitted?: () => boolean) {
     try {
-      return permitted ? await session.read('/notifications/threads/' + id, permitted) : await session.read('/notifications/threads/' + id)
+      return await session.read('/notifications/threads/' + id, permitted)
     } catch (error) {
       if (permitted?.() === false && error instanceof GitHubFailure && !error.dispatched) return
       if (error instanceof GitHubFailure && [401, 403, 404].includes(error.status)) {

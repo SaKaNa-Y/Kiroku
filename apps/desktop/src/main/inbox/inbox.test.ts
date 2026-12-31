@@ -9,7 +9,7 @@ import {
   type InboxInput,
   type RuleSettings,
 } from '../../shared/inbox'
-import { GitHubFailure, type GitHubSession } from '../github-session'
+import { githubSession, GitHubFailure, type GitHubSession } from '../github-session'
 import { denyInbox, inboxSignOut, runInbox } from './index'
 
 const version = 'b39b5ab1-b5fc-48da-acff-95de87b971ac'
@@ -756,12 +756,13 @@ async function ruleFixture() {
   session.read = inspect
   await f.enable()
   await run({ kind: 'rules', settings: recommended })
-  async function grant() {
-    const reply = await run(preview)
-    expect(reply.preview?.id).toBe('cancelled')
+  async function grant(id = 'cancelled', expectedCount?: number) {
+    const reply = await run({ ...preview, id })
+    expect(reply.preview?.id).toBe(id)
+    if (expectedCount !== undefined) expect(reply.preview?.count).toBe(expectedCount)
     const approve = {
       kind: 'authorize',
-      id: 'cancelled',
+      id,
       preview: reply.preview!.token,
       confirmed: true,
     } as const
@@ -775,6 +776,129 @@ async function ruleFixture() {
   }
   return { ...f, grant, inspect, draft, foreground, build, ci, advance, time }
 }
+
+it('previews the grant that unlocks a shared match and requires activity after both grants', async () => {
+  const { run, grant, advance, write, build } = await ruleFixture()
+  const second = '03346f9a-306d-43b8-9050-06592a7d9dad'
+  const rule = { enabled: true, effect: 'fold', category: 'cancelled' } as const
+  const custom = [
+    { ...rule, id: version, repo: 'example/calendar' },
+    { ...rule, id: second, workflow: build.workflow_id },
+  ]
+  await run({ kind: 'rules', settings: { ...recommended, custom } })
+  await run({ kind: 'inspect' })
+  await grant(version, 0)
+  // The server already has a new cancellation before the last required grant.
+  advance()
+  await grant(second, 1)
+  await run(poll)
+  expect(write).not.toHaveBeenCalled()
+  advance()
+  const result = await run(poll)
+  expect(result.snapshot?.threads[0].ruleAction).toEqual({
+    id: version,
+    matches: ['cancelled', version, second],
+    outcome: 'ok',
+  })
+  expect(write).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a notification visible after a failed final read and never retries that activity', async () => {
+  const { run, grant, advance, inspect, build, write, time } = await ruleFixture()
+  await grant()
+  advance()
+  inspect.mockResolvedValueOnce(build).mockRejectedValueOnce(new GitHubFailure(503, true))
+  const item = (await run(poll)).snapshot!.threads[0]
+  expect(classify(item, recommended, Date.now()).blocked).toBe('uncertain')
+  time.mockReturnValue(Date.now() + 120_000)
+  await run(poll)
+  expect(write).not.toHaveBeenCalled()
+  expect(inspect).toHaveBeenCalledTimes(2)
+})
+
+it.each(['unchanged page', '304', 'pause', 'changed activity', 'failed first write'])(
+  'rechecks only untouched activity beyond the first four candidates after %s',
+  async (next) => {
+    const { run, grant, advance, inspect, write, build, session, server, ci, time } =
+      await ruleFixture()
+    await grant()
+    advance()
+    for (const id of ['7502', '7503', '7504', '7505']) server.active.push({ ...ci, id })
+    inspect.mockImplementation(async (path) =>
+      path.startsWith('/notifications/threads/')
+        ? server.active.find(({ id }) => path.endsWith('/' + id))
+        : build,
+    )
+    session.poll = async (path, etag) =>
+      next === '304' && etag
+        ? { unchanged: true }
+        : { data: path.includes('is_done=true') ? server.done : server.active, etag: 'current' }
+    if (next === 'failed first write') write.mockRejectedValueOnce(new GitHubFailure(0, true))
+    await run(poll)
+    expect(write).toHaveBeenCalledTimes(next === 'failed first write' ? 1 : 4)
+    if (next === 'unchanged page') await run(manual)
+    if (next === 'pause') {
+      await run({ kind: 'pause', paused: true })
+      await run({ kind: 'pause', paused: false })
+    }
+    if (next === 'changed activity') server.active[4].subject = { ...ci.subject, title: 'Updated' }
+    time.mockReturnValue(Date.now() + 120_000)
+    await run(poll)
+    if (next === 'pause' || next === 'changed activity') {
+      expect(write).toHaveBeenCalledTimes(4)
+    } else {
+      expect(write.mock.calls.map(([, path]) => path)).toEqual(
+        server.active.map(({ id }) => '/notifications/threads/' + id),
+      )
+    }
+  },
+)
+
+it('stops automatic inspection between metadata reads and between candidates on focus loss', async () => {
+  const { run, advance, inspect, foreground, build, ci, server } = await ruleFixture()
+  await run({ kind: 'rules', settings: { ...recommended, preset: 'maintainer' } })
+  advance()
+  server.active.push({ ...ci, id: '7502' })
+  inspect.mockImplementationOnce(async () => {
+    foreground.mockReturnValue(false)
+    return { ...build, head_branch: 'main' }
+  })
+  const item = (await run(poll)).snapshot!.threads[0]
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(inspect.mock.calls[0][1]?.()).toBe(false)
+  expect(item.signals?.uncertain).toBe(true)
+})
+
+it.each(['REST', 'GraphQL'])(
+  'checks focus at dispatch of a %s rule read after credential verification',
+  async (transport) => {
+    const { run, advance, session, foreground, server, ci } = await ruleFixture()
+    advance()
+    if (transport === 'GraphQL') server.active = [{ ...thread(), updated_at: ci.updated_at }]
+    const denied = vi.fn()
+    const dispatched = vi.fn()
+    const client = githubSession({
+      ...session,
+      blocked: () => false,
+      limit: vi.fn(),
+      retireRejected: vi.fn(),
+      async exchange(request) {
+        foreground.mockReturnValue(false)
+        request.dispatch()
+        dispatched()
+        return new Response()
+      },
+    })
+    session.denied = denied
+    session.read = client.read
+    session.graphql = client.graphql
+    const item = (await run(poll)).snapshot!.threads[0]
+    expect(foreground()).toBe(false)
+    expect(dispatched).not.toHaveBeenCalled()
+    expect(denied).not.toHaveBeenCalled()
+    expect(item.signals?.uncertain).toBe(true)
+  },
+)
 
 it('requires an exact run and preview token independently of manual permission, then handles only later foreground activity', async () => {
   const { run, write, grant, advance, ci } = await ruleFixture()
@@ -907,7 +1031,8 @@ it('never sends automatic Done for ambiguous identity, a failure, a draft, a rem
   await run(poll)
   advance()
   draft.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-  await run(poll)
+  const protectedItem = (await run(poll)).snapshot!.threads[0]
+  expect(classify(protectedItem, recommended, Date.now()).blocked).toBe('draft')
   advance()
   draft.mockResolvedValue(false)
   foreground.mockReturnValue(false)
@@ -942,7 +1067,7 @@ it('a late human request or pause while checking a run cancels unsent work and r
     .mockResolvedValueOnce({ ...server.active[0], reason: 'mention' })
   await run(poll)
   expect(session.poll).toHaveBeenCalledTimes(4)
-  expect(inspect).toHaveBeenLastCalledWith('/notifications/threads/7501')
+  expect(inspect).toHaveBeenLastCalledWith('/notifications/threads/7501', expect.any(Function))
   let start!: () => void, finish!: () => void
   const started = new Promise<void>((resolve) => {
     start = resolve
