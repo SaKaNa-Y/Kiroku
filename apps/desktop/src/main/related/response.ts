@@ -48,7 +48,21 @@ export async function parent(session: GitHubSession, target: Target) {
   const repository = record.safeParse(data?.repository).data
   const key = target.pull ? 'pullRequest' : 'issue'
   const errors = problems(result.errors)
-  checkAccess(result, target, session.account.id)
+  // The transport has started its cooldown. A field-specific limit still
+  // leaves independently confirmed siblings available in this response.
+  let limited = false
+  try {
+    checkAccess(result, target, session.account.id)
+  } catch (error) {
+    if (
+      !(error instanceof GitHubFailure) ||
+      error.status !== 429 ||
+      !errors.length ||
+      errors.some(({ path }) => path[0] !== 'repository' || path[1] !== key || path.length < 3)
+    )
+      throw error
+    limited = true
+  }
   if (!repository || record.parse(data?.viewer).databaseId !== session.account.id)
     throw new GitHubFailure(0)
   const row = record.parse(repository[key])
@@ -88,6 +102,7 @@ export async function parent(session: GitHubSession, target: Target) {
     row,
     failed,
     stackErrors: paths.filter((p) => p[0] === 'stack'),
+    limited,
     partial: !!errors.length,
   }
 }

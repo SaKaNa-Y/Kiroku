@@ -231,6 +231,30 @@ it.each([
   expect(session.denied).not.toHaveBeenCalled()
 })
 
+it('preserves confirmed siblings of a throttled field and skips further lookups during cooldown', async () => {
+  const { session, data } = fixture()
+  session.graphql = vi.fn().mockResolvedValueOnce({
+    data,
+    errors: [{ type: 'RATE_LIMITED', path: ['repository', 'pullRequest', 'stack'] }],
+  })
+  const result = await runRelated(session, target)
+  expect(result).toMatchObject({
+    kind: 'links',
+    partial: true,
+    links: [{ number: 27 }, { number: 92 }],
+  })
+  if (result.kind === 'links') expect(result.stack).toBeUndefined()
+  expect(session.graphql).toHaveBeenCalledTimes(1)
+  expect(session.denied).not.toHaveBeenCalled()
+})
+
+it('keeps an unscoped throttle separate from a partial graph', async () => {
+  const { session, data } = fixture()
+  session.graphql = vi.fn().mockResolvedValueOnce({ data, errors: [{ type: 'RATE_LIMITED' }] })
+  expect(await runRelated(session, target)).toEqual({ kind: 'error', reason: 'limited' })
+  expect(session.denied).not.toHaveBeenCalled()
+})
+
 it('discards tainted edges and comment text even if GitHub also returned values', async () => {
   const { session, data, pullRequest } = fixture()
   pullRequest.body = ''

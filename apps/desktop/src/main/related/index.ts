@@ -201,7 +201,7 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
     if (prior) prior.outgoing = { comment: citation.comment }
     else missing.push(citation)
   }
-  if (missing.length) {
+  if (missing.length && !result.limited) {
     const { verified, denied } = await lookup(session, target, missing)
     if (verified.length !== missing.length) group.partial = true
     for (const { ref, node } of verified) {
