@@ -41,6 +41,7 @@ test(
       await page.locator('.example').click()
       await page.locator('.rows [aria-current=true]').filter({ hasText: '001' }).waitFor()
       await page.locator('.collection-switch').filter({ hasText: 'Calendar Example' }).waitFor()
+      await page.locator('.inbox-baseline').waitFor()
       const overview = page
         .locator('.home-navigation')
         .getByRole('button', { name: /^(Overview|概览)$/ })
@@ -89,6 +90,7 @@ test(
       await page.locator('.example-summary').waitFor()
       await page.locator('.example-dialog .primary').click()
       await page.locator('.rows').getByText('Edited heading').waitFor()
+      assert.equal(await page.locator('.inbox-baseline').count(), 0)
       assert.equal(await readFile(record, 'utf8'), text)
       await assert.rejects(access(root + '-3'), { code: 'ENOENT' })
     } finally {

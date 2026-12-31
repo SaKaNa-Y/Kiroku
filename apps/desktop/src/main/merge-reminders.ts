@@ -4,7 +4,8 @@ import type { ActiveCollection } from './collection'
 import type { SavedSession } from './sync-queue'
 
 export function mergeReminders(active: ActiveCollection, session: SavedSession) {
-  const rows: NonNullable<SyncState['reminders']> = []
+  const reminders: NonNullable<SyncState['reminders']> = []
+  const waits: NonNullable<SyncState['waits']> = []
   const excluded = new Set(
     session.state.problems?.filter((item) => item.reason !== 'local-only').map((item) => item.url),
   )
@@ -13,7 +14,7 @@ export function mergeReminders(active: ActiveCollection, session: SavedSession) 
       .filter(([url]) => !excluded.has(url))
       .map(([url, value]) => [url, value.entry]),
   )
-  if (!verified.size) return rows
+  if (!verified.size) return { reminders, waits }
   for (const { projectId, records } of active.inventory.projects) {
     for (const record of records) {
       if (
@@ -27,10 +28,14 @@ export function mergeReminders(active: ActiveCollection, session: SavedSession) 
       const { actions } = evaluateRecord(record, { verified })
       for (const { line, required, missing, status } of actions) {
         if (!required.length) continue
+        for (const url of required) {
+          const observation = verified.get(url)
+          if (observation) waits.push({ uuid: record.uuid, line, url, state: observation.state })
+        }
         const closed = missing.some((url) => verified.get(url)?.state === 'closed')
         if (!closed && status !== 'due') continue
         const action = record.nextActions.find((item) => item.at.line === line)
-        rows.push({
+        reminders.push({
           projectId,
           uuid: record.uuid,
           title: record.title ?? record.number,
@@ -41,5 +46,5 @@ export function mergeReminders(active: ActiveCollection, session: SavedSession) 
       }
     }
   }
-  return rows
+  return { reminders, waits }
 }

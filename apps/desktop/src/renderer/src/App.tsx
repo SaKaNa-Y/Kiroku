@@ -1,5 +1,6 @@
 import { SettingsScope } from './GitHubSettings'
 import { GitHubProvider } from './GitHubProvider'
+import { InboxScope } from './inbox/Host'
 import { GitHubWorkspace } from './GitHubWorkspace'
 import type { PreferenceState } from '../../shared/preferences'
 import { usePreferences } from './preferences'
@@ -104,15 +105,17 @@ export function App({
       <GitHubProvider>
         <GitHubWorkspace collection={collection} />
         <SettingsScope>
-          <Workspace onCollection={setCollection} firstUseControls={controls('first-')}>
-            <Settings
-              state={state}
-              retry={() => change(state.retry ?? { kind: 'read' })}
-              reset={() => void change({ kind: 'reset' })}
-            >
-              {controls('settings-')}
-            </Settings>
-          </Workspace>
+          <InboxScope collection={collection}>
+            <Workspace onCollection={setCollection} firstUseControls={controls('first-')}>
+              <Settings
+                state={state}
+                retry={() => change(state.retry ?? { kind: 'read' })}
+                reset={() => void change({ kind: 'reset' })}
+              >
+                {controls('settings-')}
+              </Settings>
+            </Workspace>
+          </InboxScope>
         </SettingsScope>
       </GitHubProvider>
     </main>

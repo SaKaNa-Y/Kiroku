@@ -1,4 +1,5 @@
 import { nextVerification, type VerificationPlan } from '../shared/verification'
+import { inboxSignOut } from './inbox/store'
 import { githubSession } from './github-session'
 import { AvatarCache } from './avatar'
 import { randomUUID } from 'node:crypto'
@@ -17,12 +18,20 @@ import {
 import type { WorkRequest, WorkResult } from '@kiroku/github-sync/work'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
-import { account, type Account, type AccountRequest, type AccountResult } from '../shared/accounts'
+import {
+  account,
+  cleanupOptions,
+  type CleanupOptions,
+  type Account,
+  type AccountRequest,
+  type AccountResult,
+} from '../shared/accounts'
 import { listCliAccounts } from './github-cli'
 import { protect, unlock, type TokenStorage } from './token-storage'
 
 const binding = z.strictObject({
   info: account,
+  cleanup: z.optional(cleanupOptions),
   ciphertext: z.optional(z.base64()),
   scopes: z.optional(z.string()),
   graphQLRetryAt: z.optional(z.int().check(z.positive())),
@@ -217,12 +226,13 @@ export class Accounts {
     }
   }
 
-  private async remove(version: string): Promise<AccountResult> {
+  private async remove(version: string, cleanup?: CleanupOptions): Promise<AccountResult> {
     const row = this.rows.find((r) => r.info.version === version)
     if (!row) return { kind: 'stale' }
     this.retire(row.info.id)
     this.selection = undefined
-    const inactive = { ...row, info: { ...row.info, state: 'removing' as const } }
+    const options = row.info.state === 'removing' ? row.cleanup : cleanup
+    const inactive = { ...row, cleanup: options, info: { ...row.info, state: 'removing' as const } }
     this.rows = this.rows.map((r) => (r === row ? inactive : r))
     if (
       !row.info.sessionOnly &&
@@ -237,6 +247,13 @@ export class Accounts {
     }
     try {
       const remaining = this.rows.filter((r) => r !== inactive)
+      // The retired binding cannot resume. Repeat the same cleanup after a storage failure.
+      await inboxSignOut(
+        this.profile,
+        this.storage,
+        row.info,
+        options ?? { bookmarks: false, reminders: false },
+      )
       await this.avatars.clear()
       if (!row.info.sessionOnly) await this.persist(remaining)
       this.rows = remaining
@@ -297,8 +314,15 @@ export class Accounts {
         case 'cancel':
           this.selection = undefined
           return { kind: 'cancelled' }
+        case 'removal-info':
+          return await this.exclusive(async (): Promise<AccountResult> => {
+            const owner = this.rows.find((row) => row.info.version === input.version)
+            if (!owner) return { kind: 'stale' }
+            const counts = await inboxSignOut(this.profile, this.storage, owner.info)
+            return { kind: 'removal-info', ...counts }
+          })
         case 'remove':
-          return await this.exclusive(() => this.remove(input.version))
+          return await this.exclusive(() => this.remove(input.version, input.cleanup))
         case 'verify-token':
         case 'verify-cli':
           return await this.preview(input)

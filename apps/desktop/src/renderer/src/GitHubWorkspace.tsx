@@ -5,7 +5,7 @@ import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
 import { Recap, LinkedRecord } from './recap/Recap'
 import { Dialog } from '@base-ui/react/dialog'
-import { useEffect, useRef, useState, useLayoutEffect } from 'react'
+import { useEffect, useRef, useState, useLayoutEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkItem, WorkRole } from '@kiroku/github-sync/work'
 import type { Account } from '../../shared/accounts'
@@ -288,13 +288,17 @@ function Overview({ session }: { session: Session }) {
   )
 }
 
-function Reader({
+export function Reader({
+  earlier,
+  embedded = false,
   session,
   collection,
   reviewing,
   onFocusChange,
 }: {
   session: Session
+  embedded?: boolean
+  earlier?: ReactNode
   collection?: CollectionView
   reviewing: boolean
   onFocusChange: (full: boolean) => void
@@ -371,10 +375,12 @@ function Reader({
   return (
     <article className="work-reader" ref={reader} key={item.id}>
       <header>
-        <button onClick={session.closeReader}>
-          <span className="icon i-lucide-arrow-left" aria-hidden />
-          {t('work.overview')}
-        </button>
+        {!embedded && (
+          <button onClick={session.closeReader}>
+            <span className="icon i-lucide-arrow-left" aria-hidden />
+            {t('work.overview')}
+          </button>
+        )}
         <History
           visits={visits}
           pending={!!session.pending}
@@ -454,7 +460,7 @@ function Reader({
                 )}
 
                 <h3>{t('work.comments')}</h3>
-                {thread.partial && <small>{t('work.preview')}</small>}
+                {thread.partial && (earlier ?? <small>{t('work.preview')}</small>)}
                 {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
                 {thread.comments.map((comment, index) => (
                   <section

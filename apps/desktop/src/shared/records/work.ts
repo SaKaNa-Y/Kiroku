@@ -1,9 +1,9 @@
 import { isDay, type RecordFacts } from '@kiroku/records'
 import { projectReading } from './reading'
 import { actionGroups } from './outline'
-import { progressFor, conflicts } from './progress'
+import { progressFor, conflictLines } from './progress'
 
-export function workSummary(record: RecordFacts) {
+export function workSummary(record: RecordFacts, identify: (instruction: string) => string) {
   const reading = projectReading(record)
   const { currentBuild, cases } = reading
   const { now, waiting } = actionGroups(reading.nextActions, record.directory === 'archive')
@@ -31,18 +31,62 @@ export function workSummary(record: RecordFacts) {
     .map((h) => h.text)
     .sort()
     .at(-1)
+  // The Inbox follows the same decisions and cases as Home across edits.
+  // Line numbers locate the current passage, never identify it across imports.
+  const decisions = record.decisions.filter((d) => d.choice === 'pending')
+  const answered = new Map(
+    record.decisions
+      .filter((d) => d.choice === 'selected' || d.choice === 'rejected')
+      .map((d) => [d.predecessor?.line, d.at.line] as const),
+  )
+  const questions = decisions.map((d) => ({
+    id: d.id,
+    line: d.at.line,
+    pending: !!d.effective,
+    answer: answered.get(d.at.line),
+  }))
+  const checks = cases.map((c) => ({
+    id: c.decisionId && c.decisionId + '/' + c.id,
+    line: c.line,
+    hold: c.reviewHold,
+    conflictLines: conflictLines(c.attempts, currentBuild),
+    holdLines: c.attempts.flatMap((a) =>
+      a.reviewHold && (!currentBuild || a.build === currentBuild)
+        ? [
+            a.line,
+            ...a.dispositions
+              .filter((d) => d.stage === 'review' && d.action === 'hold')
+              .map((d) => d.line),
+          ]
+        : [],
+    ),
+    continued: c.attempts.flatMap((a) => {
+      if (currentBuild && a.build !== currentBuild) return []
+      const review = a.dispositions.filter((d) => d.stage === 'review')
+      return review.some((d) => d.action === 'continue')
+        ? [a.line, ...review.map((d) => d.line)]
+        : []
+    }),
+  }))
   const attention = [
-    ...record.decisions
-      .filter((d) => d.effective && d.choice === 'pending')
+    ...decisions
+      .filter((d) => d.effective)
       .map((d) => ({ text: d.description ?? '', line: d.at.line })),
-    ...cases.filter((c) => c.reviewHold || conflicts(c.attempts, currentBuild)),
+    ...cases.filter((_, i) => checks[i].hold || checks[i].conflictLines.length),
   ].filter((item) => item.text)
   return {
     date,
+    ...((questions.length || checks.length) && { questions, checks }),
     priority:
       level && (state === 'chosen' || state === 'suggested') && record.priority?.values.length === 2
         ? { level, chosen: state === 'chosen' }
         : undefined,
+    stepIds: Object.fromEntries(
+      [...now, ...waiting].map((a) => [
+        a.line,
+        identify(a.text.trim().replace(/[.!?。！？]+$/u, '')),
+      ]),
+    ),
     now: now.map((a) => a.text),
     waiting: waiting.map((a) => a.text),
     attention: attention.map((item) => item.text),

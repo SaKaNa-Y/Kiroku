@@ -41,10 +41,10 @@ function applyPermissions(results: Results, incoming: WorkItem[]): Results {
   }
 }
 
-export function useGitHubWork({ version, sessionOnly }: Account) {
+export function useGitHubWork({ version, sessionOnly }: Account, embedded = false) {
   const { reload, offline } = useGitHub()
   const [destination, setDestination] = useState(() =>
-    sessionOnly ? undefined : lastGitHubDestination(version),
+    embedded || sessionOnly ? undefined : lastGitHubDestination(version),
   )
   const [open, setOpen] = useState(!!destination)
   const [{ list, recent }, setResults] = useState<Results>({ recent: [] })
@@ -96,7 +96,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   }, [version, reload, invalidate])
 
   function remember(id?: string) {
-    if (!sessionOnly) rememberGitHubDestination({ version, id })
+    if (!embedded && !sessionOnly) rememberGitHubDestination({ version, id })
   }
 
   function hideDenied(ticket: number, denied?: WorkScope, resume?: string) {
@@ -148,7 +148,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     const ticket = invalidate()
     setPending(request)
     setError(undefined)
-    const result = await window.kiroku.githubWork({ version, request })
+    const result = await window.kiroku.githubWork({ version, request, started: ticket })
     const data = result.status === 'ok' ? result.data : undefined
     // A later selection supersedes navigation, but a denial still applies to
     // older copies. Keep only items confirmed by a newer request in that scope.

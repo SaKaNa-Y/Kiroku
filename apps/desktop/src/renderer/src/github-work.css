@@ -356,6 +356,7 @@
   }
 }
 @media (width < 900px) {
+  .toolbar .inbox-entry > span:not(:first-child),
   .toolbar .work-entry span:not(.icon) {
     display: none;
   }

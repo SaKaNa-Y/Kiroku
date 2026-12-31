@@ -80,6 +80,13 @@ export interface SyncState {
     }[]
   }
   archiveNotes?: { path: string; reason: 'revision' | 'cases' | 'snapshot'; cases?: string[] }[]
+  /** Only confirmed observations for current merge conditions in this authorized view. */
+  waits?: {
+    uuid: string
+    line: number
+    url: string
+    state: 'open' | 'closed' | 'merged'
+  }[]
   reminders?: {
     projectId: string
     uuid: string

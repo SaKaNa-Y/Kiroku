@@ -64,6 +64,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'githubAccounts',
     'githubChecks',
     'githubReview',
+    'githubInbox',
     'githubRelated',
     'githubWork',
     'onGitHubAccessDenied',
@@ -1435,8 +1436,24 @@ test(
       await menu.click()
       await page.getByRole('button', { name: /Manage collections|管理集合/ }).click()
       await page.getByRole('button', { name: new RegExp('(Disconnect|断开连接).*' + name) }).click()
+      const clear = page.locator('.clear-inbox input')
+      assert.equal(await clear.isChecked(), false)
+      const keys = await page.evaluate(async () => {
+        const { items } = (await window.kiroku.listConnections()).data
+        return items.map((item) => 'kiroku.record-inbox.v1.' + JSON.stringify(item.inboxScope))
+      })
+      assert.equal(new Set(keys).size, keys.length)
+      await page.waitForFunction(
+        (keys) => keys.every((key) => localStorage.getItem(key) !== null),
+        keys,
+      )
+      if (name === 'First') await clear.check()
       await page.getByRole('button', { name: /^(Disconnect|断开连接)$/ }).click()
       await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
+      assert.deepEqual(
+        await page.evaluate((keys) => keys.map((key) => localStorage.getItem(key) !== null), keys),
+        keys.map((_, index) => name !== 'First' || index !== 0),
+      )
       await page
         .getByRole('button', { name: /Open Existing Collection|打开已有集合/ })
         .and(page.locator(':enabled'))

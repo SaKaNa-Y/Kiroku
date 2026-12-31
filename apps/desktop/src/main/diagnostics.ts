@@ -17,6 +17,7 @@ const failures: Record<
     | 'githubChecks'
     | 'githubReview'
     | 'githubRelated'
+    | 'githubInbox'
     | 'sync'
   >,
   SessionCode
@@ -96,6 +97,7 @@ export class Diagnostics {
       operation === 'getGitHubCliHint' ||
       operation === 'githubAccounts' ||
       operation === 'githubRelated' ||
+      operation === 'githubInbox' ||
       operation === 'githubReview' ||
       operation === 'githubChecks' ||
       operation === 'githubWork' ||

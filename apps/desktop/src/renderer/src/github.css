@@ -211,6 +211,16 @@
 .preferences > .gh-settings:first-of-type {
   margin-top: 10px;
 }
+.inbox-baseline span:first-child {
+  margin-right: auto;
+}
+.inbox-baseline strong {
+  margin-right: 12px;
+}
+.inbox-baseline button:last-child {
+  display: inline-flex;
+}
+.inbox-baseline,
 .gh-tip {
   display: flex;
   align-items: center;
@@ -221,6 +231,7 @@
   background: var(--soft);
   border-block: 1px solid var(--line);
 }
+.inbox-baseline button,
 .gh-tip button,
 .gh-exit {
   font-weight: 550;

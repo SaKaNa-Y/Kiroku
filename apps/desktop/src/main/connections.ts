@@ -1,10 +1,18 @@
 import type { ConnectionList } from '../shared/bridge'
 import type { SourceRoot } from './source'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
+
+// Separate working copies can share a manifest ID. A reconnect to the
+// same verified folder keeps its local notices even with a new binding.
+export function inboxScope(identity: string, sourceId: string) {
+  return createHash('sha256')
+    .update(JSON.stringify([identity, sourceId]))
+    .digest('hex')
+}
 
 const binding = z.strictObject({
   id: z.uuidv4(),
@@ -161,6 +169,7 @@ export class Connections {
       items: state.bindings.map(({ id, path, identity, sourceId }) => ({
         id,
         path,
+        inboxScope: inboxScope(identity, sourceId),
         label: state.examples?.some((row) => row.identity === identity && row.sourceId === sourceId)
           ? 'Calendar Example'
           : basename(path),

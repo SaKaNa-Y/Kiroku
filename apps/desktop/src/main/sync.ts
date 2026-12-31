@@ -777,9 +777,9 @@ export class RecordsSync {
         ? deadline
         : state.retryAt
     if (retryScheduled && retryAt !== undefined) this.shownRetries.set(session, retryAt)
-    const reminders = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
+    const followUp = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
     const snapshot = this.scheduler.getSnapshot(session.connection)!
-    const result = { ...snapshot, retryAt, retryScheduled, dismissible, reminders }
+    const result = { ...snapshot, retryAt, retryScheduled, dismissible, ...followUp }
     if (manualRetry) {
       result.stage = 'waiting'
       result.pending = 1

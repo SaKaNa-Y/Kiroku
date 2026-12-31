@@ -1,5 +1,6 @@
 import { isWorkThrottled, type verifyCliAccount } from '@kiroku/github-sync'
 import type { TokenStorage } from './token-storage'
+import type { InboxThread } from '../shared/inbox'
 import type { WorkScope } from '../shared/bridge'
 import type { Account } from '../shared/accounts'
 
@@ -9,6 +10,8 @@ export interface GitHubSession {
   /** Request order assigned by this frame's main process, never supplied by the renderer. */
   readOrder?: number
   denied?(scope: WorkScope): void
+  foreground?(): boolean
+  hasDraft?(thread: InboxThread): Promise<boolean | undefined>
   account: Account
   /** Cancellation for the active request. */
   signal: AbortSignal
@@ -21,6 +24,7 @@ export interface GitHubSession {
   poll?(
     path: string,
     etag?: string,
+    permitted?: () => boolean,
   ): Promise<{ data?: unknown; etag?: string; interval?: number; unchanged?: boolean }>
   stream(path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>
   /** A single attempt. A failed transport after dispatch leaves the effect unknown. */
@@ -218,8 +222,11 @@ export function githubSession(options: SessionOptions): GitHubSession {
       ).data,
     write: async (method, path, body, permitted) =>
       (await json({ method, path, body, mutation: true }, permitted)).data,
-    async poll(path, etag) {
-      const { response, data } = await json({ path, method: 'GET', etag, mutation: false })
+    async poll(path, etag, permitted) {
+      const { response, data } = await json(
+        { path, method: 'GET', etag, mutation: false },
+        permitted,
+      )
       const interval = Number(response.headers.get('x-poll-interval'))
       const next = response.headers.get('etag')
       return {

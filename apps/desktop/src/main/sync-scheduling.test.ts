@@ -964,9 +964,11 @@ it('keeps a private merge reminder local without permission to save its status',
   const response = await status()
   expect(response.problems).toContainEqual(expect.objectContaining({ reason: 'local-only' }))
   expect(response.reminders).toMatchObject([{ title: 'Date label', closed: false }])
+  expect(response.waits).toEqual([{ uuid: expect.any(String), line: 5, url, state: 'merged' }])
   expect(response.latestChange).toBeUndefined()
   await restart()
   expect((await status()).reminders).toEqual([])
+  expect((await status()).waits).toEqual([])
 })
 
 it.each(['cancel', 'configure'])(
@@ -1672,6 +1674,7 @@ it('discards a late local-only result after the CLI credential changes during a 
   const response = await test.status()
   expect(response.stage).toBe('blocked')
   expect(response.reminders).toBeUndefined()
+  expect(response.waits).toBeUndefined()
   expect(test.queue.all()[0].observations).toEqual({})
   expect(response.grants.read).toBe(true)
   expect(test.save).not.toHaveBeenCalled()

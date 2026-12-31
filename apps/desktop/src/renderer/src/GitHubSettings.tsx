@@ -1,9 +1,10 @@
 import { Popover } from '@base-ui/react/popover'
+import { InboxButton } from './inbox/button'
 import { useGitHub } from './GitHubProvider'
 import { Dialog } from '@base-ui/react/dialog'
 import { createContext, useContext, type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { Account } from '../../shared/accounts'
+import type { Account, AccountResult, CleanupOptions } from '../../shared/accounts'
 import { GitHubSignIn, requestAccount } from './GitHubSignIn'
 
 // Launch, header and sidebar can render separate Settings triggers.
@@ -51,6 +52,18 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [flow, setFlow] = useState<'connect' | 'remove'>()
+  const [removal, setRemoval] = useState<Extract<AccountResult, { kind: 'removal-info' }> | null>()
+  const [removingVersion, setRemovingVersion] = useState<Account['version']>()
+  const [cleanup, setCleanup] = useState<CleanupOptions>()
+  async function confirmRemoval(current: Account) {
+    setBusy(true)
+    setRemovingVersion(current.version)
+    setCleanup({ bookmarks: false, reminders: false })
+    const result = await requestAccount({ action: 'removal-info', version: current.version })
+    setRemoval(result.kind === 'removal-info' ? result : null)
+    setBusy(false)
+    setFlow('remove')
+  }
   function reason(current: Account) {
     if (current.state === 'paused' && current.retryAt)
       return t('gh.limit', { time: new Date(current.retryAt).toLocaleString() })
@@ -83,6 +96,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
       action: 'remove',
       version: current.version,
       confirmed: true,
+      cleanup: current.state === 'removing' ? undefined : cleanup,
     })
     if (result.kind === 'accounts') {
       setAccount(undefined)
@@ -153,6 +167,9 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                 {t('gh.profile')} <span className="icon i-lucide-arrow-up-right" aria-hidden />
               </button>
             )}
+            {!manage && account.state === 'connected' && account.notifications === 'eligible' && (
+              <InboxButton rules />
+            )}
             <div className="gh-actions">
               {account.state === 'removing' ? (
                 <button disabled={busy} onClick={() => remove(account)}>
@@ -183,7 +200,11 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                       {account.state === 'connected' ? t('gh.recheck') : t('gh.retry')}
                     </button>
                   )}
-                  <button className="gh-signout" disabled={busy} onClick={() => setFlow('remove')}>
+                  <button
+                    className="gh-signout"
+                    disabled={busy}
+                    onClick={() => void confirmRemoval(account)}
+                  >
                     {t('gh.signout')}
                   </button>
                 </>
@@ -205,7 +226,7 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
       ) : (
         (error || account?.state === 'removing') && <p role="alert">{error || t('gh.cleanup')}</p>
       )}
-      {flow && (
+      {flow && (flow !== 'remove' || account?.version === removingVersion) && (
         <Dialog.Root
           open
           onOpenChange={(open) => {
@@ -235,6 +256,28 @@ export function GitHubSettings({ manage }: { manage?: () => void } = {}) {
                     <Dialog.Title>{t('gh.remove', { login: account.login })}</Dialog.Title>
                     <p>{t('gh.keep')}</p>
                     <p>{t('gh.keepDrafts')}</p>
+                    {removal === null && <p>{t('gh.shortcutsLocked')}</p>}
+                    {removal && cleanup && removal.bookmarks + removal.reminders > 0 && (
+                      <fieldset className="gh-cleanup">
+                        <legend>{t('gh.keepShortcuts')}</legend>
+                        {(['bookmarks', 'reminders'] as const).map(
+                          (key) =>
+                            removal[key] > 0 && (
+                              <label key={key}>
+                                <input
+                                  type="checkbox"
+                                  checked={cleanup[key]}
+                                  disabled={busy}
+                                  onChange={(event) =>
+                                    setCleanup({ ...cleanup, [key]: event.target.checked })
+                                  }
+                                />
+                                {t(`gh.remove_${key}`, { total: removal[key] })}
+                              </label>
+                            ),
+                        )}
+                      </fieldset>
+                    )}
                     <div className="gh-buttons">
                       <button disabled={busy} onClick={close}>
                         {t('cancel')}
