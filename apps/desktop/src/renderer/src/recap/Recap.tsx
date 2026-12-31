@@ -3,6 +3,7 @@ import type { CollectionView, RecordDetail } from '../../../shared/bridge'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { actionGroups } from '../../../shared/records/outline'
+import { ComparisonScope } from '../Comparison'
 import { FieldMessage } from '../FieldWarnings'
 import { Source } from './Source'
 import { Decisions } from './Decisions'
@@ -247,7 +248,7 @@ export function Recap({
       {card(detail)}
     </div>
   )
-  return (
+  const recap = (
     <aside className="recap" aria-label={t('recap.title')}>
       <div className="recap-controls">
         <span aria-hidden className="icon i-lucide-book-marked" />
@@ -303,4 +304,5 @@ export function Recap({
       )}
     </aside>
   )
+  return <ComparisonScope key={view.viewId}>{recap}</ComparisonScope>
 }
