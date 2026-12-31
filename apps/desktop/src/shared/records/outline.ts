@@ -75,6 +75,7 @@ export function projectOutline(record: RecordFacts, links: RecordLink[] = []) {
       day,
       choice,
       line: at.line,
+      end: at.end,
       text: description,
       id,
       effective,

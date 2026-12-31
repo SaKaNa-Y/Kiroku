@@ -19,7 +19,7 @@ function sectionOf({ field }: ImportDiagnostic): Section {
   return 'summary'
 }
 
-function Message({ issue }: { issue: ImportDiagnostic }) {
+export function FieldMessage({ issue }: { issue: ImportDiagnostic }) {
   const { t } = useTranslation()
   const { field, reason, reference } = issue
   if (reference && isReferenceReason(reason)) return t(`reference.${reason}`, { reference })
@@ -67,7 +67,7 @@ function Index({
             {group.map((item, i) => (
               <Button key={i} aria-current={current === item} onClick={() => select(item)}>
                 <span>
-                  <Message issue={item} />
+                  <FieldMessage issue={item} />
                   {issues.length === 1 && (
                     <small>
                       <SectionName section={section} />
@@ -153,7 +153,7 @@ export function WarningSection({ section }: { section: Section }) {
                 {item.field}
               </strong>
               <p>
-                <Message issue={item} />
+                <FieldMessage issue={item} />
               </p>
               {item.reason === 'duplicate-id' && detail.duplicates ? (
                 <>
@@ -267,7 +267,7 @@ function Source({ active, close }: { active: ImportDiagnostic | null; close: () 
             {row > 0 && lines.slice(0, row).join('\n') + '\n'}
             <mark ref={mark}>{lines[row]}</mark>
             <span className="inline-issue">
-              <Message issue={active} />
+              <FieldMessage issue={active} />
             </span>
             {row < lines.length - 1 && '\n'}
             {lines.slice(row + 1).join('\n')}

@@ -438,6 +438,8 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   await page.keyboard.press('Escape')
   await page.locator('.collection-switch').click()
   await open.click()
+  // Home still has the same search box while the new collection opens.
+  await page.getByRole('heading', { name: 'Choose a project', exact: true }).waitFor()
   await search.waitFor()
   await report.click()
   const row = page.getByRole('dialog').getByRole('listitem').filter({ hasText: 'transit/mobile' })
