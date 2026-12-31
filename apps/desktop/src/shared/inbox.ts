@@ -87,11 +87,14 @@ export const inboxInput = z.strictObject({
     z.strictObject({ kind: z.literal('bookmarks'), id: z.optional(item.id) }),
     z.strictObject({ kind: z.literal('rules'), settings: ruleSettings }),
     z.strictObject({ kind: z.literal('inspect') }),
+    z.strictObject({ kind: z.literal('dismissReturn') }),
     z.strictObject({ kind: z.literal('preview'), id: ruleId }),
     z.strictObject({
       kind: z.literal('authorize'),
       id: ruleId,
       preview: z.uuidv4(),
+      remember: z.optional(z.boolean()),
+      away: z.optional(z.boolean()),
       confirmed: z.literal(true),
     }),
     z.strictObject({ kind: z.literal('revoke'), id: ruleId }),
@@ -185,6 +188,11 @@ export interface InboxSnapshot {
   cleanupPending?: boolean
   settings?: RuleSettings
   grants?: string[]
+  canRemember?: boolean
+  remembered?: string[]
+  handleAway?: string[]
+  reviewGrants?: { id: string; remember: boolean; away: boolean }[]
+  returnReview?: string[]
   paused?: boolean
   canAuthorize?: boolean
   threads: InboxThread[]

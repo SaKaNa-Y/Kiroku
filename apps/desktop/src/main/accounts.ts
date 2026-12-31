@@ -1,5 +1,5 @@
 import { nextVerification, type VerificationPlan } from '../shared/verification'
-import { inboxSignOut } from './inbox/store'
+import { inboxSignOut, markInboxExit } from './inbox/store'
 import { denyOffline, drainOffline, offlineSignOut } from './offline/storage'
 import type { OfflineScope } from '../shared/offline'
 import { deadline, githubSession } from './github-session'
@@ -148,6 +148,12 @@ export class Accounts {
       () => {},
     )
     return result
+  }
+
+  async finishInbox() {
+    const account = this.rows[0]?.info
+    if (!account || account.sessionOnly || !this.storage) return true
+    return markInboxExit(this.profile, this.storage, account)
   }
 
   async drain() {
@@ -589,12 +595,17 @@ export class Accounts {
     if (!client?.exchange || client.isPaused() || !current() || lifetime.aborted || !isCurrent())
       return
     const cooldown = this.graphQLCooldown(row)
+    const credential = this.credentialIds.get(client)
     const session = githubSession({
       account: row.info,
       storage: this.storage,
       directory: this.profile,
       exchange: client.exchange,
-      current: () => current() && !client.isPaused() && isCurrent(),
+      current: () =>
+        current() &&
+        !client.isPaused() &&
+        isCurrent() &&
+        this.credentialIds.get(client) === credential,
       lifetime,
       blocked: (resource) =>
         (resource === 'graphql' ? cooldown.until : (row.info.retryAt ?? 0)) > Date.now(),
@@ -613,7 +624,6 @@ export class Accounts {
         })
       },
     })
-    const credential = this.credentialIds.get(client)
     session.offlineCredential = credential
     session.offlineVerified = () =>
       session.current() &&

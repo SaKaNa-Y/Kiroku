@@ -13,7 +13,28 @@ const controls = z.strictObject({
   automatic: z.boolean(),
 })
 
+const grant = z.strictObject({
+  id: z.string().check(z.maxLength(100)),
+  remember: z.boolean(),
+  away: z.boolean(),
+  since: z.int().check(z.nonnegative()),
+})
+
+// A change to rule semantics must never silently expand a remembered grant.
+const ruleRevision = 1
+const automation = z.strictObject({
+  revision: z.int(),
+  paused: z.boolean(),
+  grants: z.array(grant).check(z.maxLength(128)),
+  review: z.array(grant).check(z.maxLength(128)),
+  quitAt: z.optional(z.int().check(z.positive())),
+})
+export function noGrants(paused = false): z.infer<typeof automation> {
+  return { revision: ruleRevision, paused, grants: [], review: [] }
+}
+
 const file = z.strictObject({
+  automation: z._default(automation, () => noGrants()),
   accountId: z.int().check(z.positive()),
   version: z.uuidv4(),
   permissions: controls,
@@ -43,6 +64,15 @@ export const disabled = { read: false, manual: false, automatic: false }
 // A cleanup and a pending change to this account's shortcuts must not overwrite
 // one another. A different account never waits for this file.
 const pending = new Map<string, Promise<void>>()
+// Keep the previous selection for an in-process credential change. This
+// reference can explain a choice but can never authorize a request.
+const sessionChoices = new Map<string, Local['automation']['grants']>()
+// A failed revocation stays effective across frames. Retry it on clean exit
+// before stamping any absence. Never use this map to authorize a write.
+const stops = new Map<
+  string,
+  { version: string; paused: boolean; ids: Set<string>; read: boolean }
+>()
 export async function serial<T>(
   directory: string,
   account: Account,
@@ -71,6 +101,13 @@ async function stored(path: string, storage: TokenStorage | undefined, accountId
   const plain = await unlock(storage, await readFile(path, 'utf8'))
   const local = file.parse(JSON.parse(plain.token))
   if (local.accountId !== accountId) throw new Error('Mismatched Inbox store')
+  const stop = stops.get(path)
+  if (stop?.version === local.version) {
+    local.automation.grants = local.automation.grants.filter((grant) => stop.ids.has(grant.id))
+    local.automation.paused ||= stop.paused
+    if (!stop.read) local.permissions = disabled
+    delete local.automation.quitAt
+  }
   return local
 }
 
@@ -85,17 +122,28 @@ export async function load(
     return {
       accountId,
       version,
+      automation: noGrants(),
       permissions: disabled,
       bookmarks: [],
       reminders: [],
       rules: defaults,
       exceptions: [],
     }
-  if (version !== local.version || account.sessionOnly) {
+  const changed = version !== local.version || account.sessionOnly
+  const saved = local.automation
+  if (changed || account.method === 'cli' || saved.revision !== ruleRevision) {
+    // CLI credentials stay in memory. A new credential lifetime cannot prove
+    // continuity from the login, OAuth scopes or account version.
+    local.automation = {
+      ...noGrants(saved.paused),
+      review: [...saved.review, ...saved.grants, ...(sessionChoices.get(path) ?? [])],
+    }
+  } else {
+    saved.grants = saved.grants.filter((grant) => grant.remember)
+  }
+  if (changed) {
     local.version = version
     local.permissions = disabled
-    local.rules = defaults
-    local.exceptions = []
   } else if (account.method === 'cli') {
     // A CLI token can rotate without changing the account's public version.
     local.permissions = { ...disabled, read: local.permissions.read }
@@ -103,11 +151,48 @@ export async function load(
   return local
 }
 
-export async function save(path: string, storage: TokenStorage, next: Local, sessionOnly = false) {
+export async function save(
+  path: string,
+  storage: TokenStorage,
+  next: Local,
+  sessionOnly = false,
+  stopping = false,
+) {
+  if (stopping)
+    stops.set(path, {
+      version: next.version,
+      read: next.permissions.read,
+      paused: next.automation.paused,
+      ids: new Set(next.automation.grants.map(({ id }) => id)),
+    })
   const data = file.parse(sessionOnly ? { ...next, permissions: disabled } : next)
+  const choices = data.automation.grants.filter((entry) => !entry.remember)
+  data.automation.grants = data.automation.grants.filter((entry) => entry.remember && !sessionOnly)
   const ciphertext = await protect(storage, JSON.stringify(data))
   if (ciphertext.length > 16 * 1024 * 1024) throw new Error('Inbox store is full')
   await writeFileAtomic(path, ciphertext, { mode: 0o600 })
+  stops.delete(path)
+  if (choices.length) sessionChoices.set(path, choices)
+  else sessionChoices.delete(path)
+}
+
+// Stamp the encrypted account state only on a clean exit. Without this
+// boundary, a later start cannot distinguish an absence from an old backlog.
+export function markInboxExit(directory: string, storage: TokenStorage, account: Account) {
+  return serial(directory, account, async (path) => {
+    try {
+      const data = await stored(path, storage, account.id)
+      if (data?.version !== account.version) return true
+      if (stops.has(path)) await save(path, storage, data)
+      else if (data.automation.grants.some((g) => g.remember)) {
+        data.automation.quitAt = Date.now()
+        await save(path, storage, data)
+      }
+      return true
+    } catch {
+      return !stops.has(path)
+    }
+  })
 }
 
 export function inboxSignOut(
@@ -117,6 +202,7 @@ export function inboxSignOut(
   remove?: { bookmarks: boolean; reminders: boolean },
 ) {
   return serial(directory, account, async (path) => {
+    if (remove) sessionChoices.delete(path)
     // Inspect the saved payload before applying the session's narrower defaults.
     const data = await stored(path, storage, account.id)
     if (!data) return { bookmarks: 0, reminders: 0 }
@@ -127,12 +213,16 @@ export function inboxSignOut(
       (counts.bookmarks ||
         counts.reminders ||
         data.permissions.read ||
+        data.automation.paused ||
+        data.automation.review.length ||
+        data.automation.grants.length ||
         data.exceptions.length ||
         JSON.stringify(data.rules) !== JSON.stringify(defaults))
     ) {
       await save(path, storage, {
         ...data,
         version: account.version,
+        automation: noGrants(),
         permissions: disabled,
         rules: defaults,
         exceptions: [],

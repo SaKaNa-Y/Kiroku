@@ -11,6 +11,7 @@ import {
 } from '../../shared/inbox'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 import { denyInbox, inboxSignOut, runInbox } from './index'
+import { markInboxExit } from './store'
 
 const version = 'b39b5ab1-b5fc-48da-acff-95de87b971ac'
 const updatedAt = '2026-02-03T11:20:00Z'
@@ -660,13 +661,15 @@ async function ruleFixture() {
   session.read = inspect
   await f.enable()
   await run({ kind: 'rules', settings: recommended })
-  async function grant() {
+  async function grant(remember = false, away = false) {
     const reply = await run(preview)
     expect(reply.preview?.id).toBe('cancelled')
     const approve = {
       kind: 'authorize',
       id: 'cancelled',
       preview: reply.preview!.token,
+      remember,
+      away,
       confirmed: true,
     } as const
     expect((await run(approve)).outcome).toBe('ok')
@@ -1013,4 +1016,301 @@ it('ignores a convincing title with no first-party run identity', async () => {
   expect(classify(item, recommended, Date.now()).winner).toBeUndefined()
   expect(write).not.toHaveBeenCalled()
   expect(inspect).not.toHaveBeenCalled()
+})
+
+it('restores only remembered rules and leaves the first foreground page for review by default', async () => {
+  const { run, session, storage, advance, grant, write } = await ruleFixture()
+  await grant(true)
+  const closed = await run({ kind: 'preview', id: 'closed' })
+  expect(
+    (
+      await run({
+        kind: 'authorize',
+        id: 'closed',
+        confirmed: true,
+        preview: closed.preview!.token,
+      })
+    ).snapshot?.grants,
+  ).toEqual(['cancelled', 'closed'])
+  await markInboxExit(session.directory, storage, session.account)
+  session.lifetime = new AbortController().signal
+  advance()
+  const firstPage = (await run(poll)).snapshot!
+  expect(firstPage.grants).toEqual(['cancelled'])
+  expect(firstPage.handleAway).toEqual([])
+  expect(firstPage.returnReview).toEqual([firstPage.threads[0].activity])
+  expect(firstPage.threads[0]).toMatchObject({ unread: true, done: false })
+  expect(firstPage.permissions).toEqual({ read: true, manual: false, automatic: false })
+  expect((await run({ kind: 'dismissReturn' })).snapshot?.returnReview).toEqual([])
+  expect(write).not.toHaveBeenCalled()
+  advance()
+  await run(poll)
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    'DELETE',
+    '/notifications/threads/7501',
+    undefined,
+    expect.any(Function),
+  )
+})
+
+it('checks later overnight matches when the first four runs failed', async () => {
+  const { run, session, server, storage, grant, advance, write, inspect, ci, build } =
+    await ruleFixture()
+  await grant(true, true)
+  await markInboxExit(session.directory, storage, session.account)
+  session.lifetime = new AbortController().signal
+  advance()
+  server.active = Array.from({ length: 13 }, (_, index) => ({
+    ...ci,
+    id: String(7501 + index),
+    subject: { ...ci.subject, url: ci.subject.url.replace('482', String(482 + index)) },
+  }))
+  inspect.mockImplementation(async (path) => {
+    const id = Number(path.split('/').at(-1))
+    if (path.startsWith('/notifications/threads/')) return server.active[id - 7501]
+    return {
+      ...build,
+      id,
+      url: 'https://api.github.com' + path,
+      conclusion: id < 486 ? 'failure' : 'cancelled',
+    }
+  })
+  const firstPage = (await run(poll)).snapshot!
+  expect(write).toHaveBeenCalledTimes(4)
+  expect(write.mock.calls[0][1]).toBe('/notifications/threads/7505')
+  expect(firstPage.returnReview).toHaveLength(4)
+  expect((await run({ kind: 'inspect' })).snapshot?.returnReview).toHaveLength(5)
+  await run({ kind: 'dismissReturn' })
+  expect((await run({ kind: 'inspect' })).snapshot?.returnReview).toEqual([])
+  expect(write).toHaveBeenCalledTimes(4)
+})
+
+it('honors the separate return choice once, after both foreground pages succeed', async () => {
+  const { run, session, server, storage, grant, advance, write } = await ruleFixture()
+  await grant(true, true)
+  await markInboxExit(session.directory, storage, session.account)
+  session.lifetime = new AbortController().signal
+  advance()
+  const poller = vi.mocked(session.poll!)
+  poller
+    .mockResolvedValueOnce({ data: server.active })
+    .mockRejectedValueOnce(new GitHubFailure(503))
+  expect((await run(poll)).outcome).toBe('failed')
+  expect(write).not.toHaveBeenCalled()
+  write.mockRejectedValueOnce(new GitHubFailure(0, true))
+  const next = await run(first)
+  expect(next.snapshot?.threads[0].unknown).toBe('done')
+  expect(write).toHaveBeenCalledTimes(1)
+  session.lifetime = new AbortController().signal
+  await run(poll)
+  expect(write).toHaveBeenCalledTimes(1)
+})
+
+it.each(['paused', 'old', 'crash', 'future', 'bookmark', 'exception', 'reminder'])(
+  'does not apply return access to %s activity',
+  async (condition) => {
+    const { run, session, storage, grant, advance, write, ci, build } = await ruleFixture()
+    await grant(true, true)
+    if (condition === 'paused') await run({ kind: 'pause', paused: true })
+    if (condition === 'bookmark') await run({ ...key, kind: 'action', action: 'save' })
+    if (condition === 'exception') await run({ ...key, kind: 'exception', enabled: true })
+    if (condition === 'reminder') await run({ ...key, kind: 'snooze', until: Date.now() + 1000 })
+    if (condition === 'old') advance()
+    if (condition !== 'crash') await markInboxExit(session.directory, storage, session.account)
+    if (condition !== 'old') advance()
+    if (condition === 'future')
+      ci.updated_at = build.updated_at = new Date(Date.now() + 1000).toISOString()
+    session.lifetime = new AbortController().signal
+    const next = (await run(poll)).snapshot!
+    expect(next.paused).toBe(condition === 'paused')
+    expect(next.threads[0].done).toBe(false)
+    if (condition !== 'paused') expect(next.returnReview).toEqual([])
+    expect(write).not.toHaveBeenCalled()
+  },
+)
+
+it.each(['classic', 'cli'] as const)(
+  'requires new previews for a %s credential change while preserving local choices',
+  async (method) => {
+    const { session, run, grant, write, advance } = await ruleFixture()
+    session.account.method = method
+    await grant(true, true)
+    await run({ kind: 'pause', paused: true })
+    await run({ ...key, kind: 'exception', enabled: true })
+    await run(manual)
+    const old = await run(preview)
+    session.lifetime = new AbortController().signal
+    if (method === 'classic') session.account.version = crypto.randomUUID()
+    const state = (await run({ kind: 'status' })).snapshot!
+    expect(state.permissions).toEqual({ read: method === 'cli', manual: false, automatic: false })
+    expect(state.reviewGrants).toEqual([{ id: 'cancelled', remember: true, away: true }])
+    if (method === 'classic') await run(read)
+    const loaded = (await run(first)).snapshot!
+    expect(loaded.threads[0].exception).toBe(true)
+    expect(loaded.settings).toEqual(recommended)
+    expect(loaded.paused).toBe(true)
+    expect(loaded.grants).toEqual([])
+    expect(
+      (
+        await run({
+          kind: 'authorize',
+          id: 'cancelled',
+          confirmed: true,
+          preview: old.preview!.token,
+        })
+      ).outcome,
+    ).toBe('stale')
+    expect((await run({ kind: 'status' })).snapshot?.reviewGrants).toEqual(state.reviewGrants)
+    advance()
+    await run(poll)
+    expect(write).not.toHaveBeenCalled()
+    await grant()
+    expect((await run({ kind: 'status' })).snapshot).toMatchObject({
+      grants: ['cancelled'],
+      remembered: [],
+      handleAway: [],
+      reviewGrants: [],
+    })
+  },
+)
+
+it('rejects return access without persistence or a remembered grant', async () => {
+  const { run, session } = await ruleFixture()
+  const allow = async (remember: boolean) =>
+    run({
+      kind: 'authorize',
+      id: 'cancelled',
+      preview: (await run(preview)).preview!.token,
+      confirmed: true,
+      remember,
+      away: true,
+    })
+  expect((await allow(false)).outcome).toBe('denied')
+  session.account.sessionOnly = true
+  expect((await allow(true)).outcome).toBe('denied')
+})
+
+it.each([0, 301_000])(
+  'rechecks return selections after a delay of %i ms without marking a newer reply Done',
+  async (delay) => {
+    const { advance, grant, run, session, storage, write, ci, time } = await ruleFixture()
+    await grant(true)
+    await run(manual)
+    await markInboxExit(session.directory, storage, session.account)
+    session.lifetime = new AbortController().signal
+    advance()
+    const review = (await run(poll)).snapshot!
+    expect(review.returnReview).toHaveLength(1)
+    const before = ci.updated_at
+    advance()
+    time.mockReturnValue(Date.now() + delay)
+    const result = await run({ ...done, updatedAt: before })
+    expect(result.outcome).toBe('stale')
+    expect(result.snapshot?.threads[0]).toMatchObject({ updatedAt: ci.updated_at, unread: true })
+    expect(result.snapshot?.returnReview).toEqual([])
+    expect(write).not.toHaveBeenCalled()
+  },
+)
+
+it('keeps session choices off disk but can explain them after rotation', async () => {
+  const { grant, session, run, vault } = await ruleFixture()
+  session.account.method = 'cli'
+  await grant()
+  const data = JSON.parse([...vault.values()].at(-1)!)
+  expect(data.automation.grants).toEqual([])
+  session.lifetime = new AbortController().signal
+  expect((await run({ kind: 'status' })).snapshot?.reviewGrants).toEqual([
+    { id: 'cancelled', remember: false, away: false },
+  ])
+})
+
+it('does not promote an older page after the first Done request failed and the first active page is unchanged', async () => {
+  const { run, grant, advance, session, ci, storage, time, write } = await ruleFixture()
+  await grant(true, true)
+  await markInboxExit(session.directory, storage, session.account)
+  session.lifetime = new AbortController().signal
+  advance()
+  const other = Array.from({ length: 50 }, (_, i) => ({
+    ...thread(String(i + 1)),
+    subject: {
+      ...ci.subject,
+      type: 'Issue',
+      url: 'https://api.github.com/repos/example/calendar/issues/' + (i + 1),
+    },
+    updated_at: ci.updated_at,
+  }))
+  let failed = false
+  session.poll = vi.fn(async (path, etag) => {
+    if (path.includes('is_done=true')) {
+      if (!failed) {
+        failed = true
+        throw new GitHubFailure(503)
+      }
+      return { data: [] }
+    }
+    return etag ? { unchanged: true } : { data: other, etag: 'first' }
+  })
+  const inspect = session.read
+  session.read = async (path) => (path.includes('page=2') ? [ci] : inspect(path))
+  expect((await run(poll)).outcome).toBe('failed')
+  const loaded = await run({ kind: 'more', done: false })
+  expect(loaded.snapshot?.threads).toHaveLength(51)
+  time.mockReturnValue(Date.now() + 120000)
+  await run(poll)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('handles only the selected rule during the same absence', async () => {
+  const { run, grant, advance, session, storage, server, ci, write, inspect, build } =
+    await ruleFixture()
+  await run({ kind: 'rules', settings: { ...recommended, preset: 'maintainer' } })
+  await grant(true, true)
+  const success = await run({ kind: 'preview', id: 'success' })
+  await run({
+    kind: 'authorize',
+    id: 'success',
+    confirmed: true,
+    preview: success.preview!.token,
+    remember: true,
+  })
+  await markInboxExit(session.directory, storage, session.account)
+  session.lifetime = new AbortController().signal
+  advance()
+  const other = {
+    ...ci,
+    id: '7502',
+    subject: { ...ci.subject, url: ci.subject.url.replace('482', '483') },
+  }
+  server.active.push(other)
+  inspect.mockImplementation(async (path) =>
+    path.startsWith('/notifications/threads/')
+      ? path.endsWith('7502')
+        ? other
+        : ci
+      : path.endsWith('483')
+        ? { ...build, id: 483, conclusion: 'success', url: other.subject.url }
+        : build,
+  )
+  const result = (await run(poll)).snapshot!
+  expect(result.returnReview).toEqual([result.threads.find((row) => row.id === other.id)?.activity])
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    'DELETE',
+    '/notifications/threads/7501',
+    undefined,
+    expect.any(Function),
+  )
+})
+
+it('retries a failed revocation instead of stamping a return window for the old grant', async () => {
+  const { grant, run, session, storage, advance, write } = await ruleFixture()
+  await grant(true, true)
+  storage.isAsyncEncryptionAvailable.mockResolvedValue(false)
+  expect((await run({ kind: 'revoke', id: 'cancelled' })).outcome).toBe('storage')
+  expect(await markInboxExit(session.directory, storage, session.account)).toBe(false)
+  storage.isAsyncEncryptionAvailable.mockResolvedValue(true)
+  expect(await markInboxExit(session.directory, storage, session.account)).toBe(true)
+  session.lifetime = new AbortController().signal
+  advance()
+  expect((await run(poll)).snapshot?.grants).toEqual([])
+  expect(write).not.toHaveBeenCalled()
 })

@@ -10,6 +10,7 @@ export const InboxNavigation = createContext<{
   local?: RecordInbox
   records?: number
   github?: number
+  reviewGrants?: boolean
   partial?: boolean
   asOf?: number
   due: number
@@ -30,7 +31,7 @@ export function InboxButton({
   if (rules)
     return (
       <button className="gh-link" type="button" onClick={() => inbox.open('rules')}>
-        {t('triage.inboxRules')}
+        {inbox.reviewGrants ? t('triage.reviewGrants') : t('triage.inboxRules')}
       </button>
     )
   const { records, github, partial, asOf, due } = inbox

@@ -100,6 +100,7 @@ export function InboxScope({
           open(next)
         },
         github,
+        reviewGrants: !!feed?.reviewGrants?.length,
         partial,
         asOf: partial ? feed?.lastComplete?.at : undefined,
         records: records && total.records,
@@ -136,7 +137,7 @@ export function InboxScope({
             </header>
             {mode && !asleep && (
               <Inbox
-                key={JSON.stringify([owner?.version, revision, offline])}
+                key={JSON.stringify([owner?.version, offline])}
                 account={offline ? undefined : owner}
                 client={client}
                 pausePolling={pause}

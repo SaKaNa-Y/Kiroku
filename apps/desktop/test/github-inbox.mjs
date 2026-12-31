@@ -63,6 +63,56 @@ export async function prepareInbox(context) {
 
 export function registerInbox(fixture) {
   test(
+    'keeps the Inbox filter and retires earlier permissions on CLI rotation',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareInbox(context)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await page.keyboard.press('Escape')
+      await page.locator('.gear').click()
+      await button('Inbox rules').click()
+      await page.getByLabel('Enable noise reduction').check()
+      await button('Apply changes').click()
+      await button('Cancelled CI runs · Preview access').click()
+      await page.getByLabel('Remember this authorization on this Mac').check()
+      await button('Allow this rule for new activity').click()
+      await button('Cancelled CI runs · Revoke access').waitFor()
+      await page.locator('.triage-reader-bar button').first().click()
+      await page.locator('.triage-nav button[aria-pressed]').filter({ hasText: 'Unread' }).click()
+      await page.getByRole('searchbox').fill('night')
+      await writeFile(join(context.home, 'gh'), '#!/bin/sh\necho github_pat_renewed\n', {
+        mode: 0o700,
+      })
+      await context.app.evaluate(() => {
+        const original = globalThis.fetch
+        globalThis.fetch = async (url, init) => {
+          const headers = new Headers(init?.headers)
+          if (headers.get('authorization')?.endsWith(' github_pat_renewed'))
+            headers.set('authorization', 'Bearer github_pat_example')
+          return original(url, { ...init, headers })
+        }
+      })
+      await page.evaluate(async () => {
+        const { accounts } = (await window.kiroku.githubAccounts({ action: 'list' })).data
+        await window.kiroku.githubAccounts({ action: 'recheck', version: accounts[0].version })
+      })
+      await button('Review automatic Done access').waitFor()
+      assert.equal(await page.getByRole('searchbox').inputValue(), 'night')
+      assert.equal(await button('Unread').getAttribute('aria-pressed'), 'true')
+      await button('Review automatic Done access').click()
+      await button('Cancelled CI runs · Preview access').waitFor()
+      assert.equal(await button('Cancelled CI runs · Revoke access').count(), 0)
+      assert.deepEqual(
+        await context.app.evaluate(() =>
+          globalThis.notificationRequests.filter((row) => !row.startsWith('GET')),
+        ),
+        [],
+      )
+    },
+  )
+
+  test(
     'preserves the selected Records group during a refresh and restores Inbox on relaunch',
     { timeout: 35000 },
     async (t) => {
@@ -336,6 +386,26 @@ export function registerInbox(fixture) {
       await button('Inbox rules').click()
       await page.getByLabel('Enable noise reduction').check()
       await page.getByText('Automatic GitHub Done', { exact: true }).first().waitFor()
+      await button('Apply changes').click()
+      await button('Cancelled CI runs · Preview access').click()
+      const remember = page.getByLabel('Remember this authorization on this Mac')
+      const away = page.getByLabel(
+        'On return, automatically handle notifications received while away',
+      )
+      assert.equal(await remember.isChecked(), false)
+      assert.equal(await away.count(), 0)
+      await remember.check()
+      assert.equal(await away.isChecked(), false)
+      await away.check()
+      await button('Allow this rule for new activity').click()
+      await button('Cancelled CI runs · Revoke access').waitFor()
+      await page
+        .locator('.triage-rules button')
+        .filter({ hasText: 'Preview access' })
+        .first()
+        .click()
+      assert.equal(await remember.isChecked(), false)
+      assert.equal(await away.count(), 0)
       await page.keyboard.press('Escape')
       await page.locator('.gear').click()
       await page.locator('.gh-signout').click()

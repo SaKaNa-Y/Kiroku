@@ -460,6 +460,25 @@
   display: grid;
   gap: 4px;
 }
+.triage-return {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--soft);
+  max-height: 36%;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.triage-return summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.triage-return label {
+  display: block;
+  margin-block: 6px;
+}
 .triage-grant {
   background: var(--soft);
   padding: 12px;

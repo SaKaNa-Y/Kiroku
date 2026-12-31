@@ -141,8 +141,12 @@ All visits to **Primary records** during one reading session, including visits o
 _Avoid_ Reading path, work history, list of unique records
 
 **Inbox**\
-One place to open the **Records Inbox** and the **GitHub Inbox**. Each view keeps its own notices and reading state.\
-_Avoid_ Combined feed, Home
+A shared list across **Projects** that brings together the **Records Inbox** and the **GitHub Inbox**. Each source keeps its own items and read states.\
+_Avoid_ Project activity, Home
+
+**All sources**\
+The **Inbox** view that includes both **Records notices** from the **Active collection** and notifications from the **GitHub connection**. A pull request can appear once with both a GitHub conversation and a separate notice about its effect on a record.\
+_Avoid_ All collections, all GitHub accounts
 
 **Records Inbox**\
 A reader's view of important changes in the **Active collection**, such as a **Next action** becoming possible after a wait. Reading a notice leaves the work on the **Primary record** unchanged.\
@@ -164,16 +168,28 @@ _Avoid_ Notice group, duplicate notification
 The **Records notices** a reader has kept for one collection, including their links, read states, snooze times and dismissal dates. Each device keeps its own history by default.\
 _Avoid_ Reading history, GitHub notifications, record history
 
+**Snoozed**\
+The shared view of upcoming reminders on this device for **Records notices** in the **Active collection** and conversations in the **GitHub Inbox**. Each reminder belongs to one source, even when both refer to the same pull request.\
+_Avoid_ Done, muted repositories, saved bookmarks
+
 **Snoozed notice**\
 A **Records notice** set aside in **Snoozed** until a chosen time. It keeps its read state whether it returns on schedule or the reader brings it back early.\
 _Avoid_ Dismissed notice, review hold, muted record
 
 **Due reminder**\
-A prompt to revisit a **Records notice** when its snooze ends. A reader can clear the reminder without reading or dismissing the notice.\
+A prompt to revisit a **Records notice** or a conversation in the **GitHub Inbox** when its snooze ends. Two reminders for the same pull request remain distinct even when they share a heading in the **Inbox**.\
 _Avoid_ New notice, overdue task, system alert
 
+**Inbox bookmark**\
+A shortcut in **Saved on this device** to an item from the **Inbox**. One bookmark can lead to both a GitHub conversation and the affected step on a **Primary record**. Putting the notifications in **Done** keeps the shortcut.\
+_Avoid_ Record pin, GitHub Saved, offline copy
+
+**Done**\
+The shared destination for **Dismissed notices** in the **Active collection** and notifications marked **GitHub Done** on the connected account. Each source keeps its own history and recovery rules.\
+_Avoid_ Completed work, resolved discussions, archived records
+
 **Dismissed notice**\
-A **Records notice** in **Dismissed**. It keeps its read state and returns to its original chronological position when restored.\
+A **Records notice** put away locally in **Done**. It keeps its read state and returns to its original chronological position when restored.\
 _Avoid_ Archived record, completed action, dismissed system alert, GitHub Done
 
 **GitHub connection**\
@@ -191,6 +207,50 @@ _Avoid_ Separate account, collection permission
 **GitHub Inbox**\
 A reader's view of notifications and conversations for a **GitHub connection**. Readers can open a pull request for review without an **Active collection**. One notification can cover several updates to an issue or pull request, and a linked **Primary record** can explain why the change matters.\
 _Avoid_ Project activity, personal reminders, remote status
+
+**Related work**\
+Issues, pull requests and **Primary records** linked to the item a reader is viewing. A link can explain the work even when the linked item has no notification in the **Inbox**.\
+_Avoid_ Related notices, child notifications, dependencies
+
+**Mentions**\
+References between issues or pull requests that provide context for **Related work**. Mentioning another change alone establishes no dependency.\
+_Avoid_ Account mentions, review requests, related notices
+
+**PR stack**\
+An ordered set of pull requests that GitHub identifies as layers of one change. Each layer has its own discussion and checks, and can have a separate notification in the **GitHub Inbox**.\
+_Avoid_ Notice group, mentions, review thread
+
+**GitHub Done**\
+The state of a notification the reader has put away on GitHub. The associated conversation, any **Review threads** and work on a **Primary record** keep their own states.\
+_Avoid_ Resolved discussion, completed verification, dismissed notice
+
+**Automatic Done grant**\
+The reader's permission for one rule to mark matching notifications **GitHub Done** for a specific **GitHub connection** on this device. A session grant ends when Kiroku quits. A remembered grant can resume after verification.\
+_Avoid_ Saved rule, manual notification permission, automatic read
+
+**Routine dependency update**\
+A pull request from a recognized updater that makes only confirmed, ordinary patch or minor upgrades to stable releases. Every dependency in a group must qualify.\
+_Avoid_ Bot PR, dependency notification, safe update
+
+**Push without a comment**\
+An update to a pull request consisting only of new commits since the reader last read or handled its notification.\
+_Avoid_ Silent notification, empty comment
+
+**Routine bot report**\
+A recognized automated report for the current revision with complete results and no regression, warning or request for attention.\
+_Avoid_ Bot reply, passing check
+
+**Review thread**\
+A discussion attached to a specific change in a pull request. A single notification in the **GitHub Inbox** can lead to several review threads, each with its own replies and resolution.\
+_Avoid_ Notification thread, review summary, Records notice
+
+**Local review draft**\
+An unpublished comment on a line or range of a pull request that the reviewer has kept on this device. The reviewer can choose it for a **GitHub pending review** or for direct submission.\
+_Avoid_ Record draft, published comment, pending review
+
+**GitHub pending review**\
+An unsubmitted pull request review saved on GitHub. Only the reviewer can see its pending comments. Submitting the review publishes the comments it contains together.\
+_Avoid_ Local review draft, review request, GitHub Done
 
 **Context recovery**\
 The process of regaining enough understanding of a **Project** after a break to explain the work, judge earlier **Decisions** and choose a **Next action**. The original goal and the unfinished work can span several **Primary records**.\

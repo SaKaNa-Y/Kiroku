@@ -117,6 +117,9 @@ export function Navigation({
             <>
               {setting('read', t('triage.reading'))}
               <small>{t('triage.notice')}</small>
+              {!permissions?.read && !!feed?.reviewGrants?.length && (
+                <small>{t('triage.reviewNeedsRead')}</small>
+              )}
               {permissions?.read && (
                 <>
                   {setting('manual', t('triage.manual'))}
@@ -124,11 +127,12 @@ export function Navigation({
                   {setting('automatic', t('triage.automatic'))}
                   <button onClick={rules}>
                     <span className="icon i-lucide-list-filter" aria-hidden />
-                    {t('triage.noise')}
+                    {feed?.reviewGrants?.length ? t('triage.reviewGrants') : t('triage.noise')}
                   </button>
-                  {!!feed?.grants?.length && (
+                  {(feed?.paused || !!feed?.grants?.length) && (
                     <button onClick={pause}>
-                      {feed.paused ? t('triage.resume') : t('triage.pause')} ({feed.grants.length})
+                      {feed.paused ? t('triage.resume') : t('triage.pause')} (
+                      {feed.grants?.length ?? 0})
                     </button>
                   )}
                 </>

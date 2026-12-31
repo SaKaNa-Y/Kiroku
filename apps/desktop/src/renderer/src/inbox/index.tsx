@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefObject,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -41,7 +42,27 @@ import './inbox.css'
 export type { InboxProps, RecordInbox, RecordNotice } from './model'
 export type { InboxThread } from '../../../shared/inbox'
 
+interface Position {
+  filter: Filter
+  top: number
+  thread?: string
+}
+
 export function Inbox(props: InboxProps) {
+  const owner = JSON.stringify([
+    props.account?.version,
+    props.account?.id,
+    props.records?.collection,
+    props.initialView,
+  ])
+  return <InboxBody key={owner} {...props} />
+}
+
+// Keep only navigation for the same identity. A new credential must
+// reload every item and cannot inherit the old reader or selection.
+function InboxBody(props: InboxProps) {
+  const positionRef = useRef<Position | undefined>(undefined)
+  const filters = useFilters(props)
   const version = props.account?.version
   const [revision, reset] = useState(0)
   useLayoutEffect(() => {
@@ -58,31 +79,23 @@ export function Inbox(props: InboxProps) {
           props.records?.collection,
           version,
           revision,
+          props.client.revision,
           props.account?.state,
           props.account?.id,
           props.account?.notifications,
           props.account?.method,
           props.initialView,
         ])}
+        positionRef={positionRef}
+        filters={filters}
         {...props}
       />
     </div>
   )
 }
 
-function Queue({
-  account,
-  records,
-  initialSource,
-  initialView,
-  renderReader,
-  client,
-  pausePolling,
-  hasDraft,
-}: InboxProps) {
-  const { t, i18n } = useTranslation()
-  const [tick, setNow] = useState(Date.now)
-  const [filter, setFilter] = useState<Filter>(() => ({
+function useFilters({ account, records, initialSource, initialView }: InboxProps) {
+  return useState<Filter>(() => ({
     source: !account
       ? 'records'
       : !records
@@ -95,6 +108,27 @@ function Queue({
     scope: 'all',
     query: '',
   }))
+}
+
+function Queue({
+  filters,
+  positionRef,
+  account,
+  records,
+  initialSource,
+  initialView,
+  renderReader,
+  client,
+  pausePolling,
+  hasDraft,
+}: InboxProps & {
+  filters: ReturnType<typeof useFilters>
+  positionRef: RefObject<Position | undefined>
+}) {
+  const { t, i18n } = useTranslation()
+  const [tick, setNow] = useState(Date.now)
+  const restoring = useRef(true)
+  const [filter, setFilter] = filters
   const [editor, setEditor] = useState<{ item?: InboxThread } | undefined>(
     initialView === 'rules' ? {} : undefined,
   )
@@ -102,6 +136,7 @@ function Queue({
   const [collapsed, setCollapsed] = useState(new Set<string>())
   const [previousPicks, setPicked] = useState(new Set<string>())
   const [extended, setExtended] = useState(false)
+  const [selectedReturn, setSelectedReturn] = useState<string[]>([])
   const [scope, setScope] = useState<string>()
   const [selected, setSelected] = useState<Row>()
   const [opened, setOpened] = useState<Opened>()
@@ -112,6 +147,14 @@ function Queue({
   const { feed, load, send, problem, loading, pending } = client
   const all = entries(feed, records)
   const currentKeys = new Set(all.map(entryKey))
+  const returned = all.filter(
+    (entry) =>
+      entry.source === 'github' &&
+      entry.item.activity &&
+      feed?.returnReview?.includes(entry.item.activity) &&
+      !hasDraft?.(entry.item),
+  )
+  const chosenReturn = returned.filter((entry) => selectedReturn.includes(entryKey(entry)))
   const picked = currentPicks(previousPicks, currentKeys)
   if (picked.size !== previousPicks.size) {
     setPicked(picked)
@@ -203,6 +246,20 @@ function Queue({
   } = layout(shown, filter, now, records, feed?.settings, expanded, hasDraft, client.retries)
   const rows = sections.flatMap((section) => section.rows)
   const visible = sections.flatMap((section) => (collapsed.has(section.key) ? [] : section.rows))
+  useLayoutEffect(() => {
+    const saved = restoring.current ? positionRef.current : undefined
+    if (saved && saved.filter === filter && !feed?.threads.length) return
+    if (saved && saved.filter === filter && list.current) {
+      list.current.scrollTop = saved.top
+      const row = visible.find((row) =>
+        row.entries.some((entry) => entry.source === 'github' && entry.item.id === saved.thread),
+      )
+      if (row) buttons.current.get(row.id)?.scrollIntoView({ block: 'nearest' })
+    }
+    restoring.current = false
+    if (positionRef.current?.filter !== filter)
+      positionRef.current = { filter, top: list.current?.scrollTop ?? 0 }
+  })
   const retries = new Map<string, string[]>()
   if (filter.view === 'saved' && filter.source !== 'records') {
     const keys = new Set(rows.map((row) => row.id))
@@ -732,6 +789,54 @@ function Queue({
             </select>
           </div>
         </div>
+        {!!returned.length && filter.source !== 'records' && (
+          <section className="triage-return">
+            <details>
+              <summary>{t('triage.returned', { value: returned.length })}</summary>
+              {returned.map((entry) => {
+                const key = entryKey(entry)
+                return (
+                  <label key={key}>
+                    {manual && (
+                      <input
+                        type="checkbox"
+                        checked={selectedReturn.includes(key)}
+                        disabled={locked}
+                        onChange={(event) =>
+                          setSelectedReturn(
+                            event.target.checked
+                              ? [...selectedReturn, key]
+                              : selectedReturn.filter((id) => id !== key),
+                          )
+                        }
+                      />
+                    )}
+                    {entry.item.repo} · {entry.item.title}
+                  </label>
+                )
+              })}
+              {manual ? (
+                <button
+                  disabled={locked || !chosenReturn.length}
+                  onClick={() =>
+                    invoke({ action: 'done', rows: chosenReturn.length, targets: chosenReturn })
+                  }
+                >
+                  {t('triage.doneSelected', { value: chosenReturn.length })}
+                </button>
+              ) : (
+                <p>{t('triage.returnReadOnly')}</p>
+              )}
+            </details>
+            <button
+              className="triage-link"
+              disabled={locked}
+              onClick={() => void changeRule({ kind: 'dismissReturn' })}
+            >
+              {t('triage.dismissReturn')}
+            </button>
+          </section>
+        )}
         {feed?.permissions.read && filter.view === 'saved' && filter.source !== 'records' && (
           <div className="triage-line triage-hint">
             {feed.unavailable && !feed.unavailableBookmarks?.length && (
@@ -844,7 +949,17 @@ function Queue({
         <div
           className="triage-list"
           ref={list}
-          onScroll={(event) => setAway(event.currentTarget.scrollTop > 1)}
+          onScroll={(event) => {
+            const top = event.currentTarget.scrollTop
+            setAway(top > 1)
+            if (!positionRef.current || restoring.current) return
+            const edge = event.currentTarget.getBoundingClientRect().top
+            const first = visible.find(
+              (row) => (buttons.current.get(row.id)?.getBoundingClientRect().bottom ?? 0) > edge,
+            )
+            const github = first?.entries.find((entry) => entry.source === 'github')
+            positionRef.current = { filter, top, thread: github?.item.id }
+          }}
           tabIndex={-1}
         >
           {retryBookmarks('')}

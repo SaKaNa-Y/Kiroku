@@ -187,6 +187,8 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
       : original,
   )
   const [preview, setPreview] = useState<Preview>()
+  const [remember, setRemember] = useState(false)
+  const [away, setAway] = useState(false)
   const [problem, setProblem] = useState(false)
   const [working, setWorking] = useState(false)
   const parsed = ruleSettings.safeParse(settings)
@@ -203,6 +205,8 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
   const insufficient = results.filter(({ match }) => !match.winner && match.incomplete).length
   async function apply(request: Parameters<Send>[0]) {
     setWorking(true)
+    setRemember(false)
+    setAway(false)
     setPreview(undefined)
     try {
       let reply = await send(request)
@@ -359,6 +363,30 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
               ))}
               <h3>{t('triage.autoDone')}</h3>
               <p>{t('triage.grants')}</p>
+              {!!feed.reviewGrants?.length && !changed && (
+                <section className="triage-grant">
+                  <h3>{t('triage.reviewGrants')}</h3>
+                  <p>{t('triage.grantChanged')}</p>
+                  {feed.reviewGrants.map(({ id, remember, away }) => (
+                    <div key={id} className="triage-line">
+                      <span>
+                        {name(id)} ·{' '}
+                        {away
+                          ? t('triage.includeAway')
+                          : remember
+                            ? t('triage.savedGrant')
+                            : t('triage.sessionGrant')}
+                      </span>
+                      <button
+                        className="triage-link"
+                        onClick={() => void apply({ kind: 'revoke', id })}
+                      >
+                        {t('triage.forgetChoice')}
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              )}
               <p>{t('triage.limits')}</p>
               {!feed.canAuthorize && <p>{t('triage.cannotAuthorize')}</p>}
               {!changed &&
@@ -368,7 +396,16 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                   if (!supportsAutomatic(rule)) return null
                   return (
                     <div key={rule.id} className="triage-line">
-                      <span>{name(rule.id)}</span>
+                      <span>
+                        {name(rule.id)}
+                        {granted &&
+                          ' · ' +
+                            (feed.handleAway?.includes(rule.id)
+                              ? t('triage.includeAway')
+                              : feed.remembered?.includes(rule.id)
+                                ? t('triage.savedGrant')
+                                : t('triage.sessionGrant'))}
+                      </span>
                       <button
                         className="triage-link"
                         aria-label={
@@ -407,6 +444,34 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                     </p>
                   )}
                   <p>{t('triage.grantNotice', { value: preview.count })}</p>
+                  {feed.canRemember && (
+                    <>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={remember}
+                          onChange={(event) => {
+                            setRemember(event.target.checked)
+                            setAway(false)
+                          }}
+                        />
+                        {t('triage.rememberGrant')}
+                      </label>
+                      {remember && (
+                        <>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={away}
+                              onChange={(event) => setAway(event.target.checked)}
+                            />
+                            {t('triage.handleAway')}
+                          </label>
+                          <p>{t('triage.returnPolicy')}</p>
+                        </>
+                      )}
+                    </>
+                  )}
                   <button
                     className="triage-primary"
                     onClick={() =>
@@ -415,6 +480,8 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                         id: preview.id,
                         preview: preview.token,
                         confirmed: true,
+                        remember,
+                        away,
                       })
                     }
                   >
