@@ -239,6 +239,50 @@ const explanation = [
   '  - **Reason** The save operation uses the same code and inputs.',
 ]
 
+it('keeps earlier attempts and reuse on their original decision when the case ID is reused', () => {
+  const { reading, record } = read(
+    [
+      group,
+      runA,
+      result,
+      group,
+      ...declareB,
+      ...explanation,
+      group,
+      '- **Check** `build=c` [Retry](retry.md)',
+      '  - `failed` `covers=file`',
+      '- **Decision** `selected` `id=new` `replaces=save` Replace the behavior.',
+      '  - **Case** `file` New expectation.',
+    ],
+    taskB,
+  )
+  expect(record.diagnostics).toEqual([])
+  expect(reading.previous?.cases).toMatchObject([
+    {
+      decisionId: 'save',
+      id: 'file',
+      attempts: [
+        { status: 'passed', build: 'local:a' },
+        { status: 'failed', build: 'local:c' },
+      ],
+      reuses: [{ target: 'local:b' }],
+    },
+  ])
+  expect(reading.previous?.builds.map((build) => build.id)).toEqual([
+    'local:a',
+    'local:c',
+    'local:b',
+  ])
+  expect(reading.builds.map((build) => build.id)).toEqual(['local:b'])
+  expect(reading.cases).toMatchObject([{ decisionId: 'new', id: 'file', attempts: [], reuses: [] }])
+  expect(progressFor(reading.cases, 'local:b')).toEqual({
+    passed: 0,
+    reused: 0,
+    failed: 0,
+    conflict: 0,
+  })
+})
+
 it('reports a conflict only for matching explicit targets, phases and conditions', () => {
   const fail = '  - `failed` `covers=file`'
   const options = ['', 'a', 'b']

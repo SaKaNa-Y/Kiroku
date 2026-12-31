@@ -76,6 +76,9 @@
   border-radius: 9px;
   user-select: text;
 }
+.recap .hold {
+  color: light-dark(#905506, #edb675);
+}
 .recap-group {
   margin: 14px 0 4px;
   color: var(--sub);

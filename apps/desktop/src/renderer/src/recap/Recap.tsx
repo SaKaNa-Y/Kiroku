@@ -2,6 +2,9 @@ import type { WorkItem } from '@kiroku/github-sync/work'
 import type { CollectionView, RecordDetail } from '../../../shared/bridge'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { actionGroups } from '../../../shared/records/outline'
+import { ComparisonScope } from '../Comparison'
+import { FieldMessage } from '../FieldWarnings'
 import { Source } from './Source'
 import { Decisions } from './Decisions'
 import { Verification } from './Verification'
@@ -85,6 +88,7 @@ function Record({
   }, [viewId, recordRef])
   const label = link.project + ' · ' + link.number
   const source = detail && { viewId, label, detail }
+  const { now, waiting } = actionGroups(detail?.reading.nextActions ?? [], link.archived)
   return (
     <div className="recap-record">
       <div className="recap-controls">
@@ -111,7 +115,18 @@ function Record({
               <Source {...source} line={source.detail.reading.assessment.line} />
             </p>
           )}
-          {source.detail.reading.nextActions.map((a) => {
+          {link.archived && source.detail.outline.archiveReason && (
+            <p>{source.detail.outline.archiveReason}</p>
+          )}
+          {!link.archived &&
+            source.detail.diagnostics
+              .filter((issue) => issue.field === 'Next action')
+              .map((issue, index) => (
+                <p className="hold" key={index}>
+                  <FieldMessage issue={issue} /> <Source {...source} line={issue.line} />
+                </p>
+              ))}
+          {[...now, ...waiting].map((a) => {
             const required = dependencies(view.recordLinks ?? [], link, a.line)
             const unresolved = view.unresolvedTargets?.find(
               (row) => row.recordRef === recordRef && row.line === a.line,
@@ -192,12 +207,15 @@ export function Recap({
   const level = reply ? (choice ?? preference()) : (direct ?? 'closed')
   const [mode, setMode] = useState<'group' | 'single' | 'pair'>('group')
   const [limit, extend] = useState(6)
-  const [left, selectLeft] = useState('')
-  const [right, selectRight] = useState('')
+  const [[left, right], selectPair] = useState<[string?, string?]>(() => [
+    records[0]?.selection,
+    records[1]?.selection,
+  ])
   if (!records.length) return null
-  const first = records.find((r) => r.selection === left) ?? records[0]
-  const second =
-    records.find((r) => r.selection === right && r !== first) ?? records.find((r) => r !== first)
+  const savedRight = records.find((r) => r.selection === right)
+  const first =
+    records.find((r) => r.selection === left) ?? records.find((r) => r !== savedRight) ?? records[0]
+  const second = savedRight && savedRight !== first ? savedRight : records.find((r) => r !== first)
   const card = (link: Linked) => (
     <Record
       key={view.viewId + link.recordRef}
@@ -214,11 +232,9 @@ export function Recap({
         value={detail.selection}
         onChange={(event) => {
           const value = event.target.value
-          if (side === 'right') selectRight(value)
-          else {
-            if (second?.selection === value) selectRight(first.selection)
-            selectLeft(value)
-          }
+          if (side === 'right') selectPair([first.selection, value])
+          else
+            selectPair([value, second?.selection === value ? first.selection : second?.selection])
         }}
       >
         {records
@@ -232,7 +248,7 @@ export function Recap({
       {card(detail)}
     </div>
   )
-  return (
+  const recap = (
     <aside className="recap" aria-label={t('recap.title')}>
       <div className="recap-controls">
         <span aria-hidden className="icon i-lucide-book-marked" />
@@ -288,4 +304,5 @@ export function Recap({
       )}
     </aside>
   )
+  return <ComparisonScope key={view.viewId}>{recap}</ComparisonScope>
 }

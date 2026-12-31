@@ -250,6 +250,7 @@ export interface Reading {
   implementation: (ReadingText & { role?: string; ownership?: string })[]
   cases: VerificationCase[]
   builds: Build[]
+  previous?: { cases: VerificationCase[]; builds: Build[] }
   currentBuild?: string
 }
 
