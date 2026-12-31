@@ -140,6 +140,38 @@ test('shares one refresh after concurrent 401s and ignores a late rejection of t
   assert.deepEqual(f.calls(), Array(2).fill('auth token --hostname github.com --user alice'))
 })
 
+test('shares CLI recovery across desktop exchanges and ignores a late rejection', async (t) => {
+  const f = fixture(t)
+  f.install('first')
+  const client = await verifyCliAccount('alice')
+  const read = () =>
+    client.exchange!({
+      method: 'GET',
+      path: '/repos/acme/demo',
+      mutation: false,
+      signal: new AbortController().signal,
+      dispatch() {},
+    })
+  let release!: (response: Response) => void
+  const late = new Promise<Response>((resolve) => {
+    release = resolve
+  })
+  const sent: string[] = []
+  f.status = async (auth) => {
+    sent.push(auth.split(' ').at(-1)!)
+    if (sent.length === 1) return late
+    return new Response(null, { status: auth.endsWith('first') ? 401 : 200 })
+  }
+  f.install('second')
+  const first = read()
+  const responses = await Promise.all([read(), read()])
+  release(new Response(null, { status: 401 }))
+  assert.ok([await first, ...responses].every((response) => response.status === 401))
+  assert.equal((await read()).status, 200)
+  assert.deepEqual(sent, ['first', 'first', 'first', 'second'])
+  assert.deepEqual(f.calls(), Array(2).fill('auth token --hostname github.com --user alice'))
+})
+
 for (const scenario of ['unchanged', 'identity', 'scopes', 'unknown', 'second 401', '403']) {
   test('limits CLI recovery on ' + scenario, async (t) => {
     const f = fixture(t)

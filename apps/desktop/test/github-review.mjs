@@ -97,6 +97,8 @@ export async function prepareReview(context, withChecks = false) {
     }
     globalThis.fetch = async (url, init) => {
       const path = String(url)
+      // Signed job logs must reach the checks fixture without the PAT.
+      if (path.startsWith('https://example.blob.core.windows.net/')) return previous(url, init)
       const { query, variables } = init?.body ? JSON.parse(init.body) : {}
       if (!new Headers(init?.headers).get('authorization')?.endsWith(' github_pat_example'))
         throw new Error('Wrong account')
@@ -329,14 +331,35 @@ export function registerReview(fixture) {
       await button('Checks and logs').click()
       await page.locator('.ci-head code').filter({ hasText: 'aaaaaaa' }).waitFor()
       await page.waitForFunction(() => window.checkTimers.size === 1)
+      await button('Jobs and steps').click()
+      await button('View log').first().click()
+      const log = page.locator('.ci-log:visible')
+      const output = log.getByRole('region', { name: 'Step output' })
+      await output.waitFor()
       await button('Review changes').click()
       await page
         .locator('.rv-bar')
         .getByText(/aaaaaaaa/)
         .waitFor()
       assert.equal(await page.evaluate(() => window.checkTimers.size), 0)
+      await context.app.evaluate(() => {
+        globalThis.jobStatus = 502
+      })
       await button('Back to conversation').click()
       await page.waitForFunction(() => window.checkTimers.size === 1)
+      await log.getByText('This result is unavailable. Try again later.').waitFor()
+      assert.equal(await output.count(), 0)
+      await context.app.evaluate(() => {
+        globalThis.jobStatus = undefined
+      })
+      await log.getByRole('button', { name: 'Try again' }).click()
+      await output.waitFor()
+      assert.deepEqual(
+        await context.app.evaluate(() =>
+          globalThis.checks.filter((request) => ['download', 'leak'].includes(request)),
+        ),
+        ['download'],
+      )
       await context.app.evaluate(() => {
         globalThis.nextHead = true
         const pr = globalThis.reviewPR
