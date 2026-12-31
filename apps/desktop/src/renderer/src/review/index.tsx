@@ -5,7 +5,7 @@ import type { Account } from '../../../shared/accounts'
 import type { Discussion, ReviewData, ReviewFile } from '../../../shared/review'
 import { Conversation, ThreadLocation, UnavailableReplies, useLineLabel } from './Discussion'
 import { Diff, type FocusLine, type Layout } from './Diff'
-import { Confirmation, SubmitPanel, type Verdict } from './Submission'
+import { Confirmation, ConflictingEdit, SubmitPanel, type Verdict } from './Submission'
 import { short, useReview } from './useReview'
 import { ReviewFeedback } from './Feedback'
 import './review.css'
@@ -15,6 +15,7 @@ interface Props {
   account: Account
   onFocusChange: (full: boolean) => void
   observeHead: () => (sha: string) => void
+  onSubmitted: () => void
 }
 
 function Tree({
@@ -103,10 +104,10 @@ export function ReviewPanel(props: Props) {
   return <Review key={props.account.version + '/' + props.item.id} {...props} />
 }
 
-function Review({ item, account, onFocusChange, observeHead }: Props) {
+function Review({ item, account, onFocusChange, observeHead, onSubmitted }: Props) {
   const { t } = useTranslation()
   const label = useLineLabel()
-  const controller = useReview(item, account, observeHead)
+  const controller = useReview(item, account, observeHead, onSubmitted)
   const { data, edit, prepare, status, busy, preview, receipt, expired } = controller
   const disabled = busy || !!preview || expired
   const [full, setFull] = useState(false)
@@ -233,8 +234,9 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
         busy={busy}
         expired={expired}
         refresh={controller.refresh}
-        retrySave={() => edit({})}
+        retrySave={controller.retrySave}
       />
+      {data?.conflictingEdit && <ConflictingEdit local={data.conflictingEdit} />}
       {data && controller.previousPending !== undefined && (
         <div className="rv-note">
           {controller.previousPending === null
@@ -275,7 +277,8 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
           }
         />
       )}
-      {data && !data.write && <div className="rv-note">{t('prReview.readOnly')}</div>}
+      {data && !data.canComment && <div className="rv-note">{t('prReview.readOnly')}</div>}
+      {data?.canComment && !data.write && <div className="rv-note">{t('prReview.locked')}</div>}
       {data?.uncertain && (
         <div className="rv-note">
           {t('prReview.check')}
@@ -503,7 +506,8 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
                             const viewed = data.local.viewed.filter(
                               (mark) =>
                                 mark.path !== file.path &&
-                                data.files.some((entry) => entry.path === mark.path),
+                                (data.partial ||
+                                  data.files.some((entry) => entry.path === mark.path)),
                             )
                             if (event.target.checked)
                               viewed.push({ path: file.path, version: file.version })
