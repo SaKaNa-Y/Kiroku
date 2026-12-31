@@ -40,7 +40,10 @@ export function sameActivity(item: InboxThread, other: InboxThread) {
     item.lastReadAt === other.lastReadAt &&
     item.unread === other.unread &&
     item.subject?.kind === other.subject?.kind &&
-    item.subject?.id === other.subject?.id
+    item.subject?.id === other.subject?.id &&
+    item.ciDestination?.kind === other.ciDestination?.kind &&
+    item.ciDestination?.id === other.ciDestination?.id &&
+    item.ciDestination?.attempt === other.ciDestination?.attempt
   )
 }
 

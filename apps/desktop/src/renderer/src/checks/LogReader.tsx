@@ -121,6 +121,7 @@ export function LogReader({
         if (
           request.kind === 'retry' &&
           response.reason !== 'access' &&
+          response.reason !== 'expired' &&
           response.reason !== 'account'
         ) {
           setAccess(response.reason)
@@ -130,6 +131,7 @@ export function LogReader({
         if (
           request.kind === 'open' ||
           response.reason === 'access' ||
+          response.reason === 'expired' ||
           response.reason === 'account'
         ) {
           failed(request.view)

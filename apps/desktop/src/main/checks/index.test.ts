@@ -7,6 +7,7 @@ import { checksInput, type ChecksRequest } from '../../shared/checks'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 import { runChecks, verifiedRun, denyChecks } from './index'
 import { validPath } from './metadata'
+import { runInbox } from '../inbox'
 
 const repo = 'demo/transit'
 const sha = 'a'.repeat(40)
@@ -124,7 +125,10 @@ async function fixture() {
         return envelope({
           pullRequest: {
             number: 86,
+            baseRefOid: 'c'.repeat(40),
+            headRefOid: sha,
             commits: {
+              totalCount: 2,
               nodes: [{ commit: { oid: previous } }, { commit }],
               pageInfo: { hasPreviousPage: false },
             },
@@ -287,6 +291,333 @@ it('rejects an arbitrary revision, a changed job and an incomplete job listing',
   read.mockResolvedValueOnce({ ...job, run_attempt: 1 })
   expect(await call(open)).toMatchObject({ kind: 'error' })
   expect(stream).not.toHaveBeenCalled()
+})
+
+function commitPage(total: number, offset = 0) {
+  const commits = Array.from({ length: total }, (_, i) =>
+    i === 0 ? sha : i.toString(16).padStart(40, '0'),
+  )
+  const nodes = commits
+    .slice(offset, offset + 50)
+    .reverse()
+    .map((oid) => ({ commit: { oid } }))
+  return {
+    number: target.number,
+    headRefOid: sha,
+    baseRefOid: 'd'.repeat(40),
+    commits: {
+      nodes,
+      totalCount: total,
+      pageInfo: { hasPreviousPage: offset + 50 < total, startCursor: 'cursor-' + (offset + 50) },
+    },
+  }
+}
+
+const history = { kind: 'history', reader } as const
+const more = { ...history, earlier: true }
+
+it.each([50, 51, 100, 101, 251])('pages through %i commits only on request', async (total) => {
+  const { list, call, graphql, envelope, read, stream, write } = await fixture()
+  await list()
+  graphql.mockClear()
+  for (let offset = 0; offset < total; offset += 50) {
+    graphql.mockResolvedValueOnce(envelope({ pullRequest: commitPage(total, offset) }))
+    const result = await call(offset ? more : history)
+    expect(graphql).toHaveBeenCalledTimes(offset / 50 + 1)
+    expect(graphql).toHaveBeenLastCalledWith(
+      expect.stringContaining('commits(last: 50, before: $before)'),
+      expect.objectContaining({ before: offset ? 'cursor-' + offset : null }),
+    )
+    expect(result).toMatchObject({
+      kind: 'history',
+      total,
+      earlier: offset + 50 < total,
+      partial: false,
+    })
+    if (result.kind !== 'history') throw new Error('Expected history')
+    expect(result.commits).toHaveLength(Math.min(total, offset + 50))
+    expect(result.commits[0]).toBe(sha)
+    expect(result.commits.at(-1)).toBe((result.commits.length - 1).toString(16).padStart(40, '0'))
+    expect(result).not.toHaveProperty('cursor')
+  }
+  expect(await call(more)).toMatchObject({ kind: 'error' })
+  expect(read).not.toHaveBeenCalled()
+  expect(stream).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps an interrupted page retryable and never certifies a duplicated, missing or looping page', async () => {
+  const { list, call, graphql, envelope } = await fixture()
+  await list()
+  const page = commitPage(151)
+  page.commits.nodes[0] = page.commits.nodes[1]
+  page.commits.nodes[2].commit.oid = ''
+  graphql.mockResolvedValueOnce(envelope({ pullRequest: page }))
+  expect(await call(history)).toMatchObject({
+    commits: expect.objectContaining({ length: 48 }),
+    partial: true,
+    earlier: true,
+  })
+  graphql.mockRejectedValueOnce(new GitHubFailure(502))
+  expect(await call(more)).toMatchObject({ kind: 'error', reason: 'unavailable' })
+  const second = commitPage(151, 50)
+  second.commits.pageInfo.startCursor = page.commits.pageInfo.startCursor
+  graphql.mockResolvedValueOnce(envelope({ pullRequest: second }))
+  expect(await call(more)).toMatchObject({
+    commits: expect.objectContaining({ length: 98 }),
+    partial: true,
+    earlier: false,
+  })
+  expect(graphql.mock.calls.slice(-2).map(([, args]) => args.before)).toEqual([
+    'cursor-50',
+    'cursor-50',
+  ])
+  expect(await call(more)).toMatchObject({ kind: 'error' })
+  const duplicate = commitPage(50)
+  duplicate.commits.nodes[0] = duplicate.commits.nodes[1]
+  graphql.mockResolvedValueOnce(envelope({ pullRequest: duplicate }))
+  expect(await call(history)).toMatchObject({
+    commits: expect.objectContaining({ length: 49 }),
+    partial: true,
+    earlier: false,
+  })
+})
+
+it.each(['baseRefOid', 'headRefOid'] as const)(
+  'preserves the selected log across a change to %s without joining pages',
+  async (field) => {
+    const { list, jobs, call, graphql, envelope, stream } = await fixture()
+    await list()
+    await jobs()
+    await call(open)
+    await call({ kind: 'advance', reader, view })
+    const first = commitPage(51)
+    const second = commitPage(51, 50)
+    second[field] = 'e'.repeat(40)
+    graphql
+      .mockResolvedValueOnce(envelope({ pullRequest: first }))
+      .mockResolvedValueOnce(envelope({ pullRequest: second }))
+    const loaded = await call(history)
+    expect(await call(more)).toEqual({ ...loaded, changed: true, partial: true, earlier: false })
+    expect(
+      await call({ kind: 'revision', reader, sha: second.commits.nodes[0].commit.oid }),
+    ).toMatchObject({ kind: 'error' })
+    expect(await call({ kind: 'rows', view, reader, start: 2, count: 1 })).toMatchObject({
+      rows: [{ number: 2, text: '##[error]input differs' }],
+    })
+    expect(stream).toHaveBeenCalledTimes(1)
+    graphql.mockResolvedValueOnce(envelope({ pullRequest: first }))
+    expect(await call(history)).toEqual(loaded)
+  },
+)
+
+it('drops a late commit page after account retirement', async () => {
+  const { list, call, graphql, envelope, owner } = await fixture()
+  await list()
+  graphql.mockImplementationOnce(async () => {
+    owner.abort()
+    return envelope({ pullRequest: commitPage(51) })
+  })
+  expect(await call(history)).toEqual({ kind: 'error', reason: 'account' })
+})
+
+it('lists independent workflow runs on the selected SHA and keeps attempts outside the rollup accessible', async () => {
+  const { list, call, read, stream, write } = await fixture()
+  await list()
+  const lookup = { kind: 'runs', reader, sha: previous } as const
+  expect(await call(lookup)).toMatchObject({ kind: 'error' })
+  await call(history)
+  const other = {
+    id: 39,
+    name: 'CI',
+    repository: { full_name: repo },
+    run_attempt: 3,
+    head_sha: previous,
+    run_number: 7,
+  }
+  read.mockResolvedValueOnce({
+    total_count: 5,
+    workflow_runs: [
+      other,
+      { ...other, id: 40 },
+      { ...other, name: 'Lint', id: 41 },
+      { ...other, id: 42, head_sha: sha },
+      { ...other, id: 43, repository: { full_name: 'other/transit' } },
+    ],
+  })
+  expect(await call(lookup)).toMatchObject({
+    runs: [{ id: 39 }, { id: 40 }, { id: 41 }],
+    partial: true,
+  })
+  expect(read).toHaveBeenCalledWith(
+    '/repos/demo/transit/actions/runs?head_sha=' + previous + '&per_page=100&page=1',
+  )
+  read
+    .mockResolvedValueOnce({ ...other, run_attempt: 1, conclusion: 'failure' })
+    .mockResolvedValueOnce({ total_count: 0, jobs: [] })
+  expect(await call({ ...run, kind: 'attempt', run: 39, attempt: 1 })).toMatchObject({
+    kind: 'attempt',
+    state: 'failed',
+    run: { id: 39, sha: previous },
+  })
+  expect(await call({ ...run, kind: 'attempt', run: 42 })).toMatchObject({ kind: 'error' })
+  expect(stream).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('preserves the confirmed result when an expired step log is gone', async () => {
+  const { list, jobs, session, stream, call } = await fixture()
+  await list()
+  await jobs()
+  stream.mockRejectedValueOnce(new GitHubFailure(410))
+  expect(await call(open)).toEqual({ kind: 'error', reason: 'expired' })
+  expect(verifiedRun(session, reader, 428, 2)?.jobs).toMatchObject([{ id: 902, state: 'failed' }])
+  expect(await call({ kind: 'rows', reader, view, start: 1, count: 1 })).toMatchObject({
+    kind: 'error',
+  })
+})
+
+async function noticeFixture(path: string) {
+  const f = await fixture()
+  const { session, read } = f
+  const url = 'https://api.github.com/repos/' + repo
+  const item = {
+    id: '410',
+    repository: { full_name: repo },
+    updated_at: '2026-01-01T10:00:00Z',
+    subject: { title: 'CI #94 · Attempt 3 passed', type: 'CheckSuite', url: url + path },
+    reason: 'ci_activity',
+    unread: true,
+  }
+  session.account.notifications = 'eligible'
+  await runInbox(session, { kind: 'permission', setting: 'read', enabled: true })
+  async function refresh() {
+    read.mockResolvedValueOnce([item]).mockResolvedValueOnce([])
+    const feed = await runInbox(session, { kind: 'refresh' })
+    const activity = feed.snapshot!.threads[0].activity!
+    return { kind: 'notification', reader, thread: item.id, activity } as const
+  }
+  const request = await refresh()
+  read.mockClear()
+  const metadata = {
+    id: 428,
+    name: 'CI',
+    repository: { full_name: repo },
+    url: url + '/actions/runs/428',
+    run_number: 94,
+    run_attempt: 3,
+    head_sha: sha,
+    check_suite_id: 82,
+  }
+  return { ...f, request, metadata, refresh, item }
+}
+
+it('resolves a standalone notification to its explicit attempt without granting a rerun', async () => {
+  const { call, request, read, metadata, session, stream, write, graphql, jobs } =
+    await noticeFixture('/actions/runs/428/attempts/2')
+  expect(await call({ ...request, activity: randomUUID() })).toMatchObject({ kind: 'error' })
+  expect(read).not.toHaveBeenCalled()
+  read.mockResolvedValueOnce(metadata)
+  expect(await call(request)).toMatchObject({
+    kind: 'notification',
+    attempt: 2,
+    pull: undefined,
+    runs: [{ id: 428, sha, attempt: 3 }],
+  })
+  expect(await jobs()).toMatchObject({
+    kind: 'attempt',
+    state: 'failed',
+    run: { id: 428, attempt: 2 },
+  })
+  expect(verifiedRun(session, reader, 428, 2, true)).toBeUndefined()
+  expect(await call(history)).toMatchObject({ kind: 'error' })
+  expect(graphql).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('rejects an unconfirmed attempt and a same-second notification replacement', async () => {
+  const { call, request, read, metadata, refresh, item, jobs, write, stream } = await noticeFixture(
+    '/actions/runs/428/attempts/2',
+  )
+  read.mockResolvedValueOnce(metadata)
+  await call(request)
+  read.mockResolvedValueOnce({ ...metadata, conclusion: 'success' })
+  expect(await jobs()).toMatchObject({ kind: 'error', reason: 'access' })
+  expect(await call(open)).toMatchObject({ kind: 'error' })
+  item.subject.url = item.subject.url.replace('/attempts/2', '/attempts/3')
+  const current = await refresh()
+  expect(current.activity).not.toBe(request.activity)
+  expect(await call(request)).toMatchObject({ kind: 'error' })
+  expect(write).not.toHaveBeenCalled()
+  expect(stream).not.toHaveBeenCalled()
+})
+
+it('offers ambiguous suite candidates separately and ignores a matching title, another suite and another repo', async () => {
+  const { call, request, read, metadata, stream, write } = await noticeFixture('/check-suites/82')
+  const other = { ...metadata, url: undefined, id: 493 }
+  read.mockResolvedValueOnce({
+    total_count: 4,
+    workflow_runs: [
+      metadata,
+      other,
+      { ...other, id: 494, check_suite_id: 27 },
+      { ...other, id: 495, repository: { full_name: 'private/other' } },
+    ],
+  })
+  const response = await call(request)
+  expect(response).toMatchObject({
+    kind: 'notification',
+    partial: true,
+    runs: [{ id: 428 }, { id: 493 }],
+  })
+  expect(response).not.toHaveProperty('attempt')
+  expect(read).toHaveBeenCalledExactlyOnceWith(
+    '/repos/demo/transit/actions/runs?check_suite_id=82&per_page=100&page=1',
+  )
+  expect(await call({ ...run, kind: 'attempt', run: 494 })).toMatchObject({ kind: 'error' })
+  expect(stream).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('offers only a verified repository destination for a missing or restricted run', async () => {
+  const { call, request, read, browser } = await noticeFixture('/actions/runs/428')
+  read
+    .mockRejectedValueOnce(new GitHubFailure(403))
+    .mockResolvedValueOnce({ full_name: 'another/repo' })
+  expect(await call(request)).toMatchObject({ kind: 'notification', runs: [], actionsPage: false })
+  expect(await call({ kind: 'actionsPage', reader })).toMatchObject({ kind: 'error' })
+  expect(browser).not.toHaveBeenCalled()
+  read.mockRejectedValueOnce(new GitHubFailure(404)).mockResolvedValueOnce({ full_name: repo })
+  expect(await call(request)).toMatchObject({ kind: 'notification', runs: [], actionsPage: true })
+  expect(await call({ kind: 'actionsPage', reader })).toMatchObject({ kind: 'done' })
+  expect(browser).toHaveBeenCalledExactlyOnceWith('https://github.com/demo/transit/actions')
+})
+
+it('retires an open notification log when Inbox read permission ends', async () => {
+  const { session, call, read, request, metadata, jobs } = await noticeFixture(
+    '/actions/runs/428/attempts/2',
+  )
+  read.mockResolvedValueOnce(metadata)
+  await call(request)
+  await jobs()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  const first = { kind: 'rows', reader, view, start: 1, count: 1 } as const
+  expect(await call(first)).toMatchObject({ rows: [{ text: 'reading' }] })
+  await runInbox(session, { kind: 'permission', setting: 'read', enabled: false })
+  expect(await call(first)).toEqual({ kind: 'error', reason: 'account' })
+  expect(await jobs()).toEqual({ kind: 'error', reason: 'account' })
+})
+
+it('drops notification metadata after a concurrent permission change', async () => {
+  const { session, call, read, request, metadata, jobs } = await noticeFixture('/actions/runs/428')
+  read.mockImplementationOnce(async () => {
+    await runInbox(session, { kind: 'permission', setting: 'read', enabled: false })
+    return metadata
+  })
+  expect(await call(request)).toMatchObject({ kind: 'error' })
+  expect(await jobs()).toMatchObject({ kind: 'error' })
 })
 
 it('withdraws a pass when the PR head changes before the commit list catches up', async () => {

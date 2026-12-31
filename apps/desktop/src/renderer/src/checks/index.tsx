@@ -5,11 +5,16 @@ import type {
   Attempt,
   CheckRow,
   ChecksOverview,
+  CommitHistory,
+  NotificationRuns,
+  RunList,
   Job,
   RunRef,
   Step,
   ChecksOutput,
 } from '../../../shared/checks'
+import type { InboxThread } from '../../../shared/inbox'
+import { Jobs, RunPicker } from './Runs'
 import { LogReader } from './LogReader'
 import { useCodeLines } from '../code/lines'
 import { useLabels } from './labels'
@@ -132,6 +137,36 @@ export function ChecksPanel(props: Props) {
   )
 }
 
+type Notice = { item: InboxThread; displayed: () => void }
+type ReaderProps =
+  | (Props & { notice?: never })
+  | {
+      account: Account
+      notice: Notice
+      evidenceVersion: number
+      suspended: boolean
+      item?: never
+      observeHead?: never
+      renderRun?: never
+    }
+
+export function NotificationChecks({ account, item, displayed }: Notice & { account: Account }) {
+  const { t } = useLabels()
+  return (
+    <section className="ci-panel ci-notification" aria-label={t('ciReader.heading')}>
+      <small>{item.repo}</small>
+      <h2>{item.title}</h2>
+      <Reader
+        key={account.version + '/' + item.activity}
+        account={account}
+        notice={{ item, displayed }}
+        evidenceVersion={0}
+        suspended={false}
+      />
+    </section>
+  )
+}
+
 function useVisibility() {
   const [online, setOnline] = useState(navigator.onLine)
   const [visible, setVisible] = useState(!document.hidden)
@@ -164,7 +199,7 @@ function useVisibility() {
   return { online, foreground, visible }
 }
 
-function Reader(props: Props) {
+function Reader(props: ReaderProps) {
   const { online, foreground, visible } = useVisibility()
   const { t } = useLabels()
   if (!online || props.account.status === 'offline')
@@ -180,6 +215,7 @@ function Reader(props: Props) {
 
 function ConnectedReader({
   item,
+  notice,
   account,
   renderRun,
   suspended,
@@ -187,7 +223,7 @@ function ConnectedReader({
   observeHead,
   foreground,
   visible,
-}: Props & { foreground: boolean; visible: boolean }) {
+}: ReaderProps & { foreground: boolean; visible: boolean }) {
   const { t, errors, status } = useLabels()
   const [reader] = useState(() => crypto.randomUUID())
   const [layout, setLayout] = useState<'summary' | 'all' | 'split'>('summary')
@@ -197,12 +233,26 @@ function ConnectedReader({
   const [limited, setLimited] = useState(false)
   const [denied, setDenied] = useState(false)
   const [loaded, setHead] = useState<{ ticket: number; data: ChecksOverview }>()
-  const expected = item.pull?.head
+  const [origin, setOrigin] = useState<NotificationRuns>()
+  const [originPending, setOriginPending] = useState(false)
+  const [originError, setOriginError] = useState<Issue>()
+  const [atOrigin, setAtOrigin] = useState(!!notice)
+  const [returnCount, returned] = useState(0)
+  const expected = item?.pull?.head
   const head =
-    loaded?.ticket === evidenceVersion && loaded.data.sha === expected ? loaded.data : undefined
+    loaded?.ticket === evidenceVersion && (!item || loaded.data.sha === expected)
+      ? loaded.data
+      : undefined
   const target = evidenceVersion + '/' + expected
   const [older, setOlder] = useState<ChecksOverview>()
-  const [history, setHistory] = useState<{ commits: string[]; partial: boolean }>()
+  const [revision, setRevision] = useState<string>()
+  const [revisionError, setRevisionError] = useState<Issue>()
+  const [history, setHistory] = useState<CommitHistory>()
+  const [paging, setPaging] = useState(false)
+  const [historyError, setHistoryError] = useState<Issue>()
+  const [runs, setRuns] = useState<RunList>()
+  const [runsError, setRunsError] = useState<Issue>()
+  const [runsRetry, retryRuns] = useState(0)
   const [pending, setPending] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [attempts, setAttempts] = useState<Record<string, Attempt>>({})
@@ -219,7 +269,11 @@ function ConnectedReader({
   const last = useRef(0)
   const busy = useRef(false)
   const version = account.version
-  const { id, number, repo } = item
+  const number = item?.number ?? origin?.pull
+  const repo = item ? item.repo : notice.item.repo
+  const id = item?.id
+  const thread = notice?.item.id
+  const activity = notice?.item.activity
   const call = useCallback<Call>(
     async (request) => {
       const result = await invoke(version, { ...request, reader })
@@ -228,8 +282,11 @@ function ConnectedReader({
         if (result.reason === 'account') setDenied(true)
         // A denied log invalidates all copies of this step, even if the
         // requesting tab has since been hidden or selected again.
-        if (request.kind === 'verify' && result.reason === 'access') {
-          setIssue('access')
+        if (
+          request.kind === 'verify' &&
+          (result.reason === 'access' || result.reason === 'expired')
+        ) {
+          setIssue(result.reason)
           setTabs((list) => list.filter((tab) => tab.view !== request.view))
         }
         if (result.revokedJob) {
@@ -252,17 +309,36 @@ function ConnectedReader({
     [reader, version],
   )
 
+  const loadOrigin = useCallback(async () => {
+    if (!thread || !activity) return
+    setOriginError(undefined)
+    setOriginPending(true)
+    const result = await call({ kind: 'notification', thread, activity })
+    setOriginPending(false)
+    if (result.kind === 'notification') {
+      setOrigin(result)
+      setLimited(false)
+    }
+    if (result.kind === 'error') setOriginError(result.reason)
+  }, [thread, activity, call])
+
+  useEffect(() => {
+    if (!thread || !activity || suspended || denied) return
+    const timer = window.setTimeout(() => void loadOrigin(), 0)
+    return () => window.clearTimeout(timer)
+  }, [thread, activity, suspended, denied, loadOrigin])
+
   const refresh = useCallback(async () => {
-    if (busy.current) return
+    if (busy.current || !number) return
     busy.current = true
     started.current = target
-    const observed = observeHead(id, evidenceVersion)
+    const observed = id ? observeHead?.(id, evidenceVersion) : undefined
     setPending(true)
     const data = await call({ kind: 'overview', repo, number })
     if (data.kind === 'overview') {
       setHead({ ticket: evidenceVersion, data })
-      started.current = evidenceVersion + '/' + data.sha
-      observed(data)
+      started.current = id ? evidenceVersion + '/' + data.sha : target
+      observed?.(data)
       setLimited(false)
       setIssue(undefined)
     }
@@ -287,6 +363,7 @@ function ConnectedReader({
   useEffect(() => {
     if (
       suspended ||
+      !number ||
       started.current === target ||
       pending ||
       denied ||
@@ -297,7 +374,7 @@ function ConnectedReader({
       return
     const first = window.setTimeout(() => void refresh(), 0)
     return () => window.clearTimeout(first)
-  }, [denied, limited, refresh, account.status, suspended, target, pending])
+  }, [denied, limited, refresh, account.status, suspended, target, pending, number])
 
   useEffect(() => {
     if (
@@ -334,14 +411,18 @@ function ConnectedReader({
 
   async function loadRevision(sha: string) {
     const order = ++last.current
+    setAtOrigin(false)
+    setRevisionError(undefined)
+    setRevision(sha && sha !== head?.sha ? sha : undefined)
     if (!sha || sha === head?.sha) {
       setOlder(undefined)
       return
     }
+    setOlder(undefined)
     const response = await call({ kind: 'revision', sha })
     if (order !== last.current) return
     if (response.kind === 'overview') setOlder(response)
-    else if (response.kind === 'error') setIssue(response.reason)
+    else if (response.kind === 'error') setRevisionError(response.reason)
   }
 
   const loadAttempt = useCallback(
@@ -371,15 +452,52 @@ function ConnectedReader({
     [call],
   )
 
-  const result = older ?? head
+  const result = atOrigin ? undefined : revision ? older : head
+  const runSha = compare === 'history' && !atOrigin ? (revision ?? head?.sha) : undefined
+  useEffect(() => {
+    if (!runSha || denied) return
+    let current = true
+    const timer = window.setTimeout(async () => {
+      setRuns(undefined)
+      setRunsError(undefined)
+      const data = await call({ kind: 'runs', sha: runSha })
+      if (!current) return
+      if (data.kind === 'runs') setRuns(data)
+      if (data.kind === 'error') setRunsError(data.reason)
+    }, 0)
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+    }
+  }, [call, runSha, denied, runsRetry])
+
   const checks = result?.checks ?? []
   const focus = tabs.find((tab) => tab.view === active) ?? tabs[0]
-  const latest = focus && head?.checks.find((check) => check.run?.id === focus.run.id)?.run
+  const latest =
+    focus &&
+    [
+      head?.checks.find((check) => check.run?.id === focus.run.id)?.run,
+      origin?.runs.find((run) => run.id === focus.run.id),
+      runs?.runs.find((run) => run.id === focus.run.id),
+    ]
+      .filter((run): run is RunRef => !!run && run.sha === focus.run.sha)
+      .sort((a, b) => b.attempt - a.attempt)[0]
+  const originalRun = origin?.attempt && origin.runs.length === 1 ? origin.runs[0] : undefined
+  const originalView = useRef<string>(undefined)
+  useEffect(() => {
+    if (
+      focus &&
+      originalRun &&
+      focus.run.id === originalRun.id &&
+      focus.run.attempt === origin?.attempt
+    )
+      originalView.current = focus.view
+  }, [focus, originalRun, origin?.attempt])
 
   // Refresh only expanded runs which may have changed. A new attempt
   // adds a destination but never selects it or downloads its output.
   const refreshExpanded = useEffectEvent(async (signal: AbortSignal) => {
-    if (!head || older) return
+    if (!head || revision || atOrigin) return
     const runs = new Map<number, RunRef>()
     for (const check of head.checks) {
       if (!check.run || !selected.includes(check.id)) continue
@@ -442,12 +560,36 @@ function ConnectedReader({
     await loadAttempt(run, attempt)
   }
 
-  async function showHistory() {
-    setCompare('history')
-    const response = await call({ kind: 'history' })
-    if (response.kind === 'history') setHistory(response)
-    if (response.kind === 'error') setIssue(response.reason)
+  async function loadHistory(earlier = false) {
+    if (paging) return
+    setPaging(true)
+    setHistoryError(undefined)
+    const response = await call({ kind: 'history', earlier })
+    setPaging(false)
+    if (response.kind === 'history') {
+      setLimited(false)
+      setHistory(response)
+      if (response.changed || response.head !== head?.sha) void refresh()
+    }
+    if (response.kind === 'error') setHistoryError(response.reason)
   }
+
+  function showHistory() {
+    setCompare('history')
+    if (!history && number) void loadHistory()
+  }
+  function returnToNotice() {
+    last.current++
+    setAtOrigin(true)
+    setOlder(undefined)
+    setRevision(undefined)
+    setRevisionError(undefined)
+    returned((value) => value + 1)
+    setCompare('changes')
+    if (originalView.current && tabs.some((tab) => tab.view === originalView.current))
+      setActive(originalView.current)
+  }
+  const changed = history && (history.changed || (!!head && history.head !== head.sha))
 
   if (denied) return <p role="alert">{errors.account}</p>
   const matches = checks.filter((row) =>
@@ -465,79 +607,154 @@ function ConnectedReader({
 
   return (
     <div className="ci-content">
-      <div className="ci-tools ci-head">
-        <strong>{t('ciReader.current')}</strong>
-        <code title={head?.sha}>{head?.sha.slice(0, 7)}</code>
-        <span data-state={head?.state}>{status[head?.state ?? 'unknown']}</span>
-        <button onClick={() => void refresh()} disabled={pending}>
-          <span className="icon i-lucide-refresh-cw" aria-hidden />
-          {pending ? t('ciReader.checking') : t('ciReader.refresh')}
-        </button>
-      </div>
+      {notice && (
+        <div className="ci-tools">
+          <button aria-pressed={atOrigin} onClick={returnToNotice}>
+            {t('ciReader.original')}
+          </button>
+          {origin?.actionsPage && (
+            <button onClick={() => void call({ kind: 'actionsPage' })}>
+              {t('ciReader.actionsPage')}{' '}
+              <span className="icon i-lucide-arrow-up-right" aria-hidden />
+            </button>
+          )}
+          {originPending && <span role="status">{t('ciReader.checking')}</span>}
+          {originError && <span role="alert">{errors[originError]}</span>}
+          {origin && !origin.runs.length && <span>{t('ciReader.noRun')}</span>}
+          {(originError || (origin && !origin.runs.length)) && (
+            <button disabled={originPending} onClick={() => void loadOrigin()}>
+              {t('triage.retry')}
+            </button>
+          )}
+        </div>
+      )}
+      {number && (
+        <div className="ci-tools ci-head">
+          {notice && <span>#{number}</span>}
+          <strong>{t('ciReader.current')}</strong>
+          <code title={head?.sha}>{head?.sha.slice(0, 7)}</code>
+          <span data-state={head?.state}>{status[head?.state ?? 'unknown']}</span>
+          <button onClick={() => void refresh()} disabled={pending}>
+            <span className="icon i-lucide-refresh-cw" aria-hidden />
+            {pending ? t('ciReader.checking') : t('ciReader.refresh')}
+          </button>
+          {atOrigin && (
+            <button onClick={() => void loadRevision('')}>{t('ciReader.showCurrent')}</button>
+          )}
+        </div>
+      )}
       {(limited || issue) && (
         <p role="alert">{limited ? errors.limited : issue && errors[issue]}</p>
       )}
-      <div className="ci-tools ci-layout">
-        <button
-          aria-pressed={layout === 'summary'}
-          onClick={() => {
-            setLayout('summary')
-            setShowPassed(false)
-          }}
-        >
-          {t('ciReader.summary')}
-        </button>
-        <button aria-pressed={layout === 'all'} onClick={() => setLayout('all')}>
-          {t('ciReader.all')}
-        </button>
-        <button aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
-          {t('ciReader.split')}
-        </button>
-        <input
-          type="search"
-          spellCheck={false}
-          autoComplete="off"
-          value={filter}
-          aria-label={t('ciReader.filter')}
-          placeholder={t('ciReader.filter')}
-          onChange={(event) => setFilter(event.target.value)}
-        />
-      </div>
+      {!atOrigin && (
+        <div className="ci-tools ci-layout">
+          <button
+            aria-pressed={layout === 'summary'}
+            onClick={() => {
+              setLayout('summary')
+              setShowPassed(false)
+            }}
+          >
+            {t('ciReader.summary')}
+          </button>
+          <button aria-pressed={layout === 'all'} onClick={() => setLayout('all')}>
+            {t('ciReader.all')}
+          </button>
+          <button aria-pressed={layout === 'split'} onClick={() => setLayout('split')}>
+            {t('ciReader.split')}
+          </button>
+          <input
+            type="search"
+            spellCheck={false}
+            autoComplete="off"
+            value={filter}
+            aria-label={t('ciReader.filter')}
+            placeholder={t('ciReader.filter')}
+            onChange={(event) => setFilter(event.target.value)}
+          />
+        </div>
+      )}
       <div className="ci-tools">
         <button aria-pressed={compare === 'changes'} onClick={() => setCompare('changes')}>
           {t('ciReader.changes')}
         </button>
-        <button aria-pressed={compare === 'history'} onClick={() => void showHistory()}>
-          {t('ciReader.history')}
-        </button>
+        {number && (
+          <button aria-pressed={compare === 'history'} onClick={showHistory}>
+            {t('ciReader.history')}
+          </button>
+        )}
         <button aria-pressed={compare === 'sides'} onClick={() => setCompare('sides')}>
           {t('ciReader.sides')}
         </button>
       </div>
-      {compare === 'history' && history && (
+      {compare === 'history' && number && (
         <div className="ci-tools">
-          <select
-            aria-label={t('ciReader.revision')}
-            value={older?.sha ?? ''}
-            onChange={(event) => void loadRevision(event.target.value)}
-          >
-            <option value="">{t('ciReader.current')}</option>
-            {history.commits
-              .filter((sha) => sha !== head?.sha)
-              .map((sha) => (
-                <option key={sha} value={sha}>
-                  {sha.slice(0, 12)}
-                </option>
-              ))}
-          </select>
-          {history.partial && <small>{t('ciReader.partial')}</small>}
+          {history && (
+            <>
+              <select
+                aria-label={t('ciReader.revision')}
+                value={atOrigin ? 'original' : (revision ?? '')}
+                onChange={(event) =>
+                  event.target.value === 'original'
+                    ? returnToNotice()
+                    : void loadRevision(event.target.value)
+                }
+              >
+                {notice && <option value="original">{t('ciReader.original')}</option>}
+                <option value="">{t('ciReader.current')}</option>
+                {revision && !history.commits.includes(revision) && (
+                  <option value={revision}>{revision.slice(0, 12)}</option>
+                )}
+                {history.commits
+                  .filter((sha) => sha !== head?.sha || sha === revision)
+                  .map((sha) => (
+                    <option key={sha} value={sha}>
+                      {sha.slice(0, 12)}
+                    </option>
+                  ))}
+              </select>
+              <span role="status">
+                {history.total === undefined
+                  ? t('ciReader.loaded', { loaded: history.commits.length })
+                  : t('ciReader.loadedTotal', {
+                      loaded: history.commits.length,
+                      total: history.total,
+                    })}
+              </span>
+              {changed ? (
+                <span role="alert">{t('ciReader.changedComparison')}</span>
+              ) : (
+                history.partial && <span>{t('ciReader.incompleteHistory')}</span>
+              )}
+            </>
+          )}
+          {historyError && <span role="alert">{errors[historyError]}</span>}
+          {paging && <small role="status">{t('ciReader.checking')}</small>}
+          {!changed && history?.earlier && (
+            <button disabled={paging} onClick={() => void loadHistory(true)}>
+              {historyError ? t('triage.retry') : t('ciReader.earlierCommits')}
+            </button>
+          )}
+          {(changed || history?.partial || (historyError && !history)) && (
+            <button disabled={paging} onClick={() => void loadHistory()}>
+              {t('ciReader.refreshHistory')}
+            </button>
+          )}
         </div>
       )}
-      {older && (
+      {revision && (
         <div className="ci-tools">
           <strong>{t('ciReader.revision')}</strong>
-          <code title={older.sha}>{older.sha.slice(0, 7)}</code>
+          <code title={revision}>{revision.slice(0, 7)}</code>
           <button onClick={() => void loadRevision('')}>{t('ciReader.current')}</button>
+          {revisionError ? (
+            <>
+              <span role="alert">{errors[revisionError]}</span>
+              <button onClick={() => void loadRevision(revision)}>{t('triage.retry')}</button>
+            </>
+          ) : (
+            !older && <small role="status">{t('ciReader.checking')}</small>
+          )}
         </div>
       )}
       {result?.partial && <p>{t('ciReader.partial')}</p>}
@@ -554,6 +771,40 @@ function ConnectedReader({
         data-split={layout === 'split' && tabs.length > 0 && compare !== 'sides'}
       >
         <div className="ci-checks">
+          {atOrigin && origin && !!origin.runs.length && (
+            <RunPicker
+              key={'origin/' + returnCount}
+              runs={origin.runs}
+              partial={origin.partial}
+              displayed={notice?.displayed}
+              original={origin.attempt}
+              open={open}
+              attempts={attempts}
+              load={loadAttempt}
+              call={call}
+            />
+          )}
+          {runSha &&
+            (runs?.sha === runSha ? (
+              <RunPicker
+                key={runSha}
+                runs={runs.runs}
+                partial={runs.partial}
+                open={open}
+                attempts={attempts}
+                load={loadAttempt}
+                call={call}
+              />
+            ) : runsError ? (
+              <div className="ci-tools">
+                <span role="alert">
+                  {t('ciReader.runs')} · {errors[runsError]}
+                </span>
+                <button onClick={() => retryRuns((value) => value + 1)}>{t('triage.retry')}</button>
+              </div>
+            ) : (
+              <span role="status">{t('ciReader.checking')}</span>
+            ))}
           {!displayed.length && !!result && (
             <p>
               {filter
@@ -796,53 +1047,6 @@ function ConnectedReader({
           </div>
         </div>
       </div>
-    </div>
-  )
-}
-
-function Jobs({
-  result,
-  initial,
-  open,
-}: {
-  result: Attempt
-  initial?: number
-  open: (run: RunRef, job: Job, step: Step) => void
-}) {
-  const { t, status } = useLabels()
-  const [id, select] = useState<number>()
-  const job = result.jobs.find((job) => job.id === (id ?? initial))
-  if (!result.jobs.length) return <p>{t('ciReader.noSteps')}</p>
-  return (
-    <div className="ci-jobs">
-      <select
-        aria-label={t('ciReader.job')}
-        value={job?.id ?? ''}
-        onChange={(event) => select(Number(event.target.value))}
-      >
-        {!job && (
-          <option disabled value="">
-            {t('ciReader.chooseJob')}
-          </option>
-        )}
-        {result.jobs.map((item) => (
-          <option key={item.id} value={item.id}>
-            {jobLabel(item)} · {status[item.state]}
-          </option>
-        ))}
-      </select>
-      {job && !job.steps.length && <small>{t('ciReader.noSteps')}</small>}
-      {job?.steps.map((step) => (
-        <div className="ci-tools" key={step.number}>
-          <span>
-            {step.number}. {step.name}
-          </span>
-          <span data-state={step.state}>{status[step.state]}</span>
-          {step.completed && (
-            <button onClick={() => open(result.run, job, step)}>{t('ciReader.log')}</button>
-          )}
-        </div>
-      ))}
     </div>
   )
 }

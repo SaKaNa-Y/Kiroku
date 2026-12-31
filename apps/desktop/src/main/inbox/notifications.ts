@@ -53,6 +53,23 @@ export function parseThread(input: unknown, done: boolean): InboxThread | undefi
     )
       thread.subject = { kind: resource[1], id }
   }
+  // Navigation can use an explicit attempt. A rule has its own evidence
+  // requirements and cannot act on a new kind of URL by implication.
+  if (thread.kind === 'CheckSuite' || reason === 'ci_activity') {
+    const run = relative && /^actions\/runs\/([1-9]\d*)(?:\/attempts\/([1-9]\d*))?$/.exec(relative)
+    if (
+      run &&
+      Number.isSafeInteger(Number(run[1])) &&
+      (!run[2] || Number.isSafeInteger(Number(run[2])))
+    )
+      thread.ciDestination = {
+        kind: 'actions/runs',
+        id: Number(run[1]),
+        attempt: run[2] ? Number(run[2]) : undefined,
+      }
+    if (resource && resource[1] === 'check-suites' && Number.isSafeInteger(Number(resource[2])))
+      thread.ciDestination = { kind: 'check-suites', id: Number(resource[2]) }
+  }
   const match = relative && /^(issues|pulls)\/([1-9]\d*)$/.exec(relative)
   if (
     match &&

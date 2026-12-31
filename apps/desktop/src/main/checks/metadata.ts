@@ -4,6 +4,7 @@ import type {
   CheckRow,
   ChecksOverview,
   CheckState,
+  CommitHistory,
   Job,
   RunRef,
   Step,
@@ -12,7 +13,7 @@ import { AccessDenied, checkAccess } from '../work-access'
 import { GitHubFailure, type GitHubSession } from '../github-session'
 
 type Fields = Record<string, unknown>
-export type Target = { repo: string; number: number }
+export type Target = { repo: string; number?: number }
 
 function fields(value: unknown): Fields {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Fields) : {}
@@ -258,11 +259,13 @@ const revisionQuery = `query RevisionChecks($owner: String!, $repo: String!, $sh
     nameWithOwner object(oid: $sha) { ... on Commit { ${commitFields} } }
   }
 }`
-const historyQuery = `query CheckHistory($owner: String!, $repo: String!, $number: Int!) {
+const historyQuery = `query CheckHistory($owner: String!, $repo: String!, $number: Int!, $before: String) {
   viewer { databaseId }
   repository(owner: $owner, name: $repo) {
     nameWithOwner pullRequest(number: $number) {
-      number commits(last: 50) { nodes { commit { oid } } pageInfo { hasPreviousPage } }
+      number baseRefOid headRefOid commits(last: 50, before: $before) {
+        totalCount nodes { commit { oid } } pageInfo { hasPreviousPage startCursor }
+      }
     }
   }
 }`
@@ -281,7 +284,8 @@ async function query(session: GitHubSession, target: Target, document: string, v
   const data = fields(result.data)
   const repository = fields(data.repository)
   const errors = Array.isArray(result.errors) ? result.errors : []
-  checkAccess(result, target, session.account.id)
+  if (!target.number) throw new GitHubFailure(409)
+  checkAccess(result, { repo: target.repo, number: target.number }, session.account.id)
   if (!session.current() || fields(data.viewer).databaseId !== session.account.id)
     throw new GitHubFailure(401)
   if (!sameRepo(repository.nameWithOwner, target)) throw new GitHubFailure(403)
@@ -296,24 +300,70 @@ async function query(session: GitHubSession, target: Target, document: string, v
   return { repository, partial: errors.length > 0 }
 }
 
-export async function history(session: GitHubSession, target: Target) {
+export type HistoryState = {
+  base: string
+  cursor?: string
+  seen: Set<string>
+  data: CommitHistory
+}
+
+export async function history(
+  session: GitHubSession,
+  target: Target,
+  previous?: HistoryState,
+): Promise<HistoryState> {
   const { repository, partial } = await query(session, target, historyQuery, {
     number: target.number,
+    before: previous?.cursor ?? null,
   })
   const pr = fields(repository.pullRequest)
   const list = fields(pr.commits)
-  if (pr.number !== target.number || !Array.isArray(list.nodes)) throw new GitHubFailure(404)
-  const commits = list.nodes
-    .map((node) => fields(fields(node).commit).oid)
-    .filter(isCommit)
-    .reverse()
+  const { baseRefOid: base, headRefOid: head } = pr
+  if (pr.number !== target.number || !isCommit(base) || !isCommit(head))
+    throw new GitHubFailure(502)
+  if (previous && (previous.base !== base || previous.data.head !== head)) {
+    return {
+      ...previous,
+      cursor: undefined,
+      data: { ...previous.data, earlier: false, changed: true, partial: true },
+    }
+  }
+  if (!Array.isArray(list.nodes) || list.nodes.length > 50 || !list.nodes.length)
+    throw new GitHubFailure(502)
+  const info = fields(list.pageInfo)
+  const seen = new Set(previous?.seen)
+  const commits = new Set(previous?.data.commits)
+  const current = list.nodes.map((node) => fields(fields(node).commit).oid).reverse()
+  let incomplete = !!previous?.data.partial || partial || (!previous && current[0] !== head)
+  for (const sha of current) {
+    if (!isCommit(sha) || commits.has(sha)) incomplete = true
+    else commits.add(sha)
+  }
+  const cursor =
+    info.hasPreviousPage === true &&
+    typeof info.startCursor === 'string' &&
+    info.startCursor &&
+    !seen.has(info.startCursor)
+      ? info.startCursor
+      : undefined
+  if (cursor) seen.add(cursor)
+  // The count covers commits in this PR comparison only. It says nothing
+  // about how many checks, workflows or attempts GitHub still retains.
+  const total =
+    positive(list.totalCount) &&
+    list.totalCount >= commits.size &&
+    (!previous || previous.data.total === list.totalCount)
+      ? list.totalCount
+      : undefined
+  const earlier = !!cursor && (total === undefined || commits.size < total)
+  incomplete ||=
+    !total ||
+    (earlier ? list.nodes.length !== 50 : info.hasPreviousPage !== false || commits.size !== total)
   return {
-    kind: 'history' as const,
-    commits,
-    partial:
-      partial ||
-      commits.length !== list.nodes.length ||
-      fields(list.pageInfo).hasPreviousPage !== false,
+    base,
+    cursor: earlier ? cursor : undefined,
+    seen,
+    data: { kind: 'history', head, commits: [...commits], total, earlier, partial: incomplete },
   }
 }
 

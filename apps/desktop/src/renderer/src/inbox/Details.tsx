@@ -253,7 +253,11 @@ export function Details({
         </div>
       )}
       {visible && blocked && !manual && <p className="triage-hint">{t('triage.doneHint')}</p>}
-      {show && renderReader && opened.entry.item.target ? (
+      {show &&
+      renderReader &&
+      (opened.entry.item.target ||
+        opened.entry.item.kind === 'CheckSuite' ||
+        opened.entry.item.reason === 'ci_activity') ? (
         <div className="triage-conversation" key={entryKey(opened.entry)}>
           <details className="triage-commands">
             <summary>{t('triage.more')}</summary>

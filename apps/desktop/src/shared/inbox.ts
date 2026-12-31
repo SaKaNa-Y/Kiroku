@@ -200,6 +200,7 @@ export interface InboxThread {
   unsubscribed?: boolean
   detached?: boolean
   exception?: boolean
+  ciDestination?: { kind: 'check-suites' | 'actions/runs'; id: number; attempt?: number }
   subject?: { kind: 'check-suites' | 'actions/runs' | 'releases'; id: number }
   signals?: Signals
   ruleAction?: { id: string; matches: string[]; outcome: InboxOutcome }

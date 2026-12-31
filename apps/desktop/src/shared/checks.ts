@@ -15,7 +15,15 @@ export const checksInput = z.strictObject({
   request: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('preference'), memoryOnly: z.optional(z.boolean()) }),
     z.strictObject({ kind: z.literal('overview'), reader: id, repo, number: positive }),
-    z.strictObject({ kind: z.literal('history'), reader: id }),
+    z.strictObject({ kind: z.literal('history'), reader: id, earlier: z.optional(z.boolean()) }),
+    z.strictObject({ kind: z.literal('runs'), reader: id, sha }),
+    z.strictObject({
+      kind: z.literal('notification'),
+      reader: id,
+      thread: z.string().check(z.regex(/^[1-9]\d{0,29}$/)),
+      activity: id,
+    }),
+    z.strictObject({ kind: z.literal('actionsPage'), reader: id }),
     z.strictObject({ kind: z.literal('revision'), reader: id, sha }),
     z.strictObject({ kind: z.literal('attempt'), ...run }),
     z.strictObject({ kind: z.literal('browser'), ...run }),
@@ -60,6 +68,29 @@ export interface RunRef {
   attempt: number
   name: string
   sha: string
+}
+export interface CommitHistory {
+  kind: 'history'
+  head: string
+  commits: string[]
+  total?: number
+  earlier: boolean
+  partial: boolean
+  changed?: boolean
+}
+export interface RunList {
+  kind: 'runs'
+  sha: string
+  runs: RunRef[]
+  partial: boolean
+}
+export interface NotificationRuns {
+  kind: 'notification'
+  runs: RunRef[]
+  partial: boolean
+  pull?: number
+  attempt?: number
+  actionsPage: boolean
 }
 export interface Annotation {
   path: string
@@ -138,7 +169,9 @@ export type ChecksOutput =
   | Attempt
   | Progress
   | { kind: 'source'; path: string; sha: string; line: number; end: number; rows: LogRow[] }
-  | { kind: 'history'; commits: string[]; partial: boolean }
+  | CommitHistory
+  | RunList
+  | NotificationRuns
   | { kind: 'preference'; memoryOnly: boolean }
   | { kind: 'rows'; rows: LogRow[]; first: number }
   | { kind: 'find'; hits: number[]; next: number; partial: boolean }
@@ -146,5 +179,5 @@ export type ChecksOutput =
   | {
       kind: 'error'
       revokedJob?: number
-      reason: 'account' | 'limited' | 'unavailable' | 'access' | 'busy' | 'source'
+      reason: 'account' | 'limited' | 'unavailable' | 'access' | 'busy' | 'source' | 'expired'
     }

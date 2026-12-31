@@ -20,8 +20,11 @@ import {
   stepStream,
   verifiedStepPath,
   type Target,
+  type HistoryState,
 } from './metadata'
 import { Transfer } from './transfer'
+import { listRuns, notificationRuns } from './runs'
+import { notificationForChecks } from '../inbox'
 
 const pool = new LogPool()
 
@@ -56,6 +59,9 @@ class Reader {
   readonly target: Target
   readonly revisions = new Set<string>()
   currentOverview?: ChecksOverview
+  history?: HistoryState
+  paging = 0
+  notification?: { thread: string; activity: string; actionsPage: boolean }
   readonly snapshots = new Map<string, ChecksOverview>()
   readonly runs = new Map<number, RunRef>()
   readonly attempts = new Map<string, Attempt>()
@@ -71,16 +77,21 @@ class Reader {
     this.target = target
   }
 
+  authorized(session: GitHubSession) {
+    const origin = this.notification
+    return !origin || !!notificationForChecks(session, origin.thread, origin.activity)
+  }
+
   remember(data: ChecksOverview) {
     this.revisions.add(data.sha)
     this.snapshots.set(data.sha, data)
     if (this.snapshots.size > 8) this.snapshots.delete(this.snapshots.keys().next().value!)
-    for (const { run } of data.checks) {
-      if (!run) continue
-      const prior = this.runs.get(run.id)
-      if (!prior || (prior.sha === run.sha && run.attempt > prior.attempt))
-        this.runs.set(run.id, run)
-    }
+    for (const { run } of data.checks) if (run) this.rememberRun(run)
+  }
+
+  rememberRun(run: RunRef) {
+    const prior = this.runs.get(run.id)
+    if (!prior || (prior.sha === run.sha && run.attempt > prior.attempt)) this.runs.set(run.id, run)
   }
 
   run(id: number, attempt: number) {
@@ -288,7 +299,7 @@ export function verifiedRun(
     return
   const active = scope.readers.get(reader)
   const data = active?.attempts.get(runId + '/' + attempt)
-  if (!active || !data) return
+  if (!active || !data || active.notification || !active.target.number) return
   // Keep historical reads available, but revoke rerun eligibility as soon
   // as this reader observes a different head, a newer attempt or lost jobs.
   if (forRerun) {
@@ -306,7 +317,7 @@ export function verifiedRun(
       return
   }
   // The caller must check the latest GitHub state again before any write.
-  return { ...active.target, run: data.run, jobs: data.jobs }
+  return { repo: active.target.repo, number: active.target.number, run: data.run, jobs: data.jobs }
 }
 
 type OpenExternal = (url: string) => Promise<void>
@@ -320,8 +331,22 @@ async function dispatch(
 ): Promise<ChecksOutput> {
   const { target } = reader
   switch (request.kind) {
+    case 'notification': {
+      const item = notificationForChecks(session, request.thread, request.activity)
+      if (!item || item.repo !== target.repo || reader.notification?.activity !== request.activity)
+        throw new GitHubFailure(409)
+      const generation = ++reader.generation
+      const result = await notificationRuns(session, item)
+      if (reader.generation !== generation || !reader.authorized(session))
+        throw new GitHubFailure(409)
+      reader.notification.actionsPage = result.actionsPage
+      target.number = result.pull
+      for (const run of result.runs) reader.rememberRun(run)
+      return result
+    }
     case 'overview':
     case 'revision': {
+      if (!target.number) throw new GitHubFailure(409)
       const revision = request.kind === 'revision' ? request.sha : undefined
       if (revision && !reader.revisions.has(revision)) throw new GitHubFailure(409)
       const generation = revision ? undefined : ++reader.generation
@@ -332,9 +357,21 @@ async function dispatch(
       return data
     }
     case 'history': {
-      const data = await history(session, target)
-      for (const sha of data.commits) reader.revisions.add(sha)
-      return data
+      const previous = request.earlier ? reader.history : undefined
+      if (!target.number || (request.earlier && !previous?.cursor)) throw new GitHubFailure(409)
+      const page = ++reader.paging
+      const result = await history(session, target, previous)
+      if (page !== reader.paging) throw new GitHubFailure(409)
+      reader.history = result
+      for (const sha of result.data.commits) reader.revisions.add(sha)
+      if (result.data.changed) reader.currentOverview = undefined
+      return result.data
+    }
+    case 'runs': {
+      if (!reader.revisions.has(request.sha)) throw new GitHubFailure(409)
+      const { runs, partial } = await listRuns(session, target.repo, { sha: request.sha })
+      for (const run of runs) reader.rememberRun(run)
+      return { kind: 'runs', sha: request.sha, runs, partial }
     }
     case 'attempt': {
       const run = reader.run(request.run, request.attempt)
@@ -356,10 +393,13 @@ async function dispatch(
         if (reader.loading.get(key) === ticket) reader.loading.delete(key)
       }
     }
+    case 'actionsPage':
     case 'browser':
     case 'source': {
       let url: string | undefined
-      if (request.kind === 'browser') {
+      if (request.kind === 'actionsPage') {
+        if (reader.notification?.actionsPage) url = 'https://github.com/' + target.repo + '/actions'
+      } else if (request.kind === 'browser') {
         const run = reader.run(request.run, request.attempt)
         url =
           'https://github.com/' +
@@ -437,7 +477,7 @@ async function dispatch(
 }
 
 function accessChanged(error: unknown) {
-  return error instanceof GitHubFailure && [403, 404, 409].includes(error.status)
+  return error instanceof GitHubFailure && [403, 404, 409, 410].includes(error.status)
 }
 
 export async function runChecks(
@@ -475,11 +515,33 @@ export async function runChecks(
         scope.readers.set(id, reader)
       }
     }
+    if (request.kind === 'notification') {
+      const item = notificationForChecks(session, request.thread, request.activity)
+      if (!item || (reader && reader.notification?.activity !== request.activity)) return denied
+      if (!reader) {
+        if (scope.readers.size >= 8) return { kind: 'error', reason: 'busy' }
+        reader = new Reader({ repo: item.repo }, session.readOrder ?? 0)
+        reader.notification = {
+          thread: request.thread,
+          activity: request.activity,
+          actionsPage: false,
+        }
+        scope.readers.set(id, reader)
+      }
+    }
     if (!reader) return denied
+    if (!reader.authorized(session)) {
+      await scope.release(id)
+      return denied
+    }
     const result = await dispatch(scope, session, reader, request, openExternal)
-    return session.current() && !session.lifetime.aborted && scope.readers.get(id) === reader
-      ? result
-      : denied
+    if (!session.current() || session.lifetime.aborted || scope.readers.get(id) !== reader)
+      return denied
+    if (!reader.authorized(session)) {
+      await scope.release(id)
+      return denied
+    }
+    return result
   } catch (error) {
     if (!session.current() || session.lifetime.aborted) return denied
     if (error instanceof JobDenied) {
@@ -505,6 +567,11 @@ export async function runChecks(
       await scope.release(request.reader)
       return denied
     }
+    if (
+      (request.kind === 'open' || request.kind === 'retry' || request.kind === 'verify') &&
+      status === 410
+    )
+      return { kind: 'error', reason: 'expired' }
     if (request.kind === 'source' && status === 404) return { kind: 'error', reason: 'source' }
     if (
       (request.kind === 'retry' || request.kind === 'verify' || request.kind === 'attempt') &&

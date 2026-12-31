@@ -95,6 +95,22 @@ class Inbox {
     return denied === true || (item.number !== undefined && denied?.has(item.number))
   }
 
+  notification(session: GitHubSession, id: string, activity: string) {
+    const item = this.items.get(id)
+    if (
+      current(session) &&
+      session.account.version === this.version &&
+      session.account.id === this.accountId &&
+      this.local?.permissions.read &&
+      item?.activity === activity &&
+      !this.hidden(item) &&
+      !this.unavailable.has(id) &&
+      !item.target &&
+      (item.kind === 'CheckSuite' || item.reason === 'ci_activity')
+    )
+      return item
+  }
+
   constructor(
     private readonly version: string,
     private readonly accountId: number,
@@ -651,6 +667,9 @@ class Inbox {
       old.otherComment === incoming.otherComment &&
       old.subject?.kind === incoming.subject?.kind &&
       old.subject?.id === incoming.subject?.id &&
+      old.ciDestination?.kind === incoming.ciDestination?.kind &&
+      old.ciDestination?.id === incoming.ciDestination?.id &&
+      old.ciDestination?.attempt === incoming.ciDestination?.attempt &&
       old.updatedAt === incoming.updatedAt
     if (old && !old.detached && Date.parse(incoming.updatedAt) < Date.parse(old.updatedAt)) return
     // Done can change without advancing updated_at. A strictly newer activity
@@ -885,6 +904,10 @@ class Inbox {
 // Each lifetime belongs to one document and verified credential. Digests of
 // login names and account version strings do not identify a rotated CLI token.
 const clients = new WeakMap<AbortSignal, Inbox>()
+export function notificationForChecks(session: GitHubSession, id: string, activity: string) {
+  return clients.get(session.lifetime)?.notification(session, id, activity)
+}
+
 export function denyInbox(lifetime: AbortSignal, scope: WorkScope) {
   clients.get(lifetime)?.deny(scope)
 }

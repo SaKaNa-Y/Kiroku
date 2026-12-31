@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CollectionView } from '../../../shared/bridge'
 import { useGitHub } from '../GitHubProvider'
+import { NotificationChecks } from '../checks'
 import { useSettingsDialog } from '../GitHubSettings'
 import { InboxNavigation, type Mode } from './button'
 import { Inbox } from './index'
@@ -146,15 +147,18 @@ export function InboxScope({
                 initialSource={mode === 'rules' ? 'github' : undefined}
                 renderReader={
                   owner && !offline
-                    ? (item, displayed, unavailable) => (
-                        <Conversation
-                          account={owner}
-                          item={item}
-                          collection={collection}
-                          displayed={displayed}
-                          unavailable={unavailable}
-                        />
-                      )
+                    ? (item, displayed, unavailable) =>
+                        !item.target ? (
+                          <NotificationChecks account={owner} item={item} displayed={displayed} />
+                        ) : (
+                          <Conversation
+                            account={owner}
+                            item={item}
+                            collection={collection}
+                            displayed={displayed}
+                            unavailable={unavailable}
+                          />
+                        )
                     : undefined
                 }
               />
