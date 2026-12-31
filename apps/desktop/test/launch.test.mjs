@@ -19,6 +19,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { expect } from 'playwright/test'
 import { headed, launch as launchApp, openAndRecheck } from './launch.mjs'
 
 test('the built window runs offline in its own profile', { timeout: 90000 }, async (t) => {
@@ -1630,15 +1631,12 @@ test('opens each Home action at its own source line even with identical text', a
     const expand = row.locator('[aria-expanded]')
     if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click()
     await row.locator('.home-step').nth(step).click()
-    const target = page.locator('article [data-passage]')
-    await target.filter({ hasText: 'Capture the order' }).waitFor()
-    assert.equal(await target.getAttribute('data-line'), String(index + step + 1))
-    await page.waitForFunction(() => {
-      const article = document.querySelector('article')
-      const bounds = article.getBoundingClientRect()
-      const step = article.querySelector('[data-passage]').getBoundingClientRect()
-      return step.top >= bounds.top && step.bottom <= bounds.bottom
+    const line = index + step + 1
+    const target = page.locator(`article [data-passage][data-line="${line}"]`)
+    await expect(target.filter({ hasText: 'Capture the order', visible: true })).toBeInViewport({
+      ratio: 1,
     })
+    await expect(page.locator('article [data-passage]')).toHaveCount(1)
     assert.equal(await page.getByRole('button', { name: 'Close project matches' }).count(), 0)
   }
   await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click()
