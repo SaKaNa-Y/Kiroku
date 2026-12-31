@@ -1,9 +1,11 @@
 import { expect, it } from 'vitest'
 import type { Attempt, Job, Progress } from '../../../shared/checks'
 import {
-  compareJob,
+  compareJobs,
   focusLine,
   focusedRange,
+  initialJob,
+  jobLabel,
   nearby,
   needsRefresh,
   extendAt,
@@ -81,6 +83,10 @@ it('keeps a manual position on a later error and identifies the tail only at con
   expect(focusLine({ ...before, phase: 'complete', lines: 7 })).toBe(1)
 })
 
+function compareJob(before: Attempt, after: Attempt, job: Job) {
+  return compareJobs(before, after).find((item) => item.job.id === job.id)?.state
+}
+
 it('keeps job results apart from omitted, ambiguous and unknown cases', () => {
   expect(compareJob(previous, current, first)).toBe('passed')
   const lint = previous.jobs[1]
@@ -108,12 +114,66 @@ it('keeps job results apart from omitted, ambiguous and unknown cases', () => {
   expect(sameStep(tab, current.run, first, step)).toBe(false)
 })
 
+it('only reports omissions for a complete, unambiguous subset in either order', () => {
+  const lint = previous.jobs[1]
+  const build = { ...first, id: 214, name: 'Build' }
+  const before = { ...previous, jobs: [...previous.jobs, build] }
+  const test = current.jobs[0]
+  const rebuilt = { ...build, id: 224 }
+  for (const other of [
+    { ...rebuilt, name: 'Build 2' },
+    { ...rebuilt, labels: [] },
+    { ...rebuilt, labels: ['linux'] },
+    { ...test, id: 225 },
+  ]) {
+    for (const jobs of [
+      [test, other],
+      [other, test],
+    ]) {
+      expect(compareJob(before, { ...current, jobs }, lint)).toBe('unknown')
+    }
+  }
+  for (const jobs of [
+    [test, rebuilt],
+    [rebuilt, test],
+  ]) {
+    expect(compareJob(before, { ...current, jobs }, lint)).toBe('omitted')
+  }
+  const renamed = { ...lint, name: 'Lint 2', id: 226 }
+  expect(compareJob(previous, { ...current, jobs: [test, renamed] }, lint)).toBe('unknown')
+})
+
+it('requires an exact ID or an unambiguous job before showing its steps', () => {
+  const linux = { ...first, id: 223, labels: ['linux'] }
+  const duplicate = { ...first, id: 224 }
+  const variants = { ...current, jobs: [linux, ...current.jobs] }
+  expect(initialJob(variants, variants, first.name, 221)).toBe(221)
+  expect(initialJob(variants, variants, first.name)).toBeUndefined()
+  expect(initialJob(variants, variants, first.name, 999)).toBeUndefined()
+  expect(initialJob(current, current, first.name)).toBe(221)
+  expect(initialJob(current, current, 'Lint')).toBeUndefined()
+  expect(initialJob(variants, previous, first.name, first.id)).toBe(221)
+  expect(initialJob(previous, variants, first.name, 221)).toBe(first.id)
+  expect(initialJob(previous, variants, first.name, linux.id)).toBeUndefined()
+  expect(initialJob(current, previous, 'Lint', 212)).toBeUndefined()
+  expect(initialJob(current, undefined, first.name, first.id)).toBeUndefined()
+  const ambiguous = { ...variants, jobs: [...variants.jobs, duplicate] }
+  expect(initialJob(ambiguous, previous, first.name, first.id)).toBeUndefined()
+  expect(initialJob(previous, ambiguous, first.name, 221)).toBeUndefined()
+  expect(initialJob({ ...current, partial: true }, previous, first.name, first.id)).toBeUndefined()
+  expect(jobLabel(linux)).toBe('Test · linux · #223')
+  expect(jobLabel(duplicate)).toBe('Test · macos · #224')
+  expect(jobLabel({ ...first, labels: [] })).toBe('Test · #210')
+})
+
 it('starts an explicit reread at line one while retry keeps the last chosen position', () => {
   const complete = { ...progress, phase: 'complete' as const }
   expect(focusLine(complete, retryLine(true, 24, 15))).toBe(1)
   expect(focusLine({ ...complete, errors: [] }, retryLine(true, 24, 15))).toBe(1)
   expect(focusLine(complete, retryLine(false, 24, 15))).toBe(24)
   expect(focusLine(complete, retryLine(false, undefined, 15))).toBe(15)
+  expect(focusLine(complete, retryLine(false, undefined))).toBe(15)
+  expect(focusLine({ ...complete, errors: [] }, retryLine(false, undefined))).toBe(23)
 })
 
 it('pages inside an explicit group around the selected error and starts adjacent pages at the actual clipped edges', () => {

@@ -14,8 +14,10 @@ import { LogReader } from './LogReader'
 import { useCodeLines } from '../code/lines'
 import { useLabels } from './labels'
 import {
-  compareJob,
+  compareJobs,
+  initialJob,
   invoke,
+  jobLabel,
   needsRefresh,
   sameStep,
   type Call,
@@ -132,11 +134,13 @@ export function ChecksPanel(props: Props) {
 
 function useVisibility() {
   const [online, setOnline] = useState(navigator.onLine)
+  const [visible, setVisible] = useState(!document.hidden)
   const [foreground, setForeground] = useState(!document.hidden && document.hasFocus())
   useEffect(() => {
     let sleeping = false
     const update = () => {
       setOnline(navigator.onLine)
+      setVisible(!sleeping && !document.hidden)
       setForeground(!sleeping && !document.hidden && document.hasFocus())
     }
     window.addEventListener('focus', update)
@@ -157,15 +161,21 @@ function useVisibility() {
       window.removeEventListener('online', update)
     }
   }, [])
-  return { online, foreground }
+  return { online, foreground, visible }
 }
 
 function Reader(props: Props) {
-  const { online, foreground } = useVisibility()
+  const { online, foreground, visible } = useVisibility()
   const { t } = useLabels()
   if (!online || props.account.status === 'offline')
     return <p role="status">{t('ciReader.offline')}</p>
-  return <ConnectedReader {...props} foreground={foreground && !props.suspended} />
+  return (
+    <ConnectedReader
+      {...props}
+      foreground={foreground && !props.suspended}
+      visible={visible && !props.suspended}
+    />
+  )
 }
 
 function ConnectedReader({
@@ -176,7 +186,8 @@ function ConnectedReader({
   evidenceVersion,
   observeHead,
   foreground,
-}: Props & { foreground: boolean }) {
+  visible,
+}: Props & { foreground: boolean; visible: boolean }) {
   const { t, errors, status } = useLabels()
   const [reader] = useState(() => crypto.randomUUID())
   const [layout, setLayout] = useState<'summary' | 'all' | 'split'>('summary')
@@ -196,7 +207,7 @@ function ConnectedReader({
   const [selected, setSelected] = useState<string[]>([])
   const [attempts, setAttempts] = useState<Record<string, Attempt>>({})
   const [chosen, setChosen] = useState<Record<string, number>>({})
-  const [tabs, setTabs] = useState<LogTab[]>([])
+  const [tabs, setTabs] = useState<(LogTab & { failed?: boolean })[]>([])
   const [active, setActive] = useState('')
   const [showPassed, setShowPassed] = useState(false)
   const [filter, setFilter] = useState('')
@@ -215,6 +226,12 @@ function ConnectedReader({
       if (result.kind === 'error') {
         if (result.reason === 'limited') setLimited(true)
         if (result.reason === 'account') setDenied(true)
+        // A denied log invalidates all copies of this step, even if the
+        // requesting tab has since been hidden or selected again.
+        if (request.kind === 'verify' && result.reason === 'access') {
+          setIssue('access')
+          setTabs((list) => list.filter((tab) => tab.view !== request.view))
+        }
         if (result.revokedJob) {
           setIssue('access')
           setTabs((list) => list.filter((tab) => tab.job.id !== result.revokedJob))
@@ -400,10 +417,16 @@ function ConnectedReader({
     return () => window.clearTimeout(timer)
   }, [latest, foreground, focus, limited, denied, loadAttempt, account.status])
 
+  const failed = useCallback((view: string) => {
+    setTabs((tabs) => tabs.map((tab) => (tab.view === view ? { ...tab, failed: true } : tab)))
+  }, [])
+
   function open(run: RunRef, job: Job, step: Step) {
     const tab = tabs.find((existing) => sameStep(existing, run, job, step))
-    const view = tab?.view ?? crypto.randomUUID()
-    if (!tab) setTabs((list) => [...list, { view, run, job, step, manual }])
+    if (tab && !tab.failed) return setActive(tab.view)
+    const view = crypto.randomUUID()
+    const next = { view, run, job, step, manual }
+    setTabs((list) => (tab ? list.map((item) => (item === tab ? next : item)) : [...list, next]))
     setActive(view)
   }
 
@@ -664,7 +687,12 @@ function ConnectedReader({
                         <Jobs
                           key={loaded.run.id + '/' + loaded.run.attempt}
                           result={loaded}
-                          initial={row.job}
+                          initial={initialJob(
+                            loaded,
+                            attempts[run.id + '/' + run.attempt],
+                            row.name,
+                            row.job,
+                          )}
                           open={open}
                         />
                       </>
@@ -692,14 +720,18 @@ function ConnectedReader({
                   </strong>
                   {primary &&
                     secondary &&
-                    primary.jobs.map((job) => (
+                    compareJobs(primary, secondary).map(({ job, state }) => (
                       <div key={job.id}>
-                        {job.name} · {status[job.state]} →{' '}
-                        {status[compareJob(primary, secondary, job)]}
+                        {jobLabel(job)} · {status[job.state]} → {status[state]}
                       </div>
                     ))}
                   {secondary && (
-                    <Jobs key={latest.id + '/' + latest.attempt} result={secondary} open={open} />
+                    <Jobs
+                      key={focus.view + '/' + latest.attempt}
+                      result={secondary}
+                      initial={initialJob(secondary, primary, focus.job.name, focus.job.id)}
+                      open={open}
+                    />
                   )}
                 </>
               ) : head && focus.run.sha !== head.sha ? (
@@ -718,7 +750,7 @@ function ConnectedReader({
                   aria-pressed={tab === focus}
                   onClick={() => setActive(tab.view)}
                 >
-                  {tab.job.name} · #{tab.run.number}.{tab.run.attempt} · {tab.step.number}
+                  {jobLabel(tab.job)} · #{tab.run.number}.{tab.run.attempt} · {tab.step.number}
                 </button>
               ))}
             </div>
@@ -733,8 +765,10 @@ function ConnectedReader({
                 tab={tab}
                 call={call}
                 visible={
-                  !suspended && (compare === 'sides' ? activePair.includes(tab) : focus === tab)
+                  visible && (compare === 'sides' ? activePair.includes(tab) : focus === tab)
                 }
+                failed={failed}
+                reopen={() => open(tab.run, tab.job, tab.step)}
                 close={() => setTabs((list) => list.filter((other) => other !== tab))}
               />
             ))}
@@ -776,27 +810,29 @@ function Jobs({
   open: (run: RunRef, job: Job, step: Step) => void
 }) {
   const { t, status } = useLabels()
-  const [id, select] = useState(initial)
-  const job =
-    result.jobs.find((job) => job.id === id) ??
-    result.jobs.find((job) => job.state === 'failed') ??
-    result.jobs[0]
-  if (!job) return <p>{t('ciReader.noSteps')}</p>
+  const [id, select] = useState<number>()
+  const job = result.jobs.find((job) => job.id === (id ?? initial))
+  if (!result.jobs.length) return <p>{t('ciReader.noSteps')}</p>
   return (
     <div className="ci-jobs">
       <select
         aria-label={t('ciReader.job')}
-        value={job.id}
+        value={job?.id ?? ''}
         onChange={(event) => select(Number(event.target.value))}
       >
+        {!job && (
+          <option disabled value="">
+            {t('ciReader.chooseJob')}
+          </option>
+        )}
         {result.jobs.map((item) => (
           <option key={item.id} value={item.id}>
-            {item.name} · {status[item.state]}
+            {jobLabel(item)} · {status[item.state]}
           </option>
         ))}
       </select>
-      {!job.steps.length && <small>{t('ciReader.noSteps')}</small>}
-      {job.steps.map((step) => (
+      {job && !job.steps.length && <small>{t('ciReader.noSteps')}</small>}
+      {job?.steps.map((step) => (
         <div className="ci-tools" key={step.number}>
           <span>
             {step.number}. {step.name}

@@ -78,6 +78,7 @@ async function fixture() {
     read: get,
     write,
     graphql: vi.fn(),
+    verifyLog: vi.fn(),
     stream: vi.fn(),
   }
   const ids = new Map<string, string>()
