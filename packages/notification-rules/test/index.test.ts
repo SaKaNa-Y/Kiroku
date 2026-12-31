@@ -69,6 +69,8 @@ test('requires the verified routine report sender and type, independent of PR au
   assert.equal(check('report', { ...report, reportType: 'new-issue' }), 'none')
   assert.equal(check('report', { ...report, routineReport: false }), 'none')
   assert.equal(check('report', report), 'match')
+  assert.equal(check('report', run), 'none')
+  assert.equal(check('report', { ...report, type: 'Issue' }), 'none')
   const { evidence } = evaluate({ id: 'report', category: 'report' }, report, now)
   assert.ok(
     evidence.some((entry) => entry.field === 'reportSender' && entry.value === report.reportSender),
