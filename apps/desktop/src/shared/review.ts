@@ -145,6 +145,8 @@ export interface ReviewState {
   uncertain?: ReviewAction
 }
 export interface ReviewData extends ReviewRemote, ReviewState {
+  unsaved?: boolean
+  conflictingEdit?: ReviewLocal
   snapshot: string
   files: ReviewFile[]
   interval?: Interval

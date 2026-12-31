@@ -6,7 +6,7 @@ import {
   type Side,
   type ReviewLocal,
 } from '../../../shared/review'
-import { range, revision, short, type Editor } from './useReview'
+import { range, revision, revisionLabel, short, type Editor } from './useReview'
 
 type Location = {
   diffSide?: Side
@@ -125,7 +125,7 @@ export function Conversation({
       </label>
       {earlier && (
         <div className="rv-note">
-          {t('prReview.earlier', { sha: short(message.revision.head) })}
+          {t('prReview.earlier', { sha: revisionLabel(message.revision) })}
           <button onClick={() => change(message.body, true)}>{t('prReview.useCurrent')}</button>
         </div>
       )}
@@ -174,7 +174,7 @@ function UnavailableReply({ reply, discard }: { reply: Reply; discard?: () => vo
   return (
     <div className="rv-message">
       <label>
-        {t('prReview.replyVersion', { sha: short(reply.revision.head) })}
+        {t('prReview.replyVersion', { sha: revisionLabel(reply.revision) })}
         <textarea ref={field} readOnly value={reply.body} />
       </label>
       <div className="rv-row">

@@ -347,6 +347,67 @@ it('keeps unselected local drafts across frame changes and pins the exact range 
   expect(write).toHaveBeenCalledTimes(1)
 })
 
+it('keeps failed edits in the authorized frame until an encrypted save succeeds', async () => {
+  const { load, run, session, save, write, graphql, pr } = await fixture()
+  const first = await load()
+  const line = draft()
+  const local = { ...first.local, lines: [line] }
+  const encrypt = session.storage!.encryptStringAsync
+  session.storage!.encryptStringAsync = async () => {
+    throw new Error('Locked')
+  }
+  expect(
+    await run({ kind: 'save', snapshot: first.snapshot, generation: first.generation, local }),
+  ).toEqual({ kind: 'error', reason: 'storage' })
+  expect(await readdir(session.directory)).toEqual([])
+  const lifetime = session.lifetime
+  session.lifetime = new AbortController().signal
+  expect((await load()).local.lines).toEqual([])
+  session.lifetime = lifetime
+  graphql.mockRejectedValueOnce(new GitHubFailure(403))
+  expect(await run(open)).toMatchObject({ kind: 'error', reason: 'denied' })
+  pr.headRefOid = prior
+  const restored = await load()
+  expect(restored).toMatchObject({ unsaved: true, local, head: prior })
+  expect(
+    await run({
+      kind: 'preview',
+      snapshot: restored.snapshot,
+      generation: restored.generation,
+      action: { kind: 'submit', verdict: 'APPROVE', selected: [] },
+    }),
+  ).toEqual({ kind: 'error', reason: 'storage' })
+  session.storage!.encryptStringAsync = encrypt
+  await save(restored, local)
+  session.lifetime = new AbortController().signal
+  expect(await load()).toMatchObject({ unsaved: false, local, head: prior })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps a conflicting edit separate from the newer draft and its preview', async () => {
+  const { load, save, run, session, preview, write } = await fixture()
+  const view = await save(await load(), { comment: { body: 'First', revision: { base, head } } })
+  const lifetime = session.lifetime
+  session.lifetime = new AbortController().signal
+  const newer = await save(await load(), {
+    comment: { body: 'Other window', revision: { base, head } },
+  })
+  session.lifetime = lifetime
+  const local = {
+    ...view.local,
+    comment: { body: 'Unsaved in this window', revision: { base, head } },
+  }
+  expect(
+    await run({ kind: 'save', snapshot: view.snapshot, generation: view.generation, local }),
+  ).toEqual({ kind: 'error', reason: 'stale' })
+  const reopened = await load()
+  expect(reopened.local).toEqual(newer.local)
+  expect(reopened.conflictingEdit).toEqual(local)
+  await preview(reopened, { kind: 'comment' })
+  expect(write).not.toHaveBeenCalled()
+  expect((await load()).local).toEqual(newer.local)
+})
+
 it('refuses invalid line numbers and protects local work from a stale window', async () => {
   const { load, save, run, write } = await fixture()
   const { generation, snapshot, local } = await load()

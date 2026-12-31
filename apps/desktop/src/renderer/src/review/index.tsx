@@ -5,7 +5,7 @@ import type { Account } from '../../../shared/accounts'
 import type { Discussion, ReviewData, ReviewFile } from '../../../shared/review'
 import { Conversation, ThreadLocation, UnavailableReplies, useLineLabel } from './Discussion'
 import { Diff, type FocusLine, type Layout } from './Diff'
-import { Confirmation, SubmitPanel, type Verdict } from './Submission'
+import { Confirmation, ConflictingEdit, SubmitPanel, type Verdict } from './Submission'
 import { short, useReview } from './useReview'
 import { ReviewFeedback } from './Feedback'
 import './review.css'
@@ -234,8 +234,9 @@ function Review({ item, account, onFocusChange, observeHead, onSubmitted }: Prop
         busy={busy}
         expired={expired}
         refresh={controller.refresh}
-        retrySave={() => edit({})}
+        retrySave={controller.retrySave}
       />
+      {data?.conflictingEdit && <ConflictingEdit local={data.conflictingEdit} />}
       {data && controller.previousPending !== undefined && (
         <div className="rv-note">
           {controller.previousPending === null

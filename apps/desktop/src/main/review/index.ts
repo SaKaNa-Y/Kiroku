@@ -17,7 +17,7 @@ import { keyFor, loadState, persist, serialized } from './store'
 export { hasReviewDraft, clearReviewDrafts } from './store'
 
 interface View extends ReviewSource {
-  generation: string
+  state: ReviewState
   stored: boolean
   rewritten: boolean
   storage: boolean
@@ -27,6 +27,20 @@ interface View extends ReviewSource {
 
 // A handle only works in the frame and credential lifetime that read this PR.
 const views = new WeakMap<AbortSignal, Map<string, View>>()
+// Only failed edits survive closing an editor. Never put them on disk without
+// encryption or reuse them in another frame or credential lifetime.
+type Edit = { generation?: string; local: ReviewLocal }
+const failedEdits = new WeakMap<AbortSignal, Map<string, Edit>>()
+
+function editsFor(session: GitHubSession) {
+  let edits = failedEdits.get(session.lifetime)
+  if (!edits) {
+    edits = new Map()
+    failedEdits.set(session.lifetime, edits)
+  }
+  return edits
+}
+
 function empty(): ReviewState {
   return { generation: randomUUID(), local: { lines: [], replies: [], viewed: [] } }
 }
@@ -49,12 +63,31 @@ async function open(
   let state = empty()
   let storage = false
   let stored = false
+  let unsaved = false
+  let conflictingEdit: ReviewLocal | undefined
+  const edits = editsFor(session)
   try {
     if (await session.storage?.isAsyncEncryptionAvailable()) {
       const saved = await loadState(session, key)
       stored = !!saved
       state = saved ?? state
       storage = true
+      const edit = edits.get(key)
+      if (edit && (state.uncertain || edit.generation !== saved?.generation)) {
+        // A different window saved newer work. Offer the previous text for
+        // copying without mixing it into the current review or its receipt.
+        conflictingEdit = edit.local
+      } else if (edit) {
+        // The original editor already validated the anchors. Keep their old
+        // revisions and retry only after GitHub confirms access to this PR.
+        checkSession(session)
+        state.local = edit.local
+        unsaved = true
+        state = await persist(session, key, state)
+        stored = true
+        edits.delete(key)
+        unsaved = false
+      }
     }
   } catch {
     /* Keep the diff available without writing unprotected drafts. */
@@ -69,12 +102,15 @@ async function open(
     snapshot,
     remote,
     files,
-    generation: state.generation,
+    state,
     stored,
     rewritten,
     storage,
   })
-  return { kind: 'opened', data: { ...remote, ...state, files, snapshot, interval, storage } }
+  return {
+    kind: 'opened',
+    data: { ...remote, ...state, files, snapshot, interval, storage, unsaved, conflictingEdit },
+  }
 }
 
 function validateLocal(view: View, state: ReviewState, local: ReviewLocal) {
@@ -159,14 +195,23 @@ export async function runReview(
           return { kind: 'compared', interval }
         }
         if (!view.storage) throw new ReviewError('storage')
+        const edits = editsFor(session)
+        if ('generation' in request && request.generation !== view.state.generation)
+          throw new ReviewError('stale')
+        if (request.kind === 'save') {
+          if (view.state.uncertain) throw new ReviewError('uncertain')
+          validateLocal(view, view.state, request.local)
+          // Keep the last validated edit even if reading or replacing the
+          // encrypted file fails. Never replace a newer writer's generation.
+          edits.set(key, {
+            generation: view.stored ? view.state.generation : undefined,
+            local: request.local,
+          })
+        }
         const stored = await loadState(session, key)
         if (view.stored && !stored) throw new ReviewError('stale')
-        const state = stored ?? { ...empty(), generation: view.generation }
-        if (
-          state.generation !== view.generation ||
-          ('generation' in request && request.generation !== view.generation)
-        )
-          throw new ReviewError('stale')
+        const state = stored ?? { ...empty(), generation: view.state.generation }
+        if (state.generation !== view.state.generation) throw new ReviewError('stale')
         checkSession(session)
         if (request.kind === 'checked') {
           if (!state.uncertain || remote.partial) throw new ReviewError('invalid')
@@ -177,15 +222,15 @@ export async function runReview(
           state.uncertain = undefined
         } else if (state.uncertain) throw new ReviewError('uncertain')
         if (request.kind === 'save' || request.kind === 'checked') {
-          if (request.kind === 'save') {
-            validateLocal(view, state, request.local)
-            state.local = request.local
-          }
+          if (request.kind === 'save') state.local = request.local
           const saved = await persist(session, key, state)
+          if (request.kind === 'save') edits.delete(key)
           view.stored = true
-          view.generation = saved.generation
+          view.state = saved
           return { kind: 'saved', generation: saved.generation }
         }
+        const edit = edits.get(key)
+        if (edit && edit.generation === stored?.generation) throw new ReviewError('storage')
         if (request.kind === 'preview') {
           validate(view, state.local, request.action)
           const id = randomUUID()

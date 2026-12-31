@@ -8,6 +8,7 @@ import type {
   ReviewLocal,
   ReviewOutput,
   ReviewRequest,
+  Revision,
 } from '../../../shared/review'
 
 export type Status = ReviewFailure | 'sent' | 'pendingSaved' | 'saveFailed' | 'previousEditFailed'
@@ -83,8 +84,19 @@ export function useReview(
   // Coalesce keystrokes while an encrypted save is in flight. Navigation can
   // unmount the editor, so finish the last save without relying on a timer.
   function edit(patch: Partial<ReviewLocal>) {
+    if (expired) return
+    save(patch)
+  }
+
+  // A newer head blocks editing and sending. An explicit retry can still
+  // save the unchanged draft against the original snapshot.
+  function retrySave() {
+    if (status === 'saveFailed' && !saving) save({})
+  }
+
+  function save(patch: Partial<ReviewLocal>) {
     const view = current.current
-    if (locked.current || preview || expired || !view?.storage || view.uncertain) return
+    if (locked.current || preview || !view?.storage || view.uncertain) return
     const local = { ...view.local, ...patch }
     update({ ...view, local })
     setSaving(true)
@@ -100,10 +112,16 @@ export function useReview(
         local,
       })
       if (result.kind === 'saved' && current.current) {
-        update({ ...current.current, generation: result.generation })
+        update({ ...current.current, generation: result.generation, unsaved: false })
       }
       if (current.current?.local === local) {
         setSaving(false)
+        if (result.kind === 'error' && result.reason === 'stale') {
+          // A fresh read separates our unsaved text from the other editor's copy.
+          setExpired(true)
+          setStatus('stale')
+          return true
+        }
         if (result.kind !== 'saved') setStatus('saveFailed')
       }
       return result.kind === 'saved'
@@ -145,7 +163,11 @@ export function useReview(
       )
         setPreviousPending(before.pending)
       setExpired(false)
-      if (active.current && interrupted.delete(saveKey)) setStatus('previousEditFailed')
+      const failed = interrupted.delete(saveKey)
+      if (result.data.unsaved) {
+        saves.current = Promise.resolve(false)
+        setStatus('saveFailed')
+      } else if (failed) setStatus('previousEditFailed')
       update(result.data)
       return true
     }
@@ -268,6 +290,7 @@ export function useReview(
     preview: expired ? undefined : preview,
     refresh,
     edit,
+    retrySave,
     compare,
     prepare,
     confirm,
@@ -289,6 +312,9 @@ export function revision(data: ReviewData) {
 }
 export function short(sha: string) {
   return sha.slice(0, 8)
+}
+export function revisionLabel({ base, head }: Revision) {
+  return short(base) + ' → ' + short(head)
 }
 export function range(start: number | null, line: number | null) {
   return line ? (start && start !== line ? start + '–' + line : String(line)) : ''
