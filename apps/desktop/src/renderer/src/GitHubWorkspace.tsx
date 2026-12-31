@@ -442,6 +442,7 @@ export function Reader({
                     account={account}
                     onFocusChange={onFocusChange}
                     observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
+                    onSubmitted={() => session.reviewSubmitted(item.id)}
                   />
                 )}
                 {account && !reviewing && !session.pending && !session.offline && (

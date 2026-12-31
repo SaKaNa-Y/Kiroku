@@ -1,6 +1,7 @@
 import * as z from 'zod/mini'
 import { AccessDenied, checkAccess } from '../work-access'
 import { GitHubFailure, type GitHubSession } from '../github-session'
+import type { WorkScope } from '../../shared/bridge'
 import type { Discussion, ReviewFailure, ReviewRemote, ReviewTarget } from '../../shared/review'
 
 export class ReviewError extends Error {
@@ -13,7 +14,7 @@ export class ReviewError extends Error {
 // Only a denied lookup of the PR itself or its repository reaches this path.
 export class VisibilityError extends ReviewError {
   completed?: number
-  constructor(readonly scope: { repo: string; number?: number }) {
+  constructor(readonly scope: WorkScope) {
     super('denied')
   }
 }
@@ -33,7 +34,7 @@ export function requestDenied(raw: unknown) {
 
 export async function readPullResource(
   session: GitHubSession,
-  target: ReviewTarget,
+  scope: WorkScope,
   request: () => Promise<unknown>,
 ) {
   checkSession(session)
@@ -44,7 +45,7 @@ export async function readPullResource(
   } catch (error) {
     checkSession(session)
     if (error instanceof GitHubFailure && [401, 403, 404].includes(error.status))
-      throw new VisibilityError({ repo: target.repo, number: target.number })
+      throw new VisibilityError(scope)
     throw error
   }
 }
@@ -61,7 +62,7 @@ export function checkSession(session: GitHubSession) {
 
 const query =
   'query KirokuReview($owner:String!,$name:String!,$number:Int!,$author:String!,$after:String){' +
-  'viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission ' +
+  'viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission isArchived ' +
   'pullRequest(number:$number){ id number state locked viewerDidAuthor baseRefName baseRefOid headRefOid changedFiles ' +
   'commits(last:50){ nodes { commit { oid messageHeadline } } } ' +
   'lastReview:reviews(last:1,author:$author,states:[APPROVED,CHANGES_REQUESTED,COMMENTED,DISMISSED]){ nodes { viewerDidAuthor submittedAt commit { oid } } } ' +
@@ -74,7 +75,7 @@ const query =
   'comments(first:100){ totalCount nodes { id author { login } state body diffHunk originalCommit { oid } } } } } } } }'
 
 const metadata =
-  'query KirokuReviewRevision($owner:String!,$name:String!,$number:Int!){ viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission pullRequest(number:$number){ id number baseRefName baseRefOid headRefOid } } }'
+  'query KirokuReviewRevision($owner:String!,$name:String!,$number:Int!){ viewer { databaseId login } repository(owner:$owner,name:$name){ nameWithOwner viewerPermission isArchived pullRequest(number:$number){ id number baseRefName baseRefOid headRefOid } } }'
 
 const id = z.string().check(z.regex(/^[\w+/=-]{1,256}$/))
 const oid = z.string().check(z.regex(/^[a-f0-9]{40}$/))
@@ -156,6 +157,7 @@ const response = z.object({
     viewer: z.object({ databaseId: z.int(), login: text }),
     repository: z.object({
       nameWithOwner: text,
+      isArchived: flag,
       viewerPermission: z.nullable(z.enum(['ADMIN', 'MAINTAIN', 'WRITE', 'TRIAGE', 'READ'])),
       pullRequest: z.looseObject({
         id,
@@ -175,7 +177,9 @@ async function page(
   brief = false,
 ) {
   const [owner, name] = target.repo.split('/')
-  const raw = await readPullResource(session, target, () =>
+  // Only field-level errors can confirm access to the rest of the repository.
+  const scope = { repo: target.repo.toLowerCase() }
+  const raw = await readPullResource(session, scope, () =>
     session.graphql(brief ? metadata : query, {
       owner,
       name,
@@ -183,6 +187,7 @@ async function page(
       ...(!brief && { author: session.account.login, after }),
     }),
   )
+  if (requestDenied(raw)) throw new VisibilityError(scope)
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     try {
       checkAccess(raw as Record<string, unknown>, target, session.account.id)
@@ -191,7 +196,6 @@ async function page(
       throw error
     }
   }
-  if (requestDenied(raw)) throw new VisibilityError({ repo: target.repo, number: target.number })
   const result = response.parse(raw)
   if (result.errors?.length) throw new ReviewError('unavailable')
   const { repository, viewer } = result.data
@@ -204,7 +208,7 @@ async function page(
     pr.id !== target.id
   )
     throw new ReviewError('denied')
-  return { pr, permission: repository.viewerPermission }
+  return { pr, permission: repository.viewerPermission, archived: repository.isArchived }
 }
 
 export async function checkRevision(
@@ -227,13 +231,15 @@ export interface RemoteRead {
 }
 
 function firstPage(
-  { pr, permission }: Awaited<ReturnType<typeof page>>,
+  { pr, permission, archived }: Awaited<ReturnType<typeof page>>,
   data: z.infer<typeof pullSchema>,
 ): RemoteRead {
   const last = data.lastReview.nodes[0]
   const change = data.changes.nodes[0]
   const draft = data.pending.nodes[0]
   if (draft && !draft.viewerDidAuthor) throw new ReviewError('denied')
+  const writable = !archived && permission !== null
+  const maintainer = permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE'
   const partial =
     data.pending.totalCount !== data.pending.nodes.length ||
     data.pending.totalCount > 1 ||
@@ -251,7 +257,8 @@ function firstPage(
       changedFiles: data.changedFiles,
       mine: data.viewerDidAuthor,
       open: data.state === 'OPEN',
-      write: permission !== null && !data.locked,
+      canComment: writable && (!data.locked || maintainer),
+      write: writable && !data.locked,
       last: last?.viewerDidAuthor && last.submittedAt ? (last.commit?.oid ?? null) : null,
       commits: data.commits.nodes.map((row) => row.commit),
       pending: draft

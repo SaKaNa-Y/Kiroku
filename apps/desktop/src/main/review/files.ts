@@ -85,7 +85,7 @@ export async function loadFiles(session: GitHubSession, target: ReviewTarget, ex
       .array(rawFile)
       .check(z.maxLength(100))
       .parse(
-        await readPullResource(session, target, () =>
+        await readPullResource(session, { repo: target.repo, number: target.number }, () =>
           session.read(
             '/repos/' +
               target.repo +

@@ -27,7 +27,7 @@ function selectedLines(action: ReviewAction, local: ReviewLocal) {
 
 export function validate(source: ReviewSource, local: ReviewLocal, action: ReviewAction) {
   const { remote, files } = source
-  if (!remote.write) throw new ReviewError('denied')
+  if (!remote.canComment) throw new ReviewError('denied')
   if (remote.partial) throw new ReviewError('incomplete')
   if (action.kind === 'comment') {
     if (!local.comment?.body.trim() || !sameRevision(local.comment.revision, remote))
@@ -48,7 +48,7 @@ export function validate(source: ReviewSource, local: ReviewLocal, action: Revie
     if (!reply?.body.trim() || !sameRevision(reply.revision, remote)) throw new ReviewError('stale')
     return
   }
-  if (!remote.open) throw new ReviewError('denied')
+  if (!remote.open || !remote.write) throw new ReviewError('denied')
   const pending = remote.pending
   if (pending && (pending.head !== remote.head || pending.comments.some((item) => item.outdated)))
     throw new ReviewError('stale')
