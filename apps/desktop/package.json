@@ -29,9 +29,11 @@
     "react-markdown": "catalog:frontend",
     "remark-gfm": "catalog:frontend",
     "remark-parse": "catalog:records",
+    "semver": "catalog:desktop",
     "shiki": "catalog:frontend",
     "unified": "catalog:records",
     "write-file-atomic": "catalog:desktop",
+    "yaml": "catalog:desktop",
     "zod": "catalog:desktop"
   },
   "devDependencies": {

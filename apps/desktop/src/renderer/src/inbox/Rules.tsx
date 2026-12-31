@@ -6,6 +6,8 @@ import {
   enabledRules,
   ruleSettings,
   safeguards,
+  sameSender,
+  type Sender,
   supportsAutomatic,
   type CustomRule,
   type InboxOutput,
@@ -13,7 +15,7 @@ import {
   type InboxThread,
   type RuleSettings,
 } from '../../../shared/inbox'
-import { decision } from './review'
+import { decision, explainable } from './review'
 import type { InboxProps } from './model'
 import type { Send } from './useFeed'
 
@@ -68,17 +70,12 @@ export function Explanation({
 }) {
   const { t } = useTranslation()
   const { name } = useNames(settings)
-  if (!match.winner) return null
-  return (
-    <small>
-      {match.matches.map((item) => name(item.id)).join(' · ')}
-      {' — '}
-      {match.blocked
-        ? t(`triage.protect_${match.blocked}`)
-        : (match.matches.length > 1 ? name(match.winner.id) + ' · ' : '') +
-          t(`triage.effect_${match.winner.effect}`)}
-    </small>
-  )
+  if (!explainable(match)) return null
+  const labels = match.matches.map((item) => name(item.id))
+  if (match.blocked) labels.push(...match.reasons.map((reason) => t(`triage.protect_${reason}`)))
+  else if (match.winner) labels.push(t(`triage.effect_${match.winner.effect}`))
+  if (match.caution) labels.push(t(`triage.${match.caution}`))
+  return <small>{labels.join(' · ')}</small>
 }
 
 function suggestion(item?: InboxThread): CustomRule {
@@ -90,6 +87,7 @@ function suggestion(item?: InboxThread): CustomRule {
     repo: item?.repo,
     type: item?.kind,
     reason: item?.reason,
+    author: item?.signals?.facts.author,
     workflow: item?.signals?.facts.workflow,
     category: conclusion === 'cancelled' || conclusion === 'success' ? conclusion : undefined,
   }
@@ -189,6 +187,7 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
   const [preview, setPreview] = useState<Preview>()
   const [remember, setRemember] = useState(false)
   const [away, setAway] = useState(false)
+  const [proposed, setProposed] = useState<InboxOutput['senderPreview']>()
   const [problem, setProblem] = useState(false)
   const [working, setWorking] = useState(false)
   const parsed = ruleSettings.safeParse(settings)
@@ -199,7 +198,13 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
   const reviewing = rules.find((rule) => rule.id === preview?.id)
   const preset = settings.preset === 'recommended' ? recommended : maintainer
   const active = feed.threads.filter((item) => !item.done && !item.detached)
-  const results = active.map((item) => ({ item, match: decision(item, settings, now, hasDraft) }))
+  const source = active.find((item) => item.id === suggested?.id)
+  const senders = settings.senders ?? []
+  const identities = active.flatMap((item) => item.signals?.identities ?? [])
+  const results = active.map((item) => {
+    const candidate = item === source && proposed ? { ...item, signals: proposed } : item
+    return { item: candidate, match: decision(candidate, settings, now, hasDraft) }
+  })
   const matches = results.filter(({ match }) => match.winner)
   const blocked = matches.filter(({ match }) => match.blocked).length
   const insufficient = results.filter(({ match }) => !match.winner && match.incomplete).length
@@ -212,6 +217,15 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
       let reply = await send(request)
       if (request.kind === 'rules' && request.settings.enabled && reply.outcome === 'ok')
         reply = await send({ kind: 'inspect' })
+      if (request.kind === 'inspect' && request.id && reply.outcome === 'ok') {
+        const author = reply.snapshot?.threads.find((row) => row.id === request.id)?.signals?.facts
+          .author
+        const selected = settings.custom.find(
+          (rule) => !original.custom.some((old) => old.id === rule.id),
+        )
+        if (author && selected && !selected.author) custom({ ...selected, author })
+      }
+      setProposed(reply.senderPreview)
       setPreview(reply.preview)
       setProblem(reply.outcome !== 'ok')
     } catch {
@@ -222,10 +236,40 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
   }
   function amend(change: Partial<RuleSettings>) {
     setPreview(undefined)
+    setProposed(undefined)
     set({ ...settings, ...change })
   }
   function custom(rule: CustomRule) {
     amend({ custom: settings.custom.map((entry) => (entry.id === rule.id ? rule : entry)) })
+  }
+  function addSender(entry: Sender) {
+    const selected = settings.custom.find(
+      (rule) => !original.custom.some((saved) => saved.id === rule.id),
+    )
+    const category: CustomRule['category'] = entry.role === 'updater' ? 'dependency' : 'report'
+    amend({
+      senders: [...senders, entry],
+      custom: settings.custom.map((rule) =>
+        rule === selected && !rule.category ? { ...rule, category } : rule,
+      ),
+    })
+    if (source)
+      void apply({
+        kind: 'previewSender',
+        sender: entry,
+        id: source.id,
+        activity: source.activity,
+        updatedAt: source.updatedAt,
+      })
+  }
+  function senderLabel(entry: Sender) {
+    const current = identities.find((candidate) => sameSender(candidate, entry)) ?? entry
+    return [
+      current.repo,
+      current.login,
+      t(`triage.actor_${current.type}`),
+      t(`triage.role_${current.role}`),
+    ].join(' · ')
   }
   function toggle<T>(array: T[], id: T) {
     return array.includes(id) ? array.filter((value) => value !== id) : [...array, id]
@@ -296,6 +340,47 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                   </label>
                 ))}
               </details>
+              <details open={source?.kind === 'PullRequest'}>
+                <summary>{t('triage.senders')}</summary>
+                <p>{t('triage.senderInfo')}</p>
+                {senders.map((entry) => (
+                  <label key={entry.repositoryId + entry.role + entry.actorId}>
+                    <input
+                      type="checkbox"
+                      checked
+                      onChange={() =>
+                        amend({ senders: senders.filter((saved) => saved !== entry) })
+                      }
+                    />
+                    {senderLabel(entry)}
+                  </label>
+                ))}
+                {source?.kind === 'PullRequest' && !source.signals?.identities && (
+                  <button
+                    className="triage-link"
+                    onClick={() => void apply({ kind: 'inspect', id: source.id })}
+                  >
+                    {t('triage.getSenders')}
+                  </button>
+                )}
+                {source?.signals?.identities
+                  ?.filter((entry) => !senders.some((saved) => sameSender(saved, entry)))
+                  .map((entry) => (
+                    <label key={entry.role}>
+                      <input type="checkbox" checked={false} onChange={() => addSender(entry)} />
+                      {senderLabel(entry)}
+                    </label>
+                  ))}
+              </details>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={settings.inspectReports ?? false}
+                  onChange={() => amend({ inspectReports: !settings.inspectReports })}
+                />
+                {t('triage.inspectReports')}
+              </label>
+              <p>{t('triage.reportInfo')}</p>
               <h3>{t('triage.customRules')}</h3>
               {settings.custom.map((rule) => (
                 <details
@@ -342,25 +427,27 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                   {t('triage.inspect')}
                 </button>
               )}
-              {matches.map(({ item, match }) => (
-                <div key={item.id} className="triage-rule-result">
-                  <strong>{item.title}</strong>
-                  <Explanation match={match} settings={settings} />
-                  <small>
-                    {[
-                      item.repo,
-                      item.kind,
-                      item.reason,
-                      item.signals?.facts.author,
-                      item.signals?.facts.workflow &&
-                        t('triage.workflow') + ' ' + item.signals.facts.workflow,
-                      item.signals?.facts.conclusion,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </small>
-                </div>
-              ))}
+              {results
+                .filter(({ match }) => explainable(match))
+                .map(({ item, match }) => (
+                  <div key={item.id} className="triage-rule-result">
+                    <strong>{item.title}</strong>
+                    <Explanation match={match} settings={settings} />
+                    <small>
+                      {[
+                        item.repo,
+                        item.kind,
+                        item.reason,
+                        item.signals?.facts.author,
+                        item.signals?.facts.workflow &&
+                          t('triage.workflow') + ' ' + item.signals.facts.workflow,
+                        item.signals?.facts.conclusion,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                  </div>
+                ))}
               <h3>{t('triage.autoDone')}</h3>
               <p>{t('triage.grants')}</p>
               {!!feed.reviewGrants?.length && !changed && (
@@ -394,6 +481,10 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                 rules.map((rule) => {
                   const granted = feed.grants?.includes(rule.id)
                   if (!supportsAutomatic(rule)) return null
+                  const needsMatch =
+                    !granted &&
+                    ['push', 'report', 'dependency'].includes(rule.category ?? '') &&
+                    !matches.some(({ match }) => !match.blocked && match.winner?.id === rule.id)
                   return (
                     <div key={rule.id} className="triage-line">
                       <span>
@@ -405,9 +496,11 @@ export function Rules({ feed, now, hasDraft, close, send, suggested }: RuleProps
                               : feed.remembered?.includes(rule.id)
                                 ? t('triage.savedGrant')
                                 : t('triage.sessionGrant'))}
+                        {needsMatch && ' · ' + t('triage.needMatch')}
                       </span>
                       <button
                         className="triage-link"
+                        disabled={needsMatch}
                         aria-label={
                           name(rule.id) +
                           ' · ' +

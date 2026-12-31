@@ -153,3 +153,34 @@ test('makes a fresh execution decision from the same conditions when the run or 
   assert.equal(evaluate(filter, { ...run, conclusion: undefined }, now).result, 'insufficient')
   assert.equal(preview.result, 'match')
 })
+
+test('requires the correct repository role and preserves independent security and major evidence', () => {
+  const update = {
+    ...pull,
+    author: 'calendar-app',
+    bot: false,
+    dependency: 'routine' as const,
+    mappedUpdater: true,
+  }
+  expectMatch('dependency', update)
+  for (const extra of [
+    { mappedUpdater: false, mappedReporter: true },
+    { securityUpdate: true },
+    { majorUpgrade: true },
+  ])
+    assert.equal(check('dependency', { ...update, ...extra }), 'none')
+  for (const author of ['renovate', 'dependabot', 'renovate[bot]', 'dependabot[bot]']) {
+    expectMatch('dependency', { ...update, author, bot: true, mappedUpdater: false })
+  }
+  const report = {
+    ...pull,
+    reportSender: 'calendar-app',
+    reportType: 'coverage-summary',
+    routineReport: true,
+  }
+  assert.equal(check('report', { ...report, mappedUpdater: true }), 'none')
+  expectMatch('report', { ...report, mappedReporter: true })
+  function expectMatch(category: Rule['category'], item: Facts) {
+    assert.equal(check(category, item), 'match')
+  }
+})

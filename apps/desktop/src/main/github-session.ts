@@ -24,7 +24,11 @@ export interface GitHubSession {
   lifetime: AbortSignal
   current(): boolean
   read(path: string): Promise<unknown>
-  graphql(query: string, variables: Record<string, unknown>): Promise<unknown>
+  graphql(
+    query: string,
+    variables: Record<string, unknown>,
+    permitted?: () => boolean,
+  ): Promise<unknown>
   storage?: TokenStorage
   poll?(
     path: string,
@@ -224,14 +228,17 @@ export function githubSession(options: SessionOptions): GitHubSession {
     lifetime,
     current,
     read: async (path) => (await json({ path, method: 'GET', mutation: false })).data,
-    graphql: async (query, variables) =>
+    graphql: async (query, variables, permitted) =>
       (
-        await json({
-          path: '/graphql',
-          method: 'POST',
-          body: { query, variables },
-          mutation: false,
-        })
+        await json(
+          {
+            path: '/graphql',
+            method: 'POST',
+            body: { query, variables },
+            mutation: false,
+          },
+          permitted,
+        )
       ).data,
     write: async (method, path, body, permitted) =>
       (await json({ method, path, body, mutation: true }, permitted)).data,

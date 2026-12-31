@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import * as z from 'zod/mini'
 import type { InboxThread } from '../../shared/inbox'
 import type { GitHubSession } from '../github-session'
@@ -8,6 +9,7 @@ import type { Local } from './store'
 const notification = z.object({
   id: z.string().check(z.regex(/^[1-9]\d{0,29}$/)),
   unread: z.boolean(),
+  last_read_at: z.nullish(z.iso.datetime({ offset: true })),
   updated_at: z.iso.datetime({ offset: true }),
   reason: z.string().check(z.maxLength(100)),
   repository: z.object({
@@ -31,6 +33,7 @@ export function parseThread(input: unknown, done: boolean): InboxThread | undefi
     id,
     unread,
     updatedAt: updated_at,
+    lastReadAt: parsed.data.last_read_at ?? undefined,
     reason,
     repo,
     title: subject.title,
@@ -70,6 +73,8 @@ export function parseThread(input: unknown, done: boolean): InboxThread | undefi
       /^(issues|pulls)\/comments\/[1-9]\d*$/.test(comment.slice(api.length))
     )
       thread.commentUrl = comment
+    else if (comment != null)
+      thread.otherComment = createHash('sha256').update(comment).digest('hex')
   }
   return thread
 }
