@@ -3,6 +3,7 @@ import { statusProvider, VerificationLimit, verificationFailure, withRecordsLimi
 import { allowance, object, secondaryLimit, timestamp } from '#src/status'
 import { targetResolver, targetUrl } from '#src/targets'
 import { workQuery } from '#src/work-query'
+import { createHash } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import type { RequestProvider, SyncOptions } from '#src/index'
 import type {
@@ -152,6 +153,13 @@ function withoutField(source: unknown, path: unknown[]): unknown {
   return undefined
 }
 
+// A change to a link target can leave GitHub's rendered text unchanged.
+// Only send the digest of the source Markdown across the desktop bridge.
+export function workSourceDigest(markdown: unknown) {
+  if (typeof markdown === 'string' && markdown.length <= 64 * 1024)
+    return createHash('sha256').update(markdown).digest('hex')
+}
+
 function thread(
   data: Record<string, unknown>,
   query: Extract<Query, { kind: 'thread' }>,
@@ -197,7 +205,7 @@ function thread(
           ? entry.url
           : undefined
       comments.push({
-        ...(id && { id }),
+        ...(id && { id, sourceDigest: workSourceDigest(entry.body) }),
         ...(url && { url }),
         author: author(entry.author),
         body: entry.bodyText,
@@ -209,6 +217,7 @@ function thread(
     kind: 'thread',
     item: value,
     body: node.bodyText,
+    sourceDigest: workSourceDigest(node.body),
     comments,
     partial,
   }

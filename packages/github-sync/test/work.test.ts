@@ -201,6 +201,42 @@ test('reads only the requested thread with canonical variables and bounded recen
   }
 })
 
+test('identifies link target edits without returning the underlying Markdown', async () => {
+  const description = '[Please review](https://github.com/demo/transit/pull/81)'
+  const comment = {
+    ...thread.comments.nodes[0],
+    id: 'IC_one',
+    body: '[Looks good](https://github.com/demo/transit/issues/27)',
+  }
+  const node = { ...thread, body: description, comments: page(comment) }
+  const original = setup({ repository: { issueOrPullRequest: node } })
+  const before = await original.read({ kind: 'read', target: pull.url })
+  const edited = setup({
+    node: {
+      ...node,
+      body: description.replace('81', '82'),
+      comments: page({ ...comment, body: comment.body.replace('27', '28') }),
+    },
+  })
+  const after = await edited.read({ kind: 'resume', id: thread.id })
+  for (const { calls } of [original, edited]) {
+    const body = calls[0][2]?.body as { query: string }
+    assert.match(body.query, /body bodyText comments\(last: 10\)/)
+    assert.match(body.query, /createdAt body bodyText/)
+  }
+  assert.equal(before.kind, 'thread')
+  assert.equal(after.kind, 'thread')
+  for (const [a, b] of [
+    [before, after],
+    [before.comments[0], after.comments[0]],
+  ]) {
+    assert.equal(a.body, b.body)
+    assert.ok(a.sourceDigest && b.sourceDigest)
+    assert.notEqual(a.sourceDigest, b.sourceDigest)
+  }
+  assert.doesNotMatch(JSON.stringify([before, after]), /\]\(https:/)
+})
+
 test('rejects foreign hosts, credentials and invalid identifiers before dispatch', async () => {
   const { read, calls } = setup({})
   for (const target of [

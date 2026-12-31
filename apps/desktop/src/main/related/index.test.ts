@@ -1,3 +1,4 @@
+import { workSourceDigest } from '@kiroku/github-sync'
 import { randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { relatedInput } from '../../shared/related'
@@ -117,14 +118,17 @@ it('omits concurrently denied links and incomplete stacks while keeping other ve
 })
 
 it('merges a verified stack, closing links and both directions of mentions without counting a link twice', async () => {
-  const { session } = fixture()
+  const { session, pullRequest } = fixture()
   const result = await runRelated(session, target)
   if (result.kind !== 'links') throw Error(result.reason)
   expect(result.partial).toBe(false)
   expect(result.stack?.entries.map((x) => x.number)).toEqual([32, 81, 86])
   expect(result.stack?.position).toBe(2)
   expect(result.stack?.entries.map((x) => x.checks)).toEqual(['SUCCESS', 'SUCCESS', 'FAILURE'])
-  expect(result.stack?.entries[0].outgoing).toEqual({ comment: undefined })
+  expect(result.stack?.entries[0].outgoing).toEqual({
+    comment: undefined,
+    digest: workSourceDigest(pullRequest.body),
+  })
   expect(result.links.map((x) => x.number)).toEqual([27, 92, 8])
   expect(result.links[0]).toMatchObject({
     pull: false,

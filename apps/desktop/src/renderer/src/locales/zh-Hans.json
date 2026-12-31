@@ -317,6 +317,7 @@
     "addresses": "关联 Issue",
     "incoming": "提及当前条目",
     "outgoing": "当前条目提及",
+    "refreshSource": "当前条目提及。请刷新会话查看引用位置。",
     "citations": "提及（{{total}}）",
     "source": "查看引用位置",
     "records": "关联记录（{{total}}）",

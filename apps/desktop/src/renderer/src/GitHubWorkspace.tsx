@@ -525,6 +525,7 @@ function Reader({
                   <Related
                     ref={links}
                     key={thread.confirmed}
+                    thread={thread}
                     autoOpen={visits.index > 0}
                     openRecord={(record) => navigate('link', item.id, record)}
                     item={item}

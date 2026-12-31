@@ -22,8 +22,8 @@ function fields(detail = '') {
     ... on PullRequest { ${common} pullState: state ${pull} ${detail} }`
 }
 
-const detail = `bodyText comments(last: 10) {
-  nodes { id url author { login } createdAt bodyText }
+const detail = `body bodyText comments(last: 10) {
+  nodes { id url author { login } createdAt body bodyText }
   pageInfo { hasPreviousPage }
 }`
 

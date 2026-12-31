@@ -19,8 +19,9 @@ export type RelatedLink = RelatedInput['request'] & {
   checks?: PullFacts['checks']
   closing?: true
   incoming?: true
-  outgoing?: { comment?: string }
+  outgoing?: { comment?: string; digest?: string }
 }
+
 export interface RelatedGroup {
   kind: 'links'
   links: RelatedLink[]
