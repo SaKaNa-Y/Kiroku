@@ -1,0 +1,22 @@
+name: Feature request
+description: Explain what you want to do in Kiroku and where you get stuck.
+labels: [needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use fictional data. Leave out personal records, private repository names, credentials and local paths. Keep security vulnerabilities out of public issues.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Describe the steps you take today and where they fall short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What result would help?
+      description: Give one example that would show the improvement works.
+    validations:
+      required: true

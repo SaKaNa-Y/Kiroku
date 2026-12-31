@@ -1,6 +1,7 @@
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { CollectionView, Reading, RecordDetail, RecordLink } from '../../../shared/bridge'
 import { statusFor } from '../../../shared/records/progress'
+import { projectDetails } from '../projectDetails'
 
 const roles = ['fix', 'alternative', 'reproduction', 'wait', 'reference']
 
@@ -8,6 +9,13 @@ export function related(
   view: Pick<CollectionView, 'connectionId' | 'collection' | 'recordLinks' | 'projects'>,
   item: Pick<WorkItem, 'repo' | 'number' | 'pull'>,
 ) {
+  const details = projectDetails(view.projects)
+  const projects = new Map(
+    view.projects.map(({ projectId, label }) => [
+      projectId,
+      [label, details.get(projectId)].filter(Boolean).join(' · '),
+    ]),
+  )
   return (view.recordLinks ?? [])
     .filter(
       (link) =>
@@ -22,7 +30,7 @@ export function related(
       selection: link.uuid
         ? JSON.stringify([view.connectionId, view.collection.sourceId, link.uuid])
         : link.recordRef,
-      project: view.projects.find((p) => p.projectId === link.projectId)?.label ?? link.projectId,
+      project: projects.get(link.projectId) ?? link.projectId,
       primary: roles.find((role) => link.roles.some((row) => row.role === role)) ?? 'reference',
     }))
     .sort(
