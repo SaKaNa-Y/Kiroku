@@ -253,11 +253,19 @@ function overview(
   return pages.length ? { kind: 'overview', pages, partial } : unavailable
 }
 
+export function isWorkThrottled(result: unknown) {
+  return (
+    isThrottled(result) ||
+    (object(result) && Array.isArray(result.errors) && result.errors.some(isThrottled))
+  )
+}
+
 function isThrottled(error: unknown) {
   return (
     secondaryLimit(error) ||
     (object(error) &&
       (error.type === 'RATE_LIMITED' ||
+        (typeof error.message === 'string' && /api rate limit exceeded/i.test(error.message)) ||
         (object(error.extensions) && error.extensions.code === 'RATE_LIMITED')))
   )
 }

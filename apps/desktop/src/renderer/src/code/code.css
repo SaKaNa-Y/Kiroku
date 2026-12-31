@@ -67,20 +67,20 @@
   background: transparent;
   padding: 0;
 }
-.code-block code span {
+.shiki-token {
   color: light-dark(var(--shiki-light), var(--shiki-dark));
   font-weight: var(--shiki-light-font-weight, normal);
   font-style: var(--shiki-light-font-style, normal);
   text-decoration: var(--shiki-light-text-decoration, none);
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .code-block code span {
+  :root:not([data-theme='light']) .shiki-token {
     font-weight: var(--shiki-dark-font-weight, normal);
     font-style: var(--shiki-dark-font-style, normal);
     text-decoration: var(--shiki-dark-text-decoration, none);
   }
 }
-:root[data-theme='dark'] .code-block code span {
+:root[data-theme='dark'] .shiki-token {
   font-weight: var(--shiki-dark-font-weight, normal);
   font-style: var(--shiki-dark-font-style, normal);
   text-decoration: var(--shiki-dark-text-decoration, none);

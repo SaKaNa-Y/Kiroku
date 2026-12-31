@@ -1,4 +1,5 @@
 import { nextVerification, type VerificationPlan } from '../shared/verification'
+import { deadline, githubSession } from './github-session'
 import { AvatarCache } from './avatar'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
@@ -100,7 +101,7 @@ export class Accounts {
   }
 
   constructor(
-    profile: string,
+    private readonly profile: string,
     private readonly verify = verifyCliAccount,
     private readonly storage?: TokenStorage,
   ) {
@@ -177,8 +178,11 @@ export class Accounts {
     this.clients.set(id, client)
     const current = () => this.clients.get(id) === client && this.rows.includes(row)
     client.bindSession?.({
-      retryAt: (resource) =>
-        resource === 'graphql' ? this.graphQLCooldown(row).until : (row.info.retryAt ?? 0),
+      retryAt: (resource, response) =>
+        Math.max(
+          resource === 'graphql' ? this.graphQLCooldown(row).until : (row.info.retryAt ?? 0),
+          response ? deadline(response) : 0,
+        ),
       limited: (until) => this.exclusive(() => this.limitRest(row, until)),
       rejected: () =>
         this.exclusive(async () => {
@@ -451,6 +455,42 @@ export class Accounts {
       // Keep the in-memory delay and the funded response. Retry on the next save.
       row.graphQLRetryAt = undefined
     }
+  }
+
+  async session(version: string, lifetime: AbortSignal, isCurrent: () => boolean) {
+    const row = await this.exclusive(async () => this.rows.find((r) => r.info.version === version))
+    if (!row || row.info.state !== 'connected' || lifetime.aborted || !isCurrent()) return
+    const id = row.info.id
+    if (!this.clients.has(id)) await this.recheck(version)
+    const client = this.clients.get(id)
+    const current = () => this.rows.includes(row) && this.clients.get(id) === client
+    if (!client?.exchange || client.isPaused() || !current() || lifetime.aborted || !isCurrent())
+      return
+    const cooldown = this.graphQLCooldown(row)
+    return githubSession({
+      account: row.info,
+      storage: this.storage,
+      directory: this.profile,
+      exchange: client.exchange,
+      current: () => current() && !client.isPaused() && isCurrent(),
+      lifetime,
+      blocked: (resource) =>
+        (resource === 'graphql' ? cooldown.until : (row.info.retryAt ?? 0)) > Date.now(),
+      limit: async (resource, until) => {
+        if (resource === 'core') {
+          await this.exclusive(() => this.limitRest(row, until)).catch(() => {})
+        } else {
+          cooldown.until = Math.max(cooldown.until, until)
+          await this.exclusive(() => this.rememberCooldown(row))
+        }
+      },
+      retireRejected: async () => {
+        if (!client.isPaused()) return
+        await this.exclusive(async () => {
+          if (current()) await this.pause(row)
+        })
+      },
+    })
   }
 
   async readWork(version: string, request: WorkRequest): Promise<WorkResult> {

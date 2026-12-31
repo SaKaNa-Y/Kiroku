@@ -252,6 +252,17 @@
   border-bottom: 1px solid var(--line);
   position: sticky;
   top: 0;
+  z-index: 2;
+}
+.work-body[data-reading='true']:has(.ci-columns[data-split='true'], .ci-tabs[data-compare='true']) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-body:has(.ci-columns[data-split='true'], .ci-tabs[data-compare='true']) > .work-list {
+  display: none;
+}
+.work-article:has(.ci-columns[data-split='true'], .ci-tabs[data-compare='true']) {
+  max-width: 1520px;
+  padding-inline: clamp(14px, 3cqw, 44px);
 }
 .work-article {
   margin: 0 auto;
@@ -259,27 +270,28 @@
   padding: 26px clamp(24px, 6cqw, 52px) 64px;
   line-height: 1.66;
 }
-.work-article h2 {
+.work-article > h2 {
   font-size: 22px;
   margin: 7px 0;
   outline: none;
 }
-.work-article p {
+.work-article > p,
+.work-article > section:not([class]) > p {
   white-space: pre-wrap;
   margin: 17px 0;
   user-select: text;
 }
-.work-article h3 {
+.work-article > h3 {
   font-size: 15px;
   margin-top: 34px;
   margin-bottom: 9px;
 }
-.work-article section {
+.work-article > section:not([class]) {
   border-top: 1px solid var(--line);
   margin-top: 14px;
   padding-top: 15px;
 }
-.work-article section strong {
+.work-article > section:not([class]) strong {
   font-weight: 550;
 }
 .work-resume {

@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { ForgeApiError, RateLimitedError, TokenRevokedError } from 'forges'
 import { github, type GitHubProvider } from 'forges/github'
 import type { RequestProvider } from '#src/index'
+import { exchange, type WorkExchange } from '#src/work-transport'
 import { connection } from '#src/targets'
 
 const run = promisify(execFile)
@@ -75,7 +76,7 @@ export class VerificationLimit extends RateLimitedError {
 }
 
 interface AccountSession {
-  retryAt(resource: 'core' | 'graphql'): number
+  retryAt(resource: 'core' | 'graphql', response?: Response): number
   limited(until: number): Promise<void>
   rejected(): Promise<void>
   rotated(): void
@@ -267,6 +268,7 @@ export async function verifyCliAccount(
     provider: GitHubProvider
     isPaused: () => boolean
     recheck: (signal?: AbortSignal) => Promise<void>
+    exchange?: (request: WorkExchange) => Promise<Response>
     bindSession?: (session: AccountSession) => void
   }
 > {
@@ -384,6 +386,13 @@ function cliClient(
     return pending
   }
 
+  function invalidate(credential: Credential, signal?: AbortSignal, retried = false) {
+    if (cached !== credential) return
+    cached = undefined
+    if (retried || (mode === 'desktop' && signal?.aborted && !pending)) paused = true
+    else rejected = credential
+  }
+
   // Pin the exact credential across transport retries, even when another read refreshes it.
   const active = new AsyncLocalStorage<Credential>()
   const forge = github({
@@ -431,12 +440,7 @@ function cliClient(
         } catch (error) {
           if (!(error instanceof TokenRevokedError)) throw error
           denied = credential.token
-          if (credential === cached) {
-            cached = undefined
-            if (attempt || (mode === 'desktop' && options?.signal?.aborted && !pending))
-              paused = true
-            else rejected = credential
-          }
+          invalidate(credential, options?.signal, attempt > 0)
           if (attempt || paused) throw unauthorized()
           if (options?.signal?.aborted && pending) await pending
           options?.signal?.throwIfAborted()
@@ -457,6 +461,27 @@ function cliClient(
       const result = {
         ...account,
         provider: forge,
+        async exchange(request: WorkExchange) {
+          if (request.mutation && cached) cached.expires = 0
+          const credential = await acquire(request.signal)
+          if (paused || cached !== credential) throw unauthorized()
+          try {
+            const response = await exchange(credential.token, request)
+            if (response.status === 401) {
+              invalidate(credential, request.signal)
+              if (rejected === credential) {
+                // The 401 itself can exhaust the REST budget for the identity probe.
+                if (request.path !== '/graphql' && session)
+                  verifyAfter = Math.max(verifyAfter, session.retryAt('core', response))
+                // Recover the binding only. Return the original failure even on success.
+                await acquire().catch(() => {})
+              }
+            }
+            return response
+          } catch {
+            throw new Error('GitHub transport unavailable.')
+          }
+        },
         bindSession(next: AccountSession) {
           session = next
         },
@@ -509,6 +534,16 @@ export async function verifyTokenAccount(token: string) {
   const result = {
     ...identity,
     provider,
+    async exchange(request: WorkExchange) {
+      if (paused) throw unauthorized()
+      try {
+        const response = await exchange(token, request)
+        if (response.status === 401) paused = true
+        return response
+      } catch {
+        throw new Error('GitHub transport unavailable.')
+      }
+    },
     bindSession(next: AccountSession) {
       session = next
     },

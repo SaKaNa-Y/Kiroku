@@ -1,5 +1,6 @@
 import type { CollectionView } from '../../shared/bridge'
 import type { Level } from './recap/context'
+import { ChecksPanel } from './checks'
 import { Recap } from './recap/Recap'
 import { ReplyAnchor } from './recap/Source'
 import { Dialog } from '@base-ui/react/dialog'
@@ -289,6 +290,7 @@ function Overview({ session }: { session: Session }) {
 function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
   const [selected, selectReply] = useState<{ id: string; level?: Level }>()
   const reply = selected?.id
+  const { account } = useGitHub()
   const anchor = useRef<HTMLButtonElement>(null)
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
@@ -353,6 +355,15 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
           </div>
         ) : (
           <>
+            {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
+            {account && (
+              <ChecksPanel
+                account={account}
+                item={item}
+                evidenceVersion={session.evidenceVersion}
+                observeHead={session.observeHead}
+              />
+            )}
             <p>{thread.body || t('work.noBody')}</p>
             {missing && <small role="status">{t('recap.lost')}</small>}
             {collection && linked && (!reply || missing) && (

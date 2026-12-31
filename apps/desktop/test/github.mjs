@@ -1,3 +1,4 @@
+import { registerChecks } from './github-checks.mjs'
 import { registerSync } from './sync.mjs'
 import { registerRecap } from './github-recap.mjs'
 import { registerWork } from './github-work.mjs'
@@ -51,6 +52,7 @@ async function fixture(t) {
 
 export function registerGitHub() {
   registerWork(fixture)
+  registerChecks(fixture)
   registerRecap(fixture)
   registerSync(fixture)
   test(

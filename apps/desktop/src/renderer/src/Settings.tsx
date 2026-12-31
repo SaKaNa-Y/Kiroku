@@ -1,3 +1,5 @@
+import { ChecksSettings } from './checks'
+import { useGitHub } from './GitHubProvider'
 import { RecapSettings } from './recap/Recap'
 import type { ReactNode } from 'react'
 import type { PreferenceState } from '../../shared/preferences'
@@ -20,6 +22,7 @@ export function Settings({
   reset: () => void
   children: ReactNode
 }) {
+  const { account } = useGitHub()
   const [settingsOpen, showSettings] = useSettingsDialog()
   const { t } = useTranslation()
   const [diagnostics, show] = useState(false)
@@ -68,6 +71,9 @@ export function Settings({
               <Dialog.Title>{t('settings')}</Dialog.Title>
               {children}
               <RecapSettings />
+              {account?.state === 'connected' && (
+                <ChecksSettings key={account.version} account={account} />
+              )}
               <GitHubSettings />
               {problem && (
                 <div className={'notice ' + problem} role="alert">

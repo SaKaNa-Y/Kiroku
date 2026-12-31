@@ -1347,3 +1347,282 @@ it.each(['workspace', 'destination'])(
     expect(api).toHaveBeenCalledTimes(3)
   },
 )
+
+it('revokes log and write access before dispatch when the named CLI token changes', async () => {
+  const { accounts, version, install, api } = await cliFixture()
+  const scope = new AbortController()
+  const off = accounts.onSessionEnded((ended) => {
+    if (ended === version) scope.abort()
+  })
+  const work = await accounts.session(version, scope.signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  await install('replacement')
+  await expect(work.write('DELETE', '/notifications/threads/71')).rejects.toMatchObject({
+    dispatched: false,
+  })
+  expect(scope.signal.aborted).toBe(true)
+  expect(api.mock.calls.map(([url]) => String(url))).toEqual(
+    Array(2).fill('https://api.github.com/user'),
+  )
+  off()
+})
+
+it('follows one trusted log redirect without forwarding the token or accepting another redirect', async () => {
+  const { accounts, version, api } = await cliFixture()
+  const work = await accounts.session(version, new AbortController().signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  const path = '/repos/demo/route/actions/jobs/721/steps/1/logs'
+  const location = 'https://example.blob.core.windows.net/log?sig=fixture'
+  const redirect = (where: string) =>
+    new Response(null, { status: 302, headers: { location: where } })
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location)).mockResolvedValueOnce(new Response('expected log'))
+  expect(await new Response(await work.stream(path)).text()).toBe('expected log')
+  expect(api).toHaveBeenCalledTimes(2)
+  const [authorized, download] = api.mock.calls
+  expect(String(authorized[0])).toBe('https://api.github.com' + path)
+  expect(new Headers(authorized[1]?.headers).has('authorization')).toBe(true)
+  expect(String(download[0])).toBe(location)
+  expect(download[1]?.redirect).toBe('manual')
+  expect(new Headers(download[1]?.headers).has('authorization')).toBe(false)
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location))
+  await work.verifyLog(path)
+  expect(api.mock.calls.map(([url]) => String(url))).toEqual(['https://api.github.com' + path])
+  for (const bad of [
+    'http://example.blob.core.windows.net/log',
+    'https://example.blob.core.windows.net.invalid/log',
+    'https://127.0.0.1/',
+    'https://x@host.actions.githubusercontent.com/',
+  ]) {
+    api.mockClear()
+    api.mockResolvedValueOnce(redirect(bad))
+    await expect(work.stream(path)).rejects.toMatchObject({ status: 403 })
+    expect(api).toHaveBeenCalledTimes(1)
+  }
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location)).mockResolvedValueOnce(redirect(location))
+  await expect(work.stream(path)).rejects.toMatchObject({ status: 302 })
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it('rejects ambient URLs, traversal and mutations on read channels before dispatch', async () => {
+  const { accounts, version, api } = await cliFixture()
+  const work = await accounts.session(version, new AbortController().signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  api.mockClear()
+  for (const path of [
+    '//example.com',
+    '/repos/example/../profile',
+    '/repos/example/%2e%2e/profile',
+    '/user',
+    '/notifications#title',
+  ]) {
+    await expect(work.read(path)).rejects.toMatchObject({ dispatched: false })
+  }
+  await expect(work.graphql('mutation Delete{result}', {})).rejects.toMatchObject({
+    dispatched: false,
+  })
+  expect(api).not.toHaveBeenCalled()
+})
+
+it('does not replay an uncertain write or return its error details', async () => {
+  const { accounts, version, api } = await cliFixture()
+  const work = await accounts.session(version, new AbortController().signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  api.mockClear()
+  const path = '/notifications/threads/71'
+  api.mockImplementation(async (url) => {
+    if (String(url).endsWith('/user'))
+      return Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+    throw new Error('private.example/secret')
+  })
+  const failure = await work.write('PATCH', path).catch((err: unknown) => err)
+  expect(failure).toMatchObject({ dispatched: true, status: 0 })
+  expect(String(failure)).not.toContain('secret')
+  expect(api.mock.calls.filter(([url]) => String(url).endsWith(path))).toHaveLength(1)
+})
+
+it.each([
+  ['checks', '/graphql'],
+  ['log', '/repos/demo/route/actions/jobs/721/steps/1/logs'],
+  ['write', '/notifications/threads/71'],
+])(
+  'recovers the bound CLI login without replaying a rejected %s request',
+  async (operation, path) => {
+    const { accounts, version, api, install, dir } = await cliFixture()
+    const owner = new AbortController()
+    accounts.onSessionEnded(() => owner.abort())
+    accounts.onRotated = vi.fn()
+    const work = (await accounts.session(version, owner.signal, () => true))!
+    api.mockClear()
+    const original = api.getMockImplementation()!
+    api.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/user')) return original(url, init)
+      await install('replacement')
+      return new Response(null, { status: 401 })
+    })
+    const read =
+      operation === 'checks'
+        ? work.graphql('query PullChecks { viewer { login } }', {})
+        : operation === 'log'
+          ? work.stream(path)
+          : work.write('PATCH', path)
+    await expect(read).rejects.toMatchObject({
+      status: operation === 'write' ? 0 : 401,
+      dispatched: true,
+    })
+    expect(owner.signal.aborted).toBe(true)
+    expect(accounts.onRotated).toHaveBeenCalledExactlyOnceWith(version)
+    expect(api.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(
+      operation === 'write' ? ['/user', path, '/user'] : [path, '/user'],
+    )
+    for (const client of [accounts, new Accounts(dir)])
+      expect(await client.run({ action: 'list' })).toMatchObject({
+        accounts: [{ version, state: 'connected' }],
+      })
+
+    api.mockImplementation(original)
+    expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+      kind: 'overview',
+    })
+    expect(new Headers(api.mock.calls.at(-1)?.[1]?.headers).get('authorization')).toMatch(
+      / replacement$/,
+    )
+  },
+)
+
+it.each([
+  ['unchanged token', 1, 'repo'],
+  ['different identity', 2, 'repo'],
+  ['different scopes', 1, 'repo, user'],
+  ['unknown scopes', 1, ''],
+  ['REST limit', 1, 'repo'],
+] as const)(
+  'pauses when a rejected step request cannot recover the CLI binding: %s',
+  async (failure, id, scopes) => {
+    const { accounts, version, api, install, dir } = await cliFixture()
+    const work = (await accounts.session(version, new AbortController().signal, () => true))!
+    if (failure !== 'unchanged token') await install('replacement')
+    api.mockClear()
+    api.mockResolvedValueOnce(
+      new Response(null, {
+        status: 401,
+        headers: failure === 'REST limit' ? { 'retry-after': '90' } : {},
+      }),
+    )
+    api.mockResolvedValueOnce(
+      Response.json({ id, login: 'work' }, { headers: scopes ? { 'x-oauth-scopes': scopes } : {} }),
+    )
+    await expect(
+      work.stream('/repos/demo/route/actions/jobs/721/steps/1/logs'),
+    ).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(api).toHaveBeenCalledTimes(
+      failure === 'REST limit' || failure === 'unchanged token' ? 1 : 2,
+    )
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [
+        {
+          state: 'paused',
+          status: 'rejected',
+          ...(failure === 'REST limit' ? { retryAt: Date.now() + 90_000 } : {}),
+        },
+      ],
+    })
+  },
+)
+
+it('shares REST throttling, keeps GraphQL independent and pauses after rejection', async () => {
+  const { accounts, version, api, limit } = await cliFixture()
+  const controller = new AbortController()
+  accounts.onSessionEnded(() => controller.abort())
+  const work = await accounts.session(version, controller.signal, () => true)
+  if (!work) throw new Error('Expected a bound session.')
+  limit()
+  await expect(work.read('/notifications')).rejects.toMatchObject({ status: 429, dispatched: true })
+  const requests = api.mock.calls.length
+  await expect(work.read('/notifications')).rejects.toMatchObject({
+    status: 429,
+    dispatched: false,
+  })
+  expect(api).toHaveBeenCalledTimes(requests)
+  api.mockResolvedValueOnce(new Response('sensitive error', { status: 401 }))
+  await expect(work.graphql('query Who { viewer { login } }', {})).rejects.toMatchObject({
+    status: 401,
+  })
+  expect(controller.signal.aborted).toBe(true)
+  expect(await accounts.run({ action: 'list' })).toMatchObject({ accounts: [{ state: 'paused' }] })
+})
+
+it('shares secondary limits without treating ordinary access failures as throttling', async () => {
+  const { accounts, api, version, clock } = await cliFixture()
+  const session = () => accounts.session(version, new AbortController().signal, () => true)
+  const work = (await session())!
+  api.mockClear()
+  api.mockResolvedValueOnce(Response.json({ message: 'Forbidden' }, { status: 403 }))
+  await expect(work.read('/notifications')).rejects.toMatchObject({ status: 403, dispatched: true })
+  api.mockResolvedValueOnce(
+    Response.json(
+      { message: 'You have exceeded a secondary rate limit.' },
+      {
+        status: 403,
+        headers: { 'x-ratelimit-remaining': '803' },
+      },
+    ),
+  )
+  await expect(work.read('/notifications')).rejects.toMatchObject({ status: 429, dispatched: true })
+  await expect((await session())!.read('/notifications')).rejects.toMatchObject({
+    status: 429,
+    dispatched: false,
+  })
+  const query = 'query Who { viewer { login } }'
+  const limited = { errors: [{ extensions: { code: 'RATE_LIMITED' } }] }
+  api.mockResolvedValueOnce(Response.json(limited))
+  expect(await work.graphql(query, {})).toEqual(limited)
+  await expect((await session())!.graphql(query, {})).rejects.toMatchObject({
+    status: 429,
+    dispatched: false,
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+  clock.mockReturnValue(Date.now() + 61_000)
+  api.mockResolvedValueOnce(Response.json([]))
+  expect(await work.read('/notifications')).toEqual([])
+})
+
+it.each([
+  ['PATCH', 205, true],
+  ['DELETE', 204, true],
+  ['DELETE', 202, false],
+  ['PATCH', 200, false],
+] as const)(
+  'requires the notification response for %s when GitHub returns %i',
+  async (method, status, accepted) => {
+    const { accounts, version, api } = await cliFixture()
+    const work = (await accounts.session(version, new AbortController().signal, () => true))!
+    api.mockImplementation(async (url) => {
+      if (String(url).endsWith('/user'))
+        return Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+      return new Response(null, { status })
+    })
+    const attempt = work.write(method, '/notifications/threads/71')
+    if (accepted) await expect(attempt).resolves.toBeNull()
+    else await expect(attempt).rejects.toMatchObject({ status: 0, dispatched: true })
+  },
+)
+
+it('keeps a dispatched write uncertain when its session ends before the response arrives', async () => {
+  const { accounts, api, version } = await cliFixture()
+  const owner = new AbortController()
+  const work = (await accounts.session(version, owner.signal, () => true))!
+  api.mockImplementation(async (url) => {
+    if (String(url).endsWith('/user'))
+      return Response.json({ id: 1, login: 'work' }, { headers: { 'x-oauth-scopes': 'repo' } })
+    owner.abort()
+    return Response.json({ data: { addComment: { id: 'new' } } })
+  })
+  await expect(
+    work.write('POST', '/graphql', { query: 'mutation Post { addComment { id } }' }),
+  ).rejects.toMatchObject({ status: 0, dispatched: true })
+})

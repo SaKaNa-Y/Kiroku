@@ -1,3 +1,4 @@
+import type { ChecksOverview } from '../../shared/checks'
 import type { WorkItem, WorkResult, WorkRole } from '@kiroku/github-sync/work'
 
 export type WorkRow = { item: WorkItem; roles: WorkRole[] }
@@ -129,5 +130,37 @@ export function rememberGitHubDestination(destination?: Destination) {
     else localStorage.removeItem(key)
   } catch {
     /* A navigation hint is optional. */
+  }
+}
+
+/** A head observation can refresh check evidence. It cannot renew
+ * the merge or approval facts that went with a different commit. */
+export function observedChecks(item: WorkItem, latest: ChecksOverview): WorkItem {
+  const pull = item.pull
+  if (!pull) return item
+  const checks = {
+    passed: latest.partial ? 'UNKNOWN' : 'SUCCESS',
+    failed: 'FAILURE',
+    running: 'PENDING',
+    none: 'NONE',
+    cancelled: 'UNKNOWN',
+    skipped: 'UNKNOWN',
+    unknown: 'UNKNOWN',
+  } as const
+  const status = checks[latest.state]
+  if (pull.head === latest.sha)
+    return pull.checks === status ? item : { ...item, pull: { ...pull, checks: status } }
+  return {
+    ...item,
+    pull: {
+      ...pull,
+      head: latest.sha,
+      checks: status,
+      mergeable: 'UNKNOWN',
+      mergeState: 'UNKNOWN',
+      queued: null,
+      requested: null,
+      review: 'UNKNOWN',
+    },
   }
 }
