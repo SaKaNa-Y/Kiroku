@@ -390,3 +390,63 @@ it('stores identifiers without titles, prose or view handles and isolates local 
   })
   expect(writeHistory(key, history)).toBe(false)
 })
+
+it('keeps one notice per verified correction after import and preserves its state through retries and expiry', () => {
+  const item = row([])
+  item.record.lifecycle = 'archived'
+  const change = {
+    id: crypto.randomUUID(),
+    uuid,
+    url,
+    at: now + 1,
+    previous: 'b'.repeat(40),
+    original: 'b'.repeat(40),
+    corrected: 'c'.repeat(40),
+    gap: false,
+    cases: ['date', 'month'].map((caseId, i) => ({
+      decisionId: 'display',
+      caseId,
+      from: 'original',
+      tested: 'commit:example/calendar@' + 'a'.repeat(40),
+      line: 12 + i,
+      resultLine: 8,
+      missingRules: false,
+      retest: false,
+      status: 'unknown' as const,
+      checks: [{ rule: 'tree' as const, result: 'unknown' as const }],
+    })),
+  }
+  const current = collect(view, [item], { corrections: [change] })
+  expect(refresh(null, current, now + 2).events).toHaveLength(0)
+  const initial = refresh(null, collect(view, [item]), now)
+  const gap = collect(view, [item], { corrections: [{ ...change, gap: true }] })
+  expect(refresh(initial, gap, now + 2).events).toHaveLength(0)
+  const history = refresh(initial, current, now + 2)
+  expect(history.events).toMatchObject([{ kind: 'correction', unread: true }])
+  const [first] = history.events
+  expect(resolve(collect(view, [item]), first)).toBeUndefined()
+  expect(resolve(current, first)?.fact?.line).toBe(12)
+  const displayed = update(history, first.id, 'displayed', now + 3)!
+  const dismissed = update(displayed, first.id, 'done', now + 4)!
+  const retry = collect(view, [item], {
+    corrections: [{ ...change, cases: change.cases.map((c) => ({ ...c, status: 'match' })) }],
+  })
+  const reread = refresh(dismissed, retry, now + 5)
+  expect(reread.events).toEqual(dismissed.events)
+  expect(reread.events[0].unread).toBe(false)
+  expect(resolve(retry, first)?.fact?.correction?.cases[0].status).toBe('match')
+  const second = {
+    ...change,
+    id: crypto.randomUUID(),
+    previous: change.corrected,
+    corrected: 'd'.repeat(40),
+    at: now + 6,
+  }
+  const targets = collect(view, [item], { corrections: [second, change] })
+  const both = refresh(reread, targets, now + 7)
+  expect(both.events.map((e) => e.unread)).toEqual([true, false])
+  const expired = refresh(both, targets, both.events[1].expires!)
+  expect(expired.events).toEqual([both.events[0]])
+  expect(refresh(expired, targets, both.events[1].expires! + 1)).toEqual(expired)
+  expect(JSON.stringify(expired)).not.toContain(change.corrected)
+})

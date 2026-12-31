@@ -2,6 +2,7 @@ import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import type { RecordFacts, Result } from '#src/facts'
 import { commitIdentity } from '#src/fields'
 import { validEntry, type SnapshotEntry } from '#src/snapshot'
+import type { ReuseBasis } from '#src/archive-evidence'
 import { collectTargets } from '#src/targets'
 
 type Phase = 'patch' | 'integrated' | 'release'
@@ -36,6 +37,8 @@ export interface EligibilityEvidence {
   builds?: ReadonlyMap<number, false | { build: string; contains: ReadonlySet<string> }>
   /** Line of the Reuse declaration and the verified comparison link. */
   comparisons?: ReadonlyMap<number, string>
+  /** Verified mapping for the local build on this Reuse line. Never inferred from a nearby PR. */
+  reuseBasis?: ReadonlyMap<number, ReuseBasis>
   /** Line of the Check and build identity resolved from supporting evidence. */
   identifiedChecks?: ReadonlyMap<number, string>
   held?: boolean
@@ -58,6 +61,7 @@ interface CaseResult {
   target?: Target
   /** Original execution lines. Reuse does not add an attempt. */
   lines: number[]
+  reuse?: { from: string; tested: string; line: number }
 }
 interface Action {
   line: number
@@ -190,7 +194,10 @@ function evaluateCase(
       return result('pending')
   }
   lines.push(source.result.at.line)
-  return result('reused')
+  return {
+    ...result('reused'),
+    reuse: { from: reuse.from, tested: source.build, line: reuse.at.line },
+  }
 }
 
 const resolve = targetResolver()

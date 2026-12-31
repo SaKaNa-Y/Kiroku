@@ -1,5 +1,15 @@
 import { Dialog } from '@base-ui/react/dialog'
-import { Fragment, useEffect, useLayoutEffect, useEffectEvent, useRef, useState } from 'react'
+import { InboxNavigation } from './button'
+import { ArchiveReview } from './records/ArchiveReview'
+import {
+  Fragment,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Account } from '../../../shared/accounts'
 import type { CollectionView, RecordDetail } from '../../../shared/bridge'
@@ -178,13 +188,17 @@ export interface Passage {
   recordRef: string
   line?: number
   evidence?: number[]
+  correction?: string
   displayed?: () => void
 }
 
 export function RecordPassage({ passage, close }: { passage: Passage; close: () => void }) {
   const { viewId, recordRef, line, displayed } = passage
   const { t } = useTranslation()
-  const marks = useRef<HTMLPreElement>(null)
+  const marks = useRef<HTMLDivElement>(null)
+  const change = useContext(InboxNavigation)?.local?.corrections?.find(
+    (c) => c.id === passage.correction,
+  )
   const required = [
     ...new Set([line, ...(passage.evidence ?? [])].filter((n): n is number => !!n)),
   ].sort((a, b) => a - b)
@@ -209,11 +223,11 @@ export function RecordPassage({ passage, close }: { passage: Passage; close: () 
     const nodes = Array.from(marks.current.querySelectorAll('mark'))
     if (
       !nodes.length ||
-      nodes.length !== required.length ||
+      nodes.length !== (change ? change.cases.length * 2 : required.length) ||
       nodes.some((node) => !node.textContent?.trim())
     )
       return
-    nodes[0].scrollIntoView({ block: 'center' })
+    if (!change) nodes[0].scrollIntoView({ block: 'center' })
     const pending = new Set(nodes)
     const stop = nodes.map((node) =>
       onVisible(node, () => {
@@ -222,7 +236,7 @@ export function RecordPassage({ passage, close }: { passage: Passage; close: () 
       }),
     )
     return () => stop.forEach((release) => release())
-  }, [detail, displayed, required.length])
+  }, [detail, displayed, required.length, change])
   const lines = detail?.text.split(/\r?\n/)
   return (
     <Dialog.Root
@@ -238,13 +252,15 @@ export function RecordPassage({ passage, close }: { passage: Passage; close: () 
             <Dialog.Title>{line ? t('sourceLine', { line }) : t('triage.openRecord')}</Dialog.Title>
             <Dialog.Close>{t('recap.return')}</Dialog.Close>
           </header>
-          <div className="recap-body">
-            {detail === null ? (
+          <div className="recap-body" ref={marks}>
+            {detail === null || (passage.correction && !change) ? (
               <p role="alert">{t('triage.missingRecord')}</p>
             ) : !detail ? (
               <p role="status">{t('triage.loading')}</p>
+            ) : change ? (
+              <ArchiveReview key={change.id} change={change} lines={lines} />
             ) : lines && line && lines[line - 1]?.trim() ? (
-              <pre ref={marks}>
+              <pre>
                 {required.map((n, i) => (
                   <Fragment key={n}>
                     {lines.slice(required[i - 1] ?? 0, n - 1).join('\n')}

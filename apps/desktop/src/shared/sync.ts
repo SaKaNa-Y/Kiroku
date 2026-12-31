@@ -36,6 +36,7 @@ export const syncGrants = z
 export type SyncGrants = z.infer<typeof syncGrants>
 export const syncRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), viewId, previewId: z.optional(preview) }),
+  z.strictObject({ action: z.literal('compare'), viewId, correction: z.uuidv4() }),
   z.strictObject({ action: z.literal('archive'), viewId }),
   z.strictObject({ action: z.literal('start'), viewId }),
   z.strictObject({ action: z.literal('retry'), viewId }),
@@ -54,7 +55,40 @@ export interface SyncSummary {
   archiveCommit?: string
 }
 
+interface Criteria {
+  status: 'review' | 'unknown' | 'match'
+  checks: {
+    rule: 'tree' | 'runtime' | 'dependencies' | 'inputs'
+    result: 'same' | 'changed' | 'unknown'
+  }[]
+}
+
+export interface ArchiveCorrection {
+  id: string
+  uuid: string
+  at: number
+  url: string
+  previous: string
+  corrected: string
+  original: string
+  cases: (Criteria & {
+    decisionId: string
+    caseId: string
+    from: string
+    tested: string
+    line: number
+    resultLine: number
+    reason?: string
+    check?: string
+    missingRules: boolean
+    retest: boolean
+    current?: Criteria
+  })[]
+  gap: boolean
+}
+
 export interface SyncState {
+  corrections?: ArchiveCorrection[]
   grants: SyncGrants
   folder: string
   stage: 'idle' | 'checking' | 'saving' | 'preview' | 'blocked' | 'failed' | 'waiting'

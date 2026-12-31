@@ -16,6 +16,7 @@ import type { SyncGrants } from '../shared/sync'
 import type { ActiveCollection } from './collection'
 import { SyncQueue } from './sync-queue'
 import { reconcile } from './sync-recovery'
+import type { GitHubSession } from './github-session'
 import { RecordsSync } from './sync'
 
 vi.mock('@kiroku/records/sync', async (importOriginal) => ({
@@ -86,7 +87,7 @@ async function setup(reference = false, waits = [url]) {
       ...view,
       ...source,
       files,
-      writable: new Set(['app']),
+      writable: new Set(files.keys()),
       ...(await host.access()),
     }),
     save: async (_, changes, verified) => {
@@ -96,7 +97,7 @@ async function setup(reference = false, waits = [url]) {
       if (changes.length) {
         acquired()
         try {
-          await host.apply('base', commit, changes, 'refs/heads/main', verified)
+          await host.apply('base', commit, changes, 'refs/heads/main', verified, source.inventory)
         } finally {
           released()
         }
@@ -140,6 +141,7 @@ async function setup(reference = false, waits = [url]) {
   const backgroundAt = vi.fn(() => 0)
   let onPaused: ((version: string) => void) | undefined
   let onRotated: ((version: string) => void) | undefined
+  const graphql = vi.fn<GitHubSession['graphql']>(async () => undefined)
   const create = () =>
     new RecordsSync(
       profile,
@@ -150,6 +152,8 @@ async function setup(reference = false, waits = [url]) {
         },
       },
       {
+        session: async (_, _signal, current) =>
+          ({ current, graphql, account: { id: 1 } }) as unknown as GitHubSession,
         set onPaused(handler: typeof onPaused) {
           onPaused = handler
         },
@@ -230,6 +234,9 @@ async function setup(reference = false, waits = [url]) {
         { action: 'configure', viewId: next.viewId, grants: { ...grants, frequency } },
       )
     },
+    graphql,
+    compare: (correction: string) =>
+      sync.request(active, { viewId, action: 'compare', correction }),
     database: join(profile, 'sync.sqlite'),
     queue: new SyncQueue(profile),
     archive: () => sync.request(active, { viewId, action: 'archive' }),
@@ -257,6 +264,7 @@ async function setup(reference = false, waits = [url]) {
     id,
     root,
     inventory,
+    view,
     source,
     files,
     preflight,
@@ -1783,3 +1791,310 @@ it.each(
     expect((await status()).grants.privateSources).toEqual(privateSources)
   },
 )
+
+const previous = 'b'.repeat(40)
+const corrected = 'c'.repeat(40)
+const tested = 'a'.repeat(40)
+const archived = (linked = true) => {
+  const uuid = crypto.randomUUID()
+  const build = 'commit:example/calendar@' + tested
+  const criteria = { kind: 'tree', source: 'record', assessment: 'met', evidence: 'compare' }
+  const ids = ['day', 'month', 'year']
+  const uses = ids.map((caseId, i) => ({
+    decisionId: 'display',
+    caseId,
+    from: 'original',
+    tested: build,
+    target: 'local:b',
+    phase: 'integrated',
+    merge: { delivery: url, mergeCommit: previous },
+    conditions: i === 1 ? undefined : [criteria],
+  }))
+  const item = parseRecord({
+    directory: 'archive',
+    number: '002',
+    recordRef: crypto.randomUUID(),
+    text: [
+      '# Calendar',
+      '## Current summary',
+      '- **ID** `' + uuid + '`',
+      '- **Assessment** `confirmed` Dates.',
+      '- **Archive** `finding` `resolved` Dates fit.' +
+        (linked ? ' [Archive evidence](#archive-evidence)' : ''),
+      '- **Delivery** `fix` `ours` [PR](' + url + ')',
+      '## 2026-01-01',
+      '- **Decision** `selected` `id=display` Show the date.',
+      ...ids.map((id) => '  - **Case** `' + id + '` Show the ' + id + '.'),
+      '### `integrated` `for=display` [Tested](https://github.com/example/calendar/commit/' +
+        tested +
+        ')',
+      '- **Check** Display both parts.',
+      '  - `passed` `covers=day,month,year` `id=original`',
+      '### `integrated` `for=display`',
+      ...ids.flatMap((id) => [
+        '- **Reuse** `build=b`',
+        '  - `covers=' + id + '` `from=original`',
+        '  - **Change** Only a comment changed. [Target](' + url + '/commits/' + previous + ')',
+        '  - **Reason** The layout is identical.',
+      ]),
+      '## Compare',
+      'Display the date.',
+      '## Archive evidence',
+      '```json',
+      JSON.stringify({ record: uuid, reused: uses }),
+      '```',
+      '## Revision comparison',
+      '```json',
+      JSON.stringify({
+        record: uuid,
+        cases: [
+          {
+            decisionId: 'display',
+            caseId: 'year',
+            from: 'original',
+            tested: build,
+            corrected,
+            retest: true,
+          },
+        ],
+      }),
+      '```',
+    ].join('\n'),
+  })
+  const [record] = resolveInventory('calendar', [{ projectId: 'app', records: [item] }]).projects[0]
+    .records
+  expect(record.diagnostics).toEqual([])
+  return record
+}
+
+function trees(oid = corrected, tree = tested) {
+  return {
+    data: {
+      viewer: { databaseId: 1 },
+      repository: {
+        nameWithOwner: 'Example/Calendar',
+        visibility: 'PUBLIC',
+        tested: { oid: tested, tree: { oid: tested } },
+        corrected: { oid, tree: { oid: tree } },
+      },
+    },
+  }
+}
+async function correctionFixture() {
+  const fixture = await setup()
+  const { merged, inventory, files } = fixture
+  if (!merged.ok) throw new Error('Missing merged result')
+  merged.data.mergeCommit = corrected
+  const at = '2026-01-01T00:00:00Z'
+  const old = { state: 'merged', observedAt: at, mergedAt: at, mergeCommit: previous }
+  const snapshot = JSON.stringify({ schemaVersion: 1, targets: { [url]: old } })
+  files.set('app', snapshot)
+  const records = inventory.projects[0].records
+  records.push(archived(), archived(), archived(false))
+  return { ...fixture, old, snapshot, records, merged }
+}
+it('compares only a verified correction, shares tree reads and keeps each archived record separate', async () => {
+  const f = await correctionFixture()
+  const before = structuredClone(f.records)
+  f.graphql.mockResolvedValue(trees())
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await f.status()).corrections).toBeUndefined()
+  expect(f.graphql).not.toHaveBeenCalled()
+  await f.decide('confirm')
+  const changes = (await f.status()).corrections!
+  expect(f.records).toEqual(before)
+  expect(f.graphql).toHaveBeenCalledOnce()
+  expect(f.graphql.mock.calls[0][1]).toEqual({
+    owner: 'example',
+    repo: 'calendar',
+    tested,
+    corrected,
+  })
+  expect(changes).toHaveLength(3)
+  expect(changes[0]).toMatchObject({
+    previous,
+    corrected,
+    cases: [
+      { caseId: 'year', status: 'review' },
+      { caseId: 'month', status: 'unknown' },
+      { caseId: 'day', status: 'match' },
+    ],
+  })
+  expect(changes[1].uuid).not.toBe(changes[0].uuid)
+  expect(changes[2]).toMatchObject({ gap: true, cases: [] })
+  await f.restart()
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(f.readBatch).toHaveBeenCalledOnce()
+  expect(f.graphql).toHaveBeenCalledOnce()
+  expect((await f.status()).corrections).toEqual(changes)
+  f.rotate()
+  expect((await f.status()).corrections).toBeUndefined()
+})
+
+it('retries an unavailable tree in place without polling the PR, writing or following another repository', async () => {
+  const f = await correctionFixture()
+  f.graphql.mockResolvedValueOnce(trees(previous))
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await f.decide('confirm')
+  const [first] = (await f.status()).corrections!
+  expect(first.cases.find((c) => c.caseId === 'day')?.status).toBe('unknown')
+  f.graphql.mockResolvedValueOnce(trees(corrected, 'f'.repeat(40)))
+  await f.compare(first.id)
+  const [retry] = (await f.status()).corrections!
+  expect(retry).toMatchObject({ id: first.id, at: first.at, previous, corrected })
+  expect(retry.cases.find((c) => c.caseId === 'day')?.status).toBe('review')
+  expect(f.readBatch).toHaveBeenCalledOnce()
+  expect(f.save).toHaveBeenCalledOnce()
+  await f.configure('off', undefined, { read: false })
+  await expect(f.compare(first.id)).rejects.toThrow()
+  expect(f.graphql).toHaveBeenCalledTimes(2)
+})
+it.each(['cancel', 'blocked', 'timestamp', 'unknown', 'archive-only', 'edited'] as const)(
+  'never compares or delivers a correction for %s',
+  async (control) => {
+    const f = await correctionFixture()
+    if (control === 'blocked')
+      f.preflight.mockImplementationOnce(() => {
+        throw new Error('conflict')
+      })
+    if (control === 'timestamp') f.merged.data.mergeCommit = previous
+    if (control === 'unknown') delete f.merged.data.mergeCommit
+    if (control === 'archive-only') f.records.shift()
+    if (control === 'edited') f.files.set('app', f.snapshot.replace(previous, 'f'.repeat(40)))
+    await f.start()
+    await vi.advanceTimersByTimeAsync(0)
+    if ((await f.status()).preview) await f.decide(control === 'cancel' ? 'cancel' : 'confirm')
+    if (control === 'archive-only') expect(f.readBatch).not.toHaveBeenCalled()
+    if (control === 'cancel' || control === 'blocked')
+      expect(f.files.get('app')).toEqual(f.snapshot)
+    expect(f.graphql).not.toHaveBeenCalled()
+    expect((await f.status()).corrections).toBeUndefined()
+  },
+)
+
+it('keeps the same events across JSON reformatting and a second verified correction', async () => {
+  const f = await correctionFixture()
+  f.graphql.mockResolvedValueOnce(trees())
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await f.decide('confirm')
+  const first = (await f.status()).corrections!
+  const record = f.records[1]
+  const original = record.archiveEvidence!
+  const { record: uuid, reused } = JSON.parse(original)
+  record.archiveEvidence = JSON.stringify({ reused, record: uuid }, null, 2)
+  await f.restart()
+  expect((await f.status()).corrections).toEqual(first)
+  // A substituted target cannot inherit this correction.
+  record.archiveEvidence = original.replaceAll(previous, 'e'.repeat(40))
+  expect((await f.status()).corrections?.some((c) => c.uuid === uuid)).toBe(false)
+  record.archiveEvidence = JSON.stringify({ record: uuid, reused }, null, 4)
+  const next = 'd'.repeat(40)
+  f.merged.data.mergeCommit = next
+  f.graphql.mockResolvedValueOnce(trees(next))
+  // A new write grant requires a fresh observation in this scope.
+  await f.configure('15', undefined, { commit: true })
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  const changes = (await f.status()).corrections!
+  expect(changes.slice(3)).toEqual(first)
+  expect(changes[0]).toMatchObject({ original: previous, previous: corrected, corrected: next })
+  expect(changes[0].id).not.toBe(first[0].id)
+  expect(f.graphql.mock.calls[1][1]).toMatchObject({ tested, corrected: next })
+})
+
+it('publishes a journaled correction only after the saved change passes recovery', async () => {
+  const f = await correctionFixture()
+  f.save.mockImplementationOnce(() => {
+    throw new Error('interrupted')
+  })
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await f.decide('confirm')
+  const [row] = f.queue.all()
+  const event = row.pending?.corrections?.[0]
+  expect(event?.previous).toBe(previous)
+  expect((await f.status()).corrections).toBeUndefined()
+  vi.mocked(reconcile).mockResolvedValueOnce('blocked')
+  await f.restart()
+  expect((await f.status()).corrections).toBeUndefined()
+  expect(f.graphql).not.toHaveBeenCalled()
+  vi.mocked(reconcile).mockResolvedValueOnce('completed')
+  f.graphql.mockResolvedValue(trees())
+  await f.restart()
+  expect((await f.status()).corrections?.[0].id).toEqual(event?.id)
+  await f.restart()
+  expect((await f.status()).corrections).toHaveLength(3)
+  expect(f.graphql).toHaveBeenCalledOnce()
+})
+
+it('does not authorize a comparison after account rotation during a tree request', async () => {
+  const f = await correctionFixture()
+  f.graphql.mockImplementationOnce(async () => {
+    f.pause()
+    return trees()
+  })
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  await f.decide('confirm')
+  expect(f.graphql).toHaveBeenCalledOnce()
+  expect((await f.status()).corrections).toBeUndefined()
+  expect(f.queue.all()).toEqual([])
+})
+
+it.each([false, true])(
+  'requires verified earlier facts before changing an archive-only project (trusted: %s)',
+  async (trusted) => {
+    const f = await correctionFixture()
+    const archiveRecords = f.records.splice(1)
+    f.inventory.projects.push({ projectId: 'earlier', records: archiveRecords })
+    f.view.projects.push({
+      projectId: 'earlier',
+      path: 'earlier',
+      label: 'Earlier',
+      recordCount: 3,
+    })
+    f.files.set('earlier', f.snapshot)
+    const other = { ...f.old, mergeCommit: 'f'.repeat(40) }
+    f.files.set('app', JSON.stringify({ schemaVersion: 1, targets: { [url]: other } }))
+    if (trusted) {
+      const [saved] = f.queue.all()
+      saved.destinationKey = 'local'
+      saved.observations[url] = {
+        entry: { ...other, state: 'merged' },
+        visibility: 'public',
+        retained: [['earlier', { ...f.old, state: 'merged' }]],
+      }
+      f.queue.put(saved)
+      await f.restart()
+    }
+    f.graphql.mockResolvedValue(trees())
+    await f.start()
+    await vi.advanceTimersByTimeAsync(0)
+    await f.decide('confirm')
+    expect(f.readBatch).toHaveBeenCalledOnce()
+    expect(f.save).toHaveBeenCalledOnce()
+    expect(f.files.get('app')).toContain(corrected)
+    if (trusted) {
+      expect(f.files.get('earlier')).toContain(corrected)
+      expect((await f.status()).corrections).toHaveLength(3)
+    } else {
+      expect(f.files.get('earlier')).toEqual(f.snapshot)
+      expect((await f.status()).corrections).toBeUndefined()
+      expect(f.graphql).not.toHaveBeenCalled()
+    }
+  },
+)
+it('withholds a denied private correction from the journal, tree reader and renderer', async () => {
+  const f = await correctionFixture()
+  f.merged.data.visibility = 'private'
+  await f.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect((await f.status()).corrections).toBeUndefined()
+  expect(f.queue.all()[0].corrections).toBeUndefined()
+  expect(f.files.get('app')).toEqual(f.snapshot)
+  expect(f.graphql).not.toHaveBeenCalled()
+})

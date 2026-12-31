@@ -1,3 +1,4 @@
+import { correction } from './archive-corrections'
 import { validProjectPath } from '@kiroku/records'
 import { validEntry, type SnapshotEntry } from '@kiroku/records/sync'
 import { SQLiteSyncStorage } from '@kiroku/records/sync/sqlite'
@@ -109,6 +110,7 @@ const session = z.object({
   next: z.optional(count),
   state,
   observations,
+  corrections: z.optional(z.array(correction)),
   unsaved,
   manualRetry: problems,
   pollUnsaved: unsaved,
@@ -119,6 +121,7 @@ const session = z.object({
   pending: z.optional(
     z.object({
       id: z.optional(z.string()),
+      corrections: z.optional(z.array(correction)),
       publicResults: z.optional(
         observations.check(
           z.refine((values) =>

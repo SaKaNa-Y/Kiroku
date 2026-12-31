@@ -154,5 +154,41 @@ export function readMarkdown(text: string, includeImages = false) {
       blocks.push({ type: 'paragraph', ...item(node) })
     }
   }
-  return { blocks, links }
+  // A missing, empty or ambiguous section cannot support a comparison.
+  function sections() {
+    const unique = new Map<string, number | null>()
+    for (const [index, heading] of root.children.entries()) {
+      if (heading.type !== 'heading') continue
+      const slug = toString(heading)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+        .replaceAll(' ', '-')
+      unique.set(slug, heading.depth === 2 && !unique.has(slug) ? index : null)
+    }
+    const evidence: string[] = []
+    const metadata = new Set([
+      'current-summary',
+      'archive-evidence',
+      'reuse-evidence',
+      'revision-comparison',
+    ])
+    for (const [slug, index] of unique) {
+      if (index == null || metadata.has(slug)) continue
+      const block = root.children[index + 1]
+      if (
+        block &&
+        (block.type === 'paragraph' || block.type === 'list' || block.type === 'code') &&
+        toString(block, { includeHtml: false }).trim()
+      )
+        evidence.push(slug)
+    }
+    function data(title: string) {
+      const index = unique.get(title.toLowerCase().replaceAll(' ', '-'))
+      if (index == null || toString(root.children[index]) !== title) return
+      const block = root.children[index + 1]
+      if (block?.type === 'code' && block.lang === 'json') return block.value
+    }
+    return { evidence, data }
+  }
+  return { blocks, links, sections }
 }

@@ -70,6 +70,7 @@ export async function archiveAfterSave(
   targets: string[],
   authorize: () => Promise<void>,
   journal: () => void,
+  sameTree?: (url: string, tested: string, merged: string) => Promise<boolean>,
 ) {
   // A grant change can invalidate the cache while the status commit is still due.
   const unverified = new Set(targets.filter((url) => !session.observations[url]))
@@ -92,6 +93,7 @@ export async function archiveAfterSave(
     sourceId: session.sourceId,
     observed,
     unverified,
+    sameTree,
     revision,
     branch,
     on: new Date().toISOString().slice(0, 10),

@@ -294,3 +294,61 @@ it('counts duplicate attachments toward 64 MiB and recovers a larger archive', a
     expect(await readFile(join(dir, moved, file))).toEqual(proof)
   expect(git('status', '--porcelain')).toBe('AM note')
 }, 15000)
+
+it('writes only the verified reuse from the Calendar example and preserves its archive on recovery', async () => {
+  const { session, git, journal, write } = await setup()
+  const markdown = await readFile(
+    new URL('../../../../examples/records/archive-reuse.md', import.meta.url),
+    'utf8',
+  )
+  const sample = markdown.split('````markdown\n')[1].split('````')[0]
+  const sameTree = vi.fn(async () => false)
+  const run = async (text: string) => {
+    await write(path + '/record.md', text)
+    git('commit', '--only', '--allow-empty', '-qm', 'Save reuse evidence', path + '/record.md')
+    return archiveAfterSave(
+      session,
+      git('rev-parse', 'HEAD'),
+      git('symbolic-ref', 'HEAD'),
+      [url],
+      async () => {},
+      journal,
+      sameTree,
+    )
+  }
+  for (const changed of [
+    sample.replace('"target": "local:b"', '"target": "local:c"'),
+    sample.replace('"mergeCommit": "b', '"mergeCommit": "e'),
+    sample.replace('id=original', 'id=other'),
+    sample
+      .replace('covers=month', 'covers=day,month')
+      .replace('`passed` `covers=day,month`', '`failed` `covers=day,month`'),
+    sample.replace('## Compare', '## Missing'),
+    sample.replace('## Compare', '## Compare\n\n## Compare!'),
+    sample.replace(/The assessor compared.+/, ''),
+    sample.replace('"evidence": "compare"', '"evidence": "missing"'),
+    sample.replace(', "evidence": "compare"', ''),
+    sample.replace('(#compare)', '(#unrelated)'),
+    sample.replace('## Reuse evidence', '## No evidence'),
+  ])
+    expect(await run(changed)).toBeUndefined()
+  expect(sameTree).not.toHaveBeenCalled()
+  expect(await run(sample)).toBeUndefined()
+  expect(sameTree).toHaveBeenCalledWith(url, 'a'.repeat(40), 'b'.repeat(40))
+  expect(journal).not.toHaveBeenCalled()
+  sameTree.mockResolvedValue(true)
+  expect(await run(sample)).toMatchObject({ count: 1 })
+  const saved = git('show', 'HEAD:' + moved + '/record.md')
+  expect(saved).toContain('[Archive evidence](#archive-evidence)')
+  const used = JSON.parse(saved.split('## Archive evidence\n\n```json\n')[1].split('```')[0])
+  expect(used.reused).toMatchObject([
+    {
+      decisionId: 'display',
+      caseId: 'day',
+      from: 'original',
+      merge: { delivery: url, mergeCommit: 'b'.repeat(40) },
+    },
+  ])
+  expect(await checkArchive(session, async () => {})).toBe(true)
+  expect(git('status', '--porcelain')).toBe('AM note')
+}, 20000)

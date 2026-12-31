@@ -20,13 +20,20 @@ import {
 } from './history'
 
 const empty: CollectionView['projects'] = []
-type Open = (recordRef: string, line?: number, displayed?: () => void, evidence?: number[]) => void
+type Open = (
+  recordRef: string,
+  line?: number,
+  displayed?: () => void,
+  evidence?: number[],
+  correction?: string,
+) => void
 
 interface Snapshot {
   view: CollectionView
   account?: string
   history: History
   targets: Map<string, Destination>
+  corrections?: SyncState['corrections']
 }
 
 export function useRecordInbox(
@@ -64,10 +71,12 @@ export function useRecordInbox(
     let active = true
     const observe = (sync?: SyncState) => {
       if (!active || forgotten.current === view) return
+      const accessible = sync?.grants.read ? sync : undefined
+      const corrections = accessible?.corrections
       const targets = collect(
         view,
         work.items,
-        sync?.grants.read && sync.stage === 'idle' ? sync : undefined,
+        accessible?.stage === 'idle' ? accessible : { corrections },
       )
       const before = live.current?.history ?? saved
       const history = refresh(before, targets, Date.now())
@@ -78,15 +87,15 @@ export function useRecordInbox(
       ) {
         show({ scope, connection: view.connectionId, counts: baseline(work.items) })
       }
-      live.current = { view, account: version, history, targets }
+      live.current = { view, account: version, history, targets, corrections }
       set(live.current)
     }
 
     const watch =
       version &&
       view.connectionId &&
-      view.recordLinks?.some(
-        (link) => !link.archived && link.roles.some(({ role }) => role === 'wait'),
+      view.recordLinks?.some((link) =>
+        link.roles.some(({ role }) => (link.archived ? role === 'fix' : role === 'wait')),
       )
     // This observer only reads the current local Sync snapshot. It never
     // starts a status check, modifies grants or reads a preview.
@@ -120,6 +129,7 @@ export function useRecordInbox(
   if (!view?.inboxScope || !filters) return
   const collection = view.inboxScope
   const notices: RecordNotice[] = []
+  let corrections: SyncState['corrections']
   // A refresh swaps the view before Home has loaded the new rows. Preserve
   // the same authorized list during that gap, never a different connection.
   if (
@@ -128,6 +138,7 @@ export function useRecordInbox(
     snapshot.account === version &&
     !work?.failed
   ) {
+    if (snapshot.view === view) corrections = snapshot.corrections
     const visible = snapshot.history.events.filter((event) => resolve(snapshot.targets, event))
     const related = relatedNotices(visible)
     for (const notice of visible) {
@@ -136,19 +147,31 @@ export function useRecordInbox(
       const { target, fact } = resolved
       const { record, project } = target
       const link = notice.link ? fact?.link : undefined
+      const correction = fact?.correction
+      if (correction && snapshot.view !== view) continue
+      const summary =
+        correction &&
+        t('archiveReview.totals', {
+          review: correction.cases.filter((c) => c.status === 'review').length,
+          unknown: correction.cases.filter((c) => c.status === 'unknown').length,
+          match: correction.cases.filter((c) => c.status === 'match').length,
+        })
       const latest = record.lifecycle === 'archived' ? 'archived' : fact?.latest
       const label = t(`recordInbox.${notice.kind}`, { number: link?.target })
       const status = latest && t(`recordInbox.${latest}`)
       notices.push({
         id: notice.id,
+        correction,
         group: notice.group,
         expires: notice.expires,
         ...related.get(notice.id),
         title: record.title || t('untitled'),
-        description: [project.label + ' ' + record.number, label, fact?.text, status]
+        description: [project.label + ' ' + record.number, label, summary, fact?.text, status]
           .filter(Boolean)
           .join(' · '),
-        repo: link?.repo ?? target.repo,
+        repo: correction
+          ? correction.url.split('/').slice(3, 5).join('/')
+          : (link?.repo ?? target.repo),
         pull: link?.target,
         unread: notice.unread,
         done: !!notice.expires,
@@ -182,7 +205,33 @@ export function useRecordInbox(
 
   return {
     collection,
+    viewId: view.viewId,
     notices,
+    corrections,
+    async compare(correction) {
+      const current = live.current
+      if (
+        !view ||
+        current?.view !== view ||
+        current.account !== version ||
+        !current.corrections?.some((c) => c.id === correction && !c.gap)
+      )
+        return false
+      const result = await window.kiroku
+        .sync({ action: 'compare', viewId: view.viewId, correction })
+        .catch(() => undefined)
+      if (result?.status !== 'ok' || !result.data.grants.read) return false
+      const updated = result.data.corrections?.find((change) => change.id === correction)
+      return (
+        !!updated &&
+        updated.cases.every(
+          (row) =>
+            row.status !== 'unknown' &&
+            row.checks.every((c) => c.result !== 'unknown') &&
+            !row.current?.checks.some((c) => c.result === 'unknown'),
+        )
+      )
+    },
     summary: summary?.counts,
     // The first scan can finish while a folder picker is open.
     dismissSummary: () => show(undefined),
@@ -212,6 +261,7 @@ export function useRecordInbox(
               change(id, 'displayed')
             },
         destination.fact?.evidence,
+        destination.fact?.correction?.id,
       )
     },
   }

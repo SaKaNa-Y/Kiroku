@@ -61,6 +61,16 @@ async function repository(root, verified) {
       targets: { [target]: { state: 'open', isDraft: false, observedAt: '2026-04-06T09:08:07Z' } },
     }),
   )
+  if (verified === 'reuse') {
+    const example = await readFile(
+      new URL('../../../examples/records/archive-reuse.md', import.meta.url),
+      'utf8',
+    )
+    await writeFile(
+      join(root, 'calendar/findings/001-cost/record.md'),
+      example.split('````markdown\n')[1].split('````')[0],
+    )
+  }
   git('add', '.')
   git('commit', '-qm', 'initial')
   await writeFile(join(root, 'note'), 'staged')
@@ -70,11 +80,13 @@ async function repository(root, verified) {
 }
 
 export function registerSync(fixture) {
-  for (const verified of [false, true])
+  for (const verified of [false, true, 'reuse'])
     test(
-      verified
-        ? 'archive a verified fix separately through bilingual Sync'
-        : 'preview, cancel and save one shared merge from the bilingual Sync menu',
+      verified === 'reuse'
+        ? 'archive reuse and open a later correction from the Records Inbox'
+        : verified
+          ? 'archive a verified fix separately through bilingual Sync'
+          : 'preview, cancel and save one shared merge from the bilingual Sync menu',
       { timeout: 45000 },
       async (t) => {
         const { app, token, home, restart } = await fixture(t)
@@ -84,16 +96,36 @@ export function registerSync(fixture) {
         const page = await app.firstWindow()
         page.setDefaultTimeout(8000)
         await app.evaluate(
-          ({ BrowserWindow, dialog }, { path, target }) => {
+          ({ BrowserWindow, dialog }, { path, target, reuse }) => {
             // Hidden windows lack native focus. Keep the IPC user activation check.
             BrowserWindow.getAllWindows()[0].webContents.isFocused = () => true
             dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
             const identity = globalThis.fetch
             globalThis.lookups = []
+            globalThis.merge = (reuse ? 'b' : 'a').repeat(40)
             globalThis.fetch = async (url, init) => {
               if (String(url) !== 'https://api.github.com/graphql') return identity(url, init)
               const { variables } = JSON.parse(init.body)
               globalThis.lookups.push(variables)
+              if (variables.tested) {
+                const { tested, corrected } = variables
+                if (corrected.startsWith('c') && !globalThis.retry)
+                  return Response.json({ data: null })
+                return Response.json({
+                  data: {
+                    viewer: { databaseId: 42 },
+                    repository: {
+                      nameWithOwner: 'example/calendar',
+                      visibility: 'PUBLIC',
+                      tested: { oid: tested, tree: { oid: 'd'.repeat(40) } },
+                      corrected: {
+                        oid: corrected,
+                        tree: { oid: corrected.startsWith('b') ? 'd'.repeat(40) : 'e'.repeat(40) },
+                      },
+                    },
+                  },
+                })
+              }
               const date = '2026-04-07T09:08:07Z'
               return Response.json({
                 data: {
@@ -109,14 +141,14 @@ export function registerSync(fixture) {
                       updatedAt: date,
                       closedAt: date,
                       mergedAt: date,
-                      mergeCommit: { oid: 'a'.repeat(40) },
+                      mergeCommit: { oid: globalThis.merge },
                     },
                   },
                 },
               })
             }
           },
-          { path, target },
+          { path, target, reuse: verified === 'reuse' },
         )
         const language = async (value) => {
           await page.evaluate(
@@ -261,6 +293,59 @@ export function registerSync(fixture) {
           assert.equal(git('log', '-1', '--format=%s'), 'chore(records): archive verified records')
           assert.match(git('show', 'HEAD:calendar/archive/001-cost/record.md'), /\*\*Archive\*\*/)
           assert.equal(git('status', '--porcelain'), initial)
+          if (verified === 'reuse') {
+            const archived = 'calendar/archive/001-cost/record.md'
+            const original = git('show', 'HEAD:' + archived)
+            assert.match(original, /## Archive evidence/)
+            const tested = 'a'.repeat(40)
+            const previous = 'b'.repeat(40)
+            const corrected = 'c'.repeat(40)
+            const pair = { owner: 'example', repo: 'calendar', tested }
+            assert.deepEqual((await lookups()).at(-1), { ...pair, corrected: previous })
+            // Changing archive permission invalidates prior observations. The active
+            // records still need this PR, so Sync checks it again.
+            await language('en')
+            await page.locator('.sync-options summary').click()
+            await grants.last().uncheck()
+            await button('Save settings').click()
+            await page.locator('.sync-options:not([open])').waitFor()
+            await page.keyboard.press('Escape')
+            await app.evaluate((_, oid) => {
+              globalThis.merge = oid
+            }, corrected)
+            const earlier = git('rev-list', 'HEAD').split('\n')
+            await button('Sync').click()
+            await page.waitForFunction((prior) => {
+              const latest = document.querySelector('.sync-summary code')?.title
+              return latest && !prior.includes(latest)
+            }, earlier)
+            await page.keyboard.press('Escape')
+            await page.locator('.toolbar .inbox-entry').click()
+            const row = page.locator('.triage-open').filter({ hasText: 'Calendar dates' })
+            await row.click()
+            const detail = page.locator('.triage-destination .archive-review')
+            await detail.getByText('Unconfirmed', { exact: true }).first().waitFor()
+            assert.deepEqual((await lookups()).filter((v) => v.tested).at(-1), {
+              ...pair,
+              corrected,
+            })
+            await app.evaluate(() => {
+              globalThis.retry = true
+            })
+            await detail.getByText('Retry comparison').click()
+            await detail.getByText('Needs review', { exact: true }).waitFor()
+            await button('Open record').click()
+            const opened = page.locator('.recap-body .archive-review')
+            await opened.getByText('Git tree · Different').waitFor()
+            for (const oid of [previous, corrected, tested])
+              await opened.getByText(oid, { exact: false }).first().waitFor()
+            assert.equal(await opened.locator('mark').count(), 2)
+            assert.equal(await row.count(), 1)
+            assert.equal(git('show', 'HEAD:' + archived), original)
+            assert.equal(git('rev-list', '--count', 'HEAD'), '4')
+            assert.equal(git('status', '--porcelain'), initial)
+            return
+          }
           assert.equal((await lookups()).length, 2)
           await button('立即归档已验证的记录').click()
           await page.getByText(/没有符合条件的记录/).waitFor()

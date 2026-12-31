@@ -116,6 +116,11 @@ export interface RecordFacts extends Omit<RecordInput, 'text'> {
   deliveries: (Field & { role?: string; ownership?: string; target?: Citation })[]
   nextActions: (Field & { when?: string; build?: string | null })[]
   reuses: Reuse[]
+  /** Optional, inert Markdown evidence. Resolve only through a unique archive link. */
+  evidenceSections?: string[]
+  archiveEvidence?: string
+  reuseEvidence?: string
+  revisionComparison?: string
   decisionPending?: boolean
   decisions: Decision[]
   checks: Check[]

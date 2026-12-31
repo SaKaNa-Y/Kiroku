@@ -8,7 +8,7 @@ const event = z.strictObject({
   id: z.uuidv4(),
   group: z.uuidv4(),
   uuid: z.string(),
-  kind: z.enum(['decision', 'hold', 'conflict', 'ready', 'closed']),
+  kind: z.enum(['correction', 'decision', 'hold', 'conflict', 'ready', 'closed']),
   anchor: z.string(),
   requiresSync: z.optional(z.boolean()),
   link: z.optional(z.string()),
@@ -21,6 +21,7 @@ const event = z.strictObject({
   morning: z.optional(z.iso.date()),
 })
 const schema = z.strictObject({
+  baselineAt: z.optional(instant),
   states: z.record(z.string(), z.enum(['active', 'open', 'closed', 'merged'])),
   events: z.array(event),
 })
@@ -93,16 +94,30 @@ export function refresh(
   const states = { ...before?.states }
   const arrivals: Notice[] = []
   for (const [uuid, target] of targets) {
-    if (target.record.lifecycle !== 'active') continue
     let group: string | undefined
     for (const [anchor, fact] of target.facts) {
-      const { kind, state } = fact
+      const { kind, state, correction } = fact
+      if (target.record.lifecycle !== 'active' && !correction) continue
       if (!state) continue
       const key = uuid + '/' + anchor
       const previous = before?.states[key]
       if (state === 'inactive') delete states[key]
       else states[key] = state
       if (!before || state === previous) continue
+      if (correction) {
+        if (correction.at <= (before.baselineAt ?? 0)) continue
+        arrivals.push({
+          id: crypto.randomUUID(),
+          group: crypto.randomUUID(),
+          uuid,
+          anchor,
+          kind,
+          at: correction.at,
+          requiresSync: true,
+          unread: true,
+        })
+        continue
+      }
       if (state !== 'active' && !(state === 'closed' && previous === 'open')) continue
       const url = fact.link?.url
       // A hold lifting after a known merge makes the step available,
@@ -122,7 +137,15 @@ export function refresh(
       })
     }
   }
-  return expire({ states, events: [...arrivals, ...(before?.events ?? [])] }, now)
+  arrivals.sort((a, b) => b.at - a.at)
+  return expire(
+    {
+      baselineAt: before?.baselineAt ?? now,
+      states,
+      events: [...arrivals, ...(before?.events ?? [])],
+    },
+    now,
+  )
 }
 
 // Three calendar months, clamping the last days of a long month.

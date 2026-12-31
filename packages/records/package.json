@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./git": "./src/git-store.ts",
+    "./archive-evidence": "./src/archive-evidence.ts",
     "./archive": "./src/archive-plan.ts",
     "./eligibility": "./src/eligibility.ts",
     "./sync/sqlite": "./src/sync-sqlite.ts",
@@ -26,7 +27,8 @@
     "mdast-util-definitions": "catalog:records",
     "mdast-util-to-string": "catalog:records",
     "remark-parse": "catalog:records",
-    "unified": "catalog:records"
+    "unified": "catalog:records",
+    "zod": "catalog:desktop"
   },
   "devDependencies": {
     "@types/mdast": "catalog:types",

@@ -1,0 +1,37 @@
+.archive-review {
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-block: 12px;
+  padding: 12px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.archive-review code {
+  font-size: 12px;
+  user-select: text;
+}
+.archive-review .archive-case {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.archive-review ul {
+  margin: 4px 0 8px;
+  padding-inline-start: 20px;
+}
+.archive-review p {
+  margin: 6px 0;
+  color: var(--sub);
+}
+.archive-review button {
+  margin: 5px 8px 5px 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: inherit;
+}
+.archive-review button:hover {
+  background: var(--line);
+}
