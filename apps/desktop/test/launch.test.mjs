@@ -64,6 +64,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
     'githubAccounts',
     'githubChecks',
     'githubReview',
+    'githubRelated',
     'githubWork',
     'onGitHubAccessDenied',
     'onGitHubSessionEnded',
@@ -485,7 +486,7 @@ test('the built window runs offline in its own profile', { timeout: 90000 }, asy
   assert.equal(await sidebar.isVisible(), false)
   assert.doesNotMatch(await body.innerText(), /return fare/)
   await page.locator('.collection-switch').click()
-  await page.getByRole('button', { name: '打开已有集合' }).click()
+  await openAndRecheck(page.getByRole('button', { name: '打开已有集合' }))
   await page.getByRole('heading', { name: '选择项目' }).waitFor()
   await page.getByRole('button', { name: /导入警告/ }).click()
   await page
@@ -988,25 +989,44 @@ async function checkRefresh(page, examples, agenda, sidebar, resize, application
   await page.locator('.attempt-lost').waitFor()
   assert.equal(await attempts.count(), 1)
   assert.equal(await attempts.locator('[aria-pressed=true]').count(), 0)
-  const broken = JSON.parse(declaration)
-  broken.projects[0].name = ''
-  broken.projects[0].path = 'absent'
-  await writeFile(manifest, JSON.stringify(broken))
-  await refresh.click()
-  await page.locator('.refresh-warning').click()
-  await page
-    .locator('.refresh-problem > p')
-    .filter({ hasText: 'The project folder must exist' })
-    .waitFor()
-  await page.locator('.attempt-lost').waitFor()
-  await page.locator('.refresh-problem summary').click()
-  await page
-    .locator('.refresh-problem .diagnostics')
-    .getByText(/The name must fit/)
-    .waitFor()
-  await writeFile(manifest, declaration)
-  await page.locator('.refresh-problem button').click()
-  await page.locator('.refresh-controls [data-success=true]').waitFor()
+  // Keep watcher notifications pending while exercising the manual retry.
+  // Otherwise an automatic refresh can remove the retry button or clear its
+  // success icon. CollectionWatch resends pending changes until consumed.
+  const resume = await application.evaluateHandle(({ BrowserWindow }) => {
+    const frame = BrowserWindow.getAllWindows()[0].webContents.mainFrame
+    const send = frame.send
+    frame.send = function (channel, ...args) {
+      if (channel !== 'kiroku:collection-changed') return send.call(this, channel, ...args)
+    }
+    return () => {
+      frame.send = send
+    }
+  })
+  try {
+    const broken = JSON.parse(declaration)
+    broken.projects[0].name = ''
+    broken.projects[0].path = 'absent'
+    await writeFile(manifest, JSON.stringify(broken))
+    await refresh.click()
+    await page.locator('.refresh-warning').click()
+    await page
+      .locator('.refresh-problem > p')
+      .filter({ hasText: 'The project folder must exist' })
+      .waitFor()
+    await page.locator('.attempt-lost').waitFor()
+    await page.locator('.refresh-problem summary').click()
+    await page
+      .locator('.refresh-problem .diagnostics')
+      .getByText(/The name must fit/)
+      .waitFor()
+    await writeFile(manifest, declaration)
+    await page.locator('.refresh-problem button').click()
+    await page.locator('.refresh-controls [data-success=true]').waitFor()
+    assert.equal(await page.locator('.refresh-warning').count(), 0)
+  } finally {
+    await resume.evaluate((release) => release())
+    await resume.dispose()
+  }
   await writeFile(record, body.replace('e8f47452', 'd8f47452'))
   await refresh.click()
   await page.locator('.missing-record').waitFor()
@@ -1481,7 +1501,7 @@ test(
     }, sample)
     await page.getByRole('heading', { name: 'Kiroku' }).waitFor()
     await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'en' }))
-    await page.getByRole('button', { name: 'Open Existing Collection' }).click()
+    await openAndRecheck(page.getByRole('button', { name: 'Open Existing Collection' }))
     const resize = async (width) => {
       await app.evaluate(
         ({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setSize(w, 480),
@@ -1501,8 +1521,16 @@ test(
     await lifecycle.selectOption('active')
     await page.getByText('Active records have no archive outcome.').waitFor()
     await page.getByRole('button', { name: /Inactive Resolved/ }).click()
-    await list.evaluate((el) => {
+    // Reader saves the position in its scroll listener. Let that event run
+    // before changing lists and removing the listener.
+    await list.evaluate(async (el) => {
+      if (el.scrollTop === 40) return
+      const scroll = new Promise((resolve) =>
+        el.addEventListener('scroll', resolve, { once: true }),
+      )
       el.scrollTop = 40
+      if (el.scrollTop !== 40) throw new Error('Expected a scrollable list')
+      await scroll
     })
     await sidebar.getByRole('button', { name: /Findings/ }).click()
     await sidebar.getByRole('button', { name: /Records/ }).click()

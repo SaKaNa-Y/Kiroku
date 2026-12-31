@@ -28,6 +28,20 @@ export function useWorkLabels() {
   } satisfies Record<WorkStatus, string>
 }
 
+export function useCheckLabels() {
+  const { t } = useTranslation()
+  const unknown = t('workState.unconfirmed')
+  return {
+    SUCCESS: t('workState.passed'),
+    FAILURE: t('workState.failure'),
+    ERROR: t('workState.failure'),
+    PENDING: t('workState.pending'),
+    EXPECTED: t('workState.pending'),
+    NONE: t('workState.noChecks'),
+    UNKNOWN: unknown,
+  }
+}
+
 function PullEvidence({ pr }: { pr: PullFacts }) {
   const { t } = useTranslation()
   const unknown = t('workState.unconfirmed')
@@ -38,15 +52,7 @@ function PullEvidence({ pr }: { pr: PullFacts }) {
     NONE: t('workState.none'),
     UNKNOWN: unknown,
   }[pr.review]
-  const checks = {
-    SUCCESS: t('workState.passed'),
-    FAILURE: t('workState.failure'),
-    ERROR: t('workState.failure'),
-    PENDING: t('workState.pending'),
-    EXPECTED: t('workState.pending'),
-    NONE: t('workState.noChecks'),
-    UNKNOWN: unknown,
-  }[pr.checks]
+  const checks = useCheckLabels()[pr.checks]
   const merge = {
     CLEAN: t('workState.clean'),
     DIRTY: t('workState.conflicting'),

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { nextRead } from '../related/visits'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
 import type {
@@ -44,6 +45,7 @@ export function useReview(
   account: Account,
   observeHead: () => (sha: string) => void,
   onSubmitted: () => void,
+  onOpen: (ticket: number) => void,
 ) {
   const [data, setData] = useState<ReviewData>()
   const [status, setStatus] = useState<Status>()
@@ -151,10 +153,12 @@ export function useReview(
     if (!active.current) return false
     const before = current.current
     setPreviousPending(undefined)
+    const ticket = nextRead()
     const observed = observeHead()
     const result = await call({ kind: 'open', repo: item.repo, number: item.number, id: item.id })
     if (!active.current) return false
     if (result.kind === 'opened') {
+      onOpen(ticket)
       observed(result.data.head)
       if (
         !afterWrite &&

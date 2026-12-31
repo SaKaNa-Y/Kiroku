@@ -1,3 +1,6 @@
+import { within } from '../../shared/related'
+import type { RelatedControl } from './related'
+import { nextRead, arrive, dropRecord, initialVisits, type Move } from './related/visits'
 import type { ChecksOverview } from '../../shared/checks'
 import type { WorkScope } from '../../shared/bridge'
 import type { WorkItem, WorkRequest, WorkResult } from '@kiroku/github-sync/work'
@@ -40,6 +43,23 @@ function applyPermissions(results: Results, incoming: WorkItem[]): Results {
   }
 }
 
+// A refreshed conversation does not renew an existing review snapshot or
+// log reader. Reset only the panels whose own handles the main process revoked.
+function usePanel() {
+  const [key, reset] = useState(0)
+  const started = useRef(0)
+  const opened = useCallback((ticket: number) => {
+    started.current = ticket
+  }, [])
+  function deny(ticket: number) {
+    if (started.current && started.current <= ticket) {
+      started.current = 0
+      reset(ticket)
+    }
+  }
+  return { key, opened, deny }
+}
+
 export function useGitHubWork({ version, sessionOnly }: Account) {
   const { reload, offline } = useGitHub()
   const [destination, setDestination] = useState(() =>
@@ -47,18 +67,30 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   )
   const [open, setOpen] = useState(!!destination)
   const [{ list, recent }, setResults] = useState<Results>({ recent: [] })
+  const links = useRef<RelatedControl>(null)
+  const review = usePanel()
+  const checks = usePanel()
+  const [visits, setVisits] = useState(initialVisits)
   const [thread, setThread] = useState<Reader>()
+  const visible = useRef(thread)
+  useLayoutEffect(() => {
+    visible.current = thread
+  }, [thread])
   const [waits, setWaits] = useState(() => new Map<string, string>())
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
   const sequence = useRef(0)
-  const invalidate = useCallback(() => ++sequence.current, [])
+  const invalidate = useCallback(() => {
+    sequence.current = nextRead()
+    return sequence.current
+  }, [])
   useLayoutEffect(() => {
     function lock() {
       invalidate()
       if (open) setDestination((previous) => previous ?? { version, id: thread?.item.id })
       setResults({ recent: [] })
       setThread(undefined)
+      setVisits(initialVisits)
       setPending(undefined)
       setError(undefined)
     }
@@ -74,6 +106,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       setWaits(new Map())
       setResults({ recent: [] })
       setThread(undefined)
+      setVisits(initialVisits)
       rememberGitHubDestination()
       reload()
     })
@@ -88,13 +121,14 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   }
 
   function hideDenied(ticket: number, denied?: WorkScope, resume?: string) {
-    const keep = ({ item, confirmed }: Observation) => {
-      if (confirmed > ticket) return true
-      if (!denied) return !!resume && item.id !== resume
-      return (
-        item.repo.toLowerCase() !== denied.repo.toLowerCase() ||
-        (denied.number !== undefined && item.number !== denied.number)
-      )
+    const thread = visible.current
+    if (thread && thread.confirmed <= ticket) links.current?.deny(ticket, denied)
+    const affected = (item: WorkItem) =>
+      denied ? within(denied, item) : !resume || item.id === resume
+    const keep = ({ item, confirmed }: Observation) => confirmed > ticket || !affected(item)
+    if (thread && affected(thread.item)) {
+      review.deny(ticket)
+      checks.deny(ticket)
     }
     // A later page confirms only the row. It cannot renew access to the previous body.
     setResults((old) => {
@@ -106,6 +140,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
       return { recent, list: { ...old.list, rows, deferred, partial } }
     })
     setThread((current) => (current && keep(current) ? current : undefined))
+    if (thread && !keep(thread)) setVisits(initialVisits)
     if (ticket === sequence.current && thread && !keep(thread)) {
       remember()
       setError('inaccessible')
@@ -113,12 +148,17 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   }
 
   useLayoutEffect(() =>
-    window.kiroku.onGitHubAccessDenied((owner, scope) => {
+    window.kiroku.onGitHubAccessDenied((owner, scope, started) => {
       if (owner !== version) return
-      // Discard in-flight pages. A reply started before this denial cannot
-      // restore private text, even when it arrives after the user navigates.
-      const ticket = invalidate()
-      setPending(undefined)
+      // A new selection or refresh supersedes an older related lookup. The
+      // denial still removes older summaries and bodies within its scope.
+      // Keep the original order for a second link lookup in the same
+      // conversation, even if no new conversation request was necessary.
+      const ticket = started ?? nextRead()
+      if (ticket >= sequence.current) {
+        sequence.current = ticket
+        setPending(undefined)
+      }
       hideDenied(ticket, scope)
     }),
   )
@@ -146,7 +186,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     invalidateReview(id)
   }
 
-  async function load(request: WorkRequest) {
+  async function load(request: WorkRequest, move?: Move) {
     if (offline) return
     const ticket = invalidate()
     submitted.current.clear()
@@ -165,9 +205,13 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     if (!data || data.kind === 'error') {
       const reason = data?.reason ?? 'unavailable'
       setError(reason)
+      // A failed visit to a different node leaves the current conversation
+      // and its return path intact. Retry still has to read the destination.
+      if (data && reason === 'unavailable' && move && request.kind === 'resume') return
       if (reason === 'account' || reason === 'unavailable') {
         setResults({ recent: [] })
         setThread(undefined)
+        setVisits(initialVisits)
       }
       if (reason === 'account') reload()
       return
@@ -175,6 +219,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     if (data.kind === 'overview') {
       if (request.kind === 'overview') {
         setThread(undefined)
+        setVisits(initialVisits)
         setDestination(undefined)
         remember()
       }
@@ -205,6 +250,9 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
         list?.deferred.find(({ item }) => item.id === data.item.id)
       const visit = { item: latestItem(known?.item, data.item), confirmed: ticket }
       setDestination(undefined)
+      // The old body may have been revoked while this request was in flight.
+      // Restore only navigation positions after the latest request confirms the item.
+      setVisits((previous) => arrive(previous.items.length ? previous : visits, data.item.id, move))
       setThread({ ...data, confirmed: ticket })
       setResults((old) =>
         applyPermissions(
@@ -251,6 +299,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     invalidate()
     setPending(undefined)
     setThread(undefined)
+    setVisits(initialVisits)
     setError(undefined)
     remember()
     if (!list) void load({ kind: 'overview' })
@@ -265,6 +314,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     } else {
       invalidate()
       setThread(undefined)
+      setVisits(initialVisits)
       setDestination(undefined)
       setPending(undefined)
       setResults((old) => ({ recent: old.recent }))
@@ -281,6 +331,16 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
 
   return {
     open,
+    visits,
+    links,
+    review,
+    checks,
+    recordUnavailable(selection: string) {
+      setVisits((previous) => dropRecord(previous, selection))
+    },
+    visitLocal(id: string, move: Move) {
+      setVisits((previous) => arrive(previous, id, move))
+    },
     waits,
     toggleWait,
     observeHead,

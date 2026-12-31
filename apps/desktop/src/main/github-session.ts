@@ -6,6 +6,8 @@ import type { Account } from '../shared/accounts'
 // Main-process capability. Never accept raw paths, methods or GraphQL from the renderer.
 // Responses are the decoded JSON payload or null for a successful empty response.
 export interface GitHubSession {
+  /** Request order assigned by this frame's main process, never supplied by the renderer. */
+  readOrder?: number
   denied?(scope: WorkScope): void
   account: Account
   /** Cancellation for the active request. */

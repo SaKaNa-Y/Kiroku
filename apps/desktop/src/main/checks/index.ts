@@ -63,7 +63,10 @@ class Reader {
   readonly pending = new Map<string, { run: RunRef; job: number }>()
   readonly loading = new Map<string, object>()
   generation = 0
-  constructor(target: Target) {
+  constructor(
+    target: Target,
+    readonly openedAt: number,
+  ) {
     this.target = target
   }
 
@@ -249,11 +252,16 @@ class Scope {
 
 const scopes = new WeakMap<AbortSignal, Scope>()
 
-export async function denyChecks(lifetime: AbortSignal, denied: AccessDenied['scope']) {
+export async function denyChecks(
+  lifetime: AbortSignal,
+  denied: AccessDenied['scope'],
+  order?: number,
+) {
   const scope = scopes.get(lifetime)
   if (!scope) return
   const waits = []
-  for (const [id, { target }] of scope.readers) {
+  for (const [id, { target, openedAt }] of scope.readers) {
+    if (order !== undefined && openedAt > order) continue
     if (
       target.repo.toLowerCase() === denied.repo.toLowerCase() &&
       (denied.number === undefined || target.number === denied.number)
@@ -444,7 +452,7 @@ export async function runChecks(
         return denied
       if (!reader) {
         if (scope.readers.size >= 8) return { kind: 'error', reason: 'busy' }
-        reader = new Reader({ repo: request.repo, number: request.number })
+        reader = new Reader({ repo: request.repo, number: request.number }, session.readOrder ?? 0)
         scope.readers.set(id, reader)
       }
     }

@@ -1,11 +1,12 @@
 import type { CollectionView } from '../../shared/bridge'
-import type { Level } from './recap/context'
+import { related, type Level } from './recap/context'
+import { Related, History } from './related'
 import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
-import { Recap } from './recap/Recap'
+import { Recap, LinkedRecord } from './recap/Recap'
 import { ReplyAnchor } from './recap/Source'
 import { Dialog } from '@base-ui/react/dialog'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { WorkItem, WorkRole } from '@kiroku/github-sync/work'
 import type { Account } from '../../shared/accounts'
@@ -299,16 +300,60 @@ function Reader({
   reviewing: boolean
   onFocusChange: (full: boolean) => void
 }) {
-  const [selected, selectReply] = useState<{ id: string; level?: Level }>()
+  const { visits, links } = session
+  const visit = visits.items[visits.index]
+  const initial = visit?.position
+  const reader = useRef<HTMLElement>(null)
+  const [selected, selectReply] = useState<{ id: string; level?: Level } | undefined>(
+    initial?.reply,
+  )
+  const [anchor, setAnchor] = useState<string | undefined>(initial?.anchor)
+  const [unavailable, miss] = useState(false)
+  function focusSource(id?: string) {
+    const node = id
+      ? Array.from(reader.current?.querySelectorAll<HTMLElement>('[data-comment]') ?? []).find(
+          (node) => node.dataset.comment === id,
+        )
+      : reader.current?.querySelector<HTMLElement>('[data-description]')
+    if (!node) {
+      title.current?.focus()
+      miss(true)
+      return
+    }
+    miss(false)
+    setAnchor(id)
+    node.focus({ preventScroll: true })
+    node.scrollIntoView({ block: 'center' })
+  }
+  useLayoutEffect(() => {
+    if (!reader.current || !initial) return
+    if (initial.anchor) focusSource(initial.anchor)
+    else reader.current.scrollTop = initial.top
+  }, [initial])
+  function navigate(to: number | 'link', id: string, record?: string) {
+    if (session.pending) return
+    const from = { top: reader.current?.scrollTop ?? 0, anchor, reply: selected }
+    const move = { to, from, record }
+    if (id === session.thread?.item.id) session.visitLocal(id, move)
+    else void session.load({ kind: 'resume', id }, move)
+  }
   const reply = selected?.id
   const { account } = useGitHub()
-  const anchor = useRef<HTMLButtonElement>(null)
+  const replyAnchor = useRef<HTMLButtonElement>(null)
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
   const { thread } = session
   useEffect(() => {
-    title.current?.focus({ preventScroll: true })
-  }, [thread?.item.id])
+    if (!initial?.anchor) title.current?.focus({ preventScroll: true })
+  }, [thread?.item.id, initial])
+  const record =
+    visit?.record &&
+    collection &&
+    thread &&
+    related(collection, thread.item).find((link) => link.selection === visit.record)
+  useLayoutEffect(() => {
+    if (visit?.record && !record) session.recordUnavailable(visit.record)
+  }, [visit, record, session])
   if (!thread) return null
   const row = session.list?.rows.find((row) => row.item.id === thread.item.id) ?? {
     item: session.recent.find((entry) => entry.id === thread.item.id) ?? thread.item,
@@ -327,12 +372,17 @@ function Reader({
   const stamp = (when: string) =>
     new Date(when).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' })
   return (
-    <article className="work-reader" key={item.id}>
+    <article className="work-reader" ref={reader} key={item.id}>
       <header>
         <button onClick={session.closeReader}>
           <span className="icon i-lucide-arrow-left" aria-hidden />
           {t('work.overview')}
         </button>
+        <History
+          visits={visits}
+          pending={!!session.pending}
+          move={(index) => navigate(index, visits.items[index].id)}
+        />
         <button
           disabled={!!session.pending}
           onClick={() => void session.load({ kind: 'read', target: item.url })}
@@ -351,86 +401,150 @@ function Reader({
         <h2 tabIndex={-1} ref={title}>
           {item.title}
         </h2>
-        <small>
-          {item.author && '@' + item.author + ' · '}
-          {t('work.updated', { date: stamp(item.updatedAt) })}
-        </small>
-        <WorkDetails
-          row={row}
-          since={session.waits.get(item.id)}
-          toggleWait={() => session.toggleWait(item)}
-        />
-        {stale ? (
-          <div className="work-action">
-            <small role="status">{t('workState.stale')}</small>
+        {record && collection ? (
+          <div className="recap">
+            <LinkedRecord
+              key={collection.viewId + record.recordRef}
+              view={collection}
+              link={record}
+              onUnavailable={() => session.recordUnavailable(record.selection)}
+              item={item}
+              full
+            />
           </div>
         ) : (
           <>
-            {account && (
-              <ReviewPanel
-                item={item}
-                account={account}
-                onFocusChange={onFocusChange}
-                observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
-                onSubmitted={() => session.reviewSubmitted(item.id)}
-              />
-            )}
-            {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
-            {account && (
-              <ChecksPanel
-                suspended={reviewing}
-                account={account}
-                item={item}
-                evidenceVersion={session.evidenceVersion}
-                observeHead={session.observeHead}
-              />
-            )}
-            <p>{thread.body || t('work.noBody')}</p>
-            {missing && <small role="status">{t('recap.lost')}</small>}
-            {collection && linked && (!reply || missing) && (
-              <Recap key="direct" item={item} view={collection} />
-            )}
+            {unavailable && <p role="status">{t('workLinks.missing')}</p>}
+            {visits.missingRecord && <p role="status">{t('workLinks.recordMissing')}</p>}
+            <small>
+              {item.author && '@' + item.author + ' · '}
+              {t('work.updated', { date: stamp(item.updatedAt) })}
+            </small>
+            <WorkDetails
+              row={row}
+              since={session.waits.get(item.id)}
+              toggleWait={() => session.toggleWait(item)}
+            />
+            {stale ? (
+              <div className="work-action">
+                <small role="status">{t('workState.stale')}</small>
+              </div>
+            ) : (
+              <>
+                {account && (
+                  <ReviewPanel
+                    key={'review-' + session.review.key}
+                    onOpen={session.review.opened}
+                    item={item}
+                    account={account}
+                    onFocusChange={onFocusChange}
+                    observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
+                    onSubmitted={() => session.reviewSubmitted(item.id)}
+                  />
+                )}
+                {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
+                {account && (
+                  <ChecksPanel
+                    key={'checks-' + session.checks.key}
+                    onOpen={session.checks.opened}
+                    suspended={reviewing}
+                    account={account}
+                    item={item}
+                    evidenceVersion={session.evidenceVersion}
+                    observeHead={session.observeHead}
+                  />
+                )}
+                <p tabIndex={-1} data-description="true">
+                  {thread.body || t('work.noBody')}
+                </p>
+                {missing && <small role="status">{t('recap.lost')}</small>}
+                {collection && linked && (!reply || missing) && (
+                  <Recap key="direct" item={item} view={collection} />
+                )}
 
-            <h3>{t('work.comments')}</h3>
-            {thread.partial && <small>{t('work.preview')}</small>}
-            {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
-            {thread.comments.map((comment, index) => (
-              <section key={comment.id ?? index}>
-                <strong>{comment.author ? '@' + comment.author : t('work.unknownAuthor')}</strong>{' '}
-                <small>{stamp(comment.createdAt)}</small>
-                <p>{comment.body}</p>
-                {linked && comment.id && (
-                  <button
-                    ref={reply === comment.id ? anchor : undefined}
-                    className="recap-anchor"
-                    aria-pressed={reply === comment.id}
-                    onClick={() =>
-                      selectReply(
-                        !comment.id || reply === comment.id ? undefined : { id: comment.id },
-                      )
-                    }
+                <h3>{t('work.comments')}</h3>
+                {thread.partial && <small>{t('work.preview')}</small>}
+                {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
+                {thread.comments.map((comment, index) => (
+                  <section
+                    key={comment.id ?? index}
+                    data-comment={comment.id}
+                    data-selected={!!comment.id && comment.id === anchor}
+                    tabIndex={-1}
                   >
-                    {t('recap.open')}
-                  </button>
+                    <strong>
+                      {comment.author ? '@' + comment.author : t('work.unknownAuthor')}
+                    </strong>{' '}
+                    <small>{stamp(comment.createdAt)}</small>
+                    <p>{comment.body}</p>
+                    {comment.id && (
+                      <button
+                        disabled={!!session.pending}
+                        aria-label={t('workLinks.from')}
+                        title={t('workLinks.from')}
+                        aria-pressed={anchor === comment.id}
+                        onClick={() => {
+                          setAnchor(comment.id)
+                          miss(false)
+                          links.current?.reveal()
+                        }}
+                      >
+                        <span className="icon i-lucide-link-2" aria-hidden />
+                      </button>
+                    )}
+                    {linked && comment.id && (
+                      <button
+                        ref={reply === comment.id ? replyAnchor : undefined}
+                        className="recap-anchor"
+                        aria-pressed={reply === comment.id}
+                        onClick={() => {
+                          setAnchor(comment.id)
+                          selectReply(
+                            !comment.id || reply === comment.id ? undefined : { id: comment.id },
+                          )
+                        }}
+                      >
+                        {t('recap.open')}
+                      </button>
+                    )}
+                    {linked && collection && comment.id && reply === comment.id && (
+                      <ReplyAnchor.Provider value={replyAnchor}>
+                        <Recap
+                          key={comment.id}
+                          reply={comment.id}
+                          item={item}
+                          view={collection}
+                          choice={selected?.level}
+                          chooseLevel={(level) =>
+                            selectReply((current) =>
+                              current?.id === comment.id && current
+                                ? { ...current, level }
+                                : current,
+                            )
+                          }
+                        />
+                      </ReplyAnchor.Provider>
+                    )}
+                  </section>
+                ))}
+                {account && (
+                  <Related
+                    ref={links}
+                    key={thread.confirmed}
+                    thread={thread}
+                    autoOpen={visits.index > 0}
+                    openRecord={(record) => navigate('link', item.id, record)}
+                    item={item}
+                    version={account.version}
+                    collection={collection}
+                    busy={!!session.pending}
+                    comment={thread.comments.find((row) => !!anchor && row.id === anchor)}
+                    follow={(link) => navigate('link', link.id)}
+                    source={focusSource}
+                  />
                 )}
-                {linked && collection && comment.id && reply === comment.id && (
-                  <ReplyAnchor.Provider value={anchor}>
-                    <Recap
-                      key={comment.id}
-                      reply={comment.id}
-                      item={item}
-                      view={collection}
-                      choice={selected?.level}
-                      chooseLevel={(level) =>
-                        selectReply((current) =>
-                          current?.id === comment.id && current ? { ...current, level } : current,
-                        )
-                      }
-                    />
-                  </ReplyAnchor.Provider>
-                )}
-              </section>
-            ))}
+              </>
+            )}
           </>
         )}
       </div>
@@ -515,7 +629,7 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
               <Reader
                 reviewing={reviewing}
                 onFocusChange={setReviewing}
-                key={thread?.item.id}
+                key={thread?.item.id + '-' + session.visits.index}
                 session={session}
                 collection={collection}
               />

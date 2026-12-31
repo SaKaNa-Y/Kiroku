@@ -150,6 +150,31 @@ function pendingThread(
   return thread
 }
 
+it('cancels outstanding confirmations even when a newer snapshot can still be read', async () => {
+  const { session, load, run, preview, write } = await fixture()
+  session.readOrder = 4
+  const view = await load()
+  const confirm = await preview(view, { kind: 'resolve', thread: 'T1', resolved: true })
+  denyReview(session.lifetime, open, 2)
+  expect(await confirm()).toMatchObject({ kind: 'error', reason: 'stale' })
+  expect(write).not.toHaveBeenCalled()
+  expect(await run({ kind: 'compare', snapshot: view.snapshot, from: prior })).toMatchObject({
+    kind: 'compared',
+  })
+})
+
+it('retains only a newer authorized comparison after a delayed link denial', async () => {
+  const { session, load, run } = await fixture()
+  session.readOrder = 4
+  const { snapshot } = await load()
+  denyReview(session.lifetime, open, 2)
+  expect(await run({ kind: 'compare', snapshot, from: prior })).toMatchObject({ kind: 'compared' })
+  denyReview(session.lifetime, open, 5)
+  expect(await run({ kind: 'compare', snapshot, from: prior })).toMatchObject({
+    kind: 'error',
+    reason: 'stale',
+  })
+})
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'kiroku-review-'))
   onTestFinished(() => rm(directory, { recursive: true, force: true }))

@@ -8,6 +8,7 @@ import type {
 import type { AccountRequest, AccountResult } from './accounts'
 import type { ChecksInput, ChecksOutput } from './checks'
 import type { ReviewInput, ReviewOutput } from './review'
+import type { RelatedInput, RelatedOutput } from './related'
 import type { WorkInput, WorkOutput } from './github-work'
 import type { DiagnosticsBridge } from './diagnostics'
 import type { PreferenceBridge } from './preferences'
@@ -33,11 +34,14 @@ export type GitHubCliHint =
 export type WorkScope = { repo: string; number?: number }
 
 export interface GitHubApi {
-  onGitHubAccessDenied(listener: (version: string, denied: WorkScope) => void): () => void
+  onGitHubAccessDenied(
+    listener: (version: string, denied: WorkScope, started?: number) => void,
+  ): () => void
   openTokenForm(input: { type: 'classic' | 'fine-grained' }): Promise<Result<null, CommonError>>
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>
   githubReview(input: ReviewInput): Promise<Result<ReviewOutput, CommonError>>
+  githubRelated(input: RelatedInput): Promise<Result<RelatedOutput, CommonError>>
   githubWork(input: WorkInput): Promise<Result<WorkOutput, CommonError>>
   onGitHubSessionEnded(listener: (version: string) => void): () => void
   getGitHubCliHint(): Promise<Result<GitHubCliHint, CommonError>>
@@ -121,6 +125,7 @@ export const channels = {
   githubAccounts: 'kiroku:github-accounts',
   githubChecks: 'kiroku:github-checks',
   githubReview: 'kiroku:github-review',
+  githubRelated: 'kiroku:github-related',
   githubWork: 'kiroku:github-work',
   githubAccessDenied: 'kiroku:github-access-denied',
   githubSessionEnded: 'kiroku:github-session-ended',
@@ -171,6 +176,7 @@ export interface Requests extends ReaderApi {
   githubAccounts: GitHubApi['githubAccounts']
   githubChecks: GitHubApi['githubChecks']
   githubReview: GitHubApi['githubReview']
+  githubRelated: GitHubApi['githubRelated']
   githubWork: GitHubApi['githubWork']
   openTokenForm: GitHubApi['openTokenForm']
   getGitHubCliHint(input: Record<string, never>): ReturnType<GitHubApi['getGitHubCliHint']>

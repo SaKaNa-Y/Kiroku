@@ -132,11 +132,14 @@ async function offerCollection(root, app, projects) {
   }, root)
 }
 
-async function openReply(page) {
+async function openComment(page) {
   await openAndRecheck(page.getByRole('button', { name: 'Open Existing Collection', exact: true }))
   await page.locator('.toolbar .work-entry').click()
   await page.locator('.work-row').filter({ hasText: '#81' }).click()
   await page.getByText('Please include a case across midnight.').waitFor()
+}
+async function openReply(page) {
+  await openComment(page)
   await page.getByRole('button', { name: 'Read with context' }).click()
   return page.locator('.work-reader section .recap')
 }
@@ -164,6 +167,45 @@ export function registerRecap(fixture) {
     assert.match(await page.locator('.work-reader').innerText(), /#81/)
   })
 
+  test(
+    'returns to the original comment when a linked record moves to another PR',
+    { timeout: 30000 },
+    async (t) => {
+      const ctx = await fixture(t)
+      const page = await prepareWork(ctx)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await linkedCollection(ctx)
+      await openComment(page)
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').click()
+      await page
+        .locator('.related')
+        .getByRole('button', { name: /Allow enough time to walk/ })
+        .click()
+      const record = page.locator('.work-reader .recap-record')
+      await record.getByText(/Use seven minutes because/).waitFor()
+      await button('Back one visit').click()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+      await button('Forward one visit').click()
+      await record.getByText(/Use seven minutes because/).waitFor()
+      await button('Original comment').click()
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').click()
+      await page
+        .locator('.related')
+        .getByRole('button', { name: /Allow enough time to walk/ })
+        .click()
+      await record.getByText(/Use seven minutes because/).waitFor()
+      const guide = join(ctx.home, 'Transit', 'planner', 'findings', '008-walk', 'record.md')
+      const original = await readFile(guide, 'utf8')
+      await writeFile(guide, original.replace('/pull/81', '/pull/82'))
+      await page.getByText(/This linked record is unavailable/).waitFor()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+      await writeFile(guide, original)
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').waitFor()
+    },
+  )
   test(
     'keeps the selected reply while comparing linked records and historical checks',
     { timeout: 30000 },
@@ -270,6 +312,23 @@ export function registerRecap(fixture) {
       await button('Read with context').click()
       await recap.getByRole('button', { name: 'Summary' }).waitFor()
       assert.equal(await recap.locator('.recap-record').count(), 0)
+      await app.evaluate(({ BrowserWindow }) => {
+        const { ipc } = BrowserWindow.getAllWindows()[0].webContents
+        ipc.removeHandler('kiroku:get-record')
+        ipc.handle('kiroku:get-record', () => ({
+          status: 'error',
+          error: { code: 'ACCESS_DENIED' },
+        }))
+      })
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').click()
+      await page
+        .locator('.related')
+        .getByRole('button', { name: /Leave time to walk/ })
+        .click()
+      await page.getByText(/This linked record is unavailable/).waitFor()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+      assert.equal(await button('Forward one visit').count(), 0)
     },
   )
 
