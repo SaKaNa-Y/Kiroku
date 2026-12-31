@@ -1,60 +1,68 @@
+import type { WorkScope } from '../../shared/bridge'
+import { omitDenied, within } from '../../shared/related'
 import * as z from 'zod/mini'
 import type { RelatedInput, RelatedOutput, RelatedLink, RelatedGroup } from '../../shared/related'
 import { GitHubFailure, type GitHubSession } from '../github-session'
-import { AccessDenied, checkAccess, withAccess } from '../work-access'
-import { query, mentions } from './query'
+import { AccessDenied, withAccess } from '../work-access'
 import { references, keyFor } from './references'
+import { current, lookup, parent } from './response'
 
 type Target = RelatedInput['request']
 const id = z.string().check(z.regex(/^[\w+/=-]{1,256}$/))
 const repo = z.string().check(z.maxLength(256), z.regex(/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/))
 const number = z.int().check(z.positive(), z.maximum(2147483647))
-const viewer = z.object({ databaseId: number })
 const named = z.object({ nameWithOwner: repo })
 const common = { id, title: z.string().check(z.maxLength(2048)), number, repository: named }
+const pull = z.object({
+  __typename: z.literal('PullRequest'),
+  ...common,
+  pullState: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+})
 const item = z.discriminatedUnion('__typename', [
-  z.object({
-    __typename: z.literal('PullRequest'),
-    ...common,
-    pullState: z.enum(['OPEN', 'CLOSED', 'MERGED']),
-  }),
+  pull,
   z.object({ __typename: z.literal('Issue'), ...common, issueState: z.enum(['OPEN', 'CLOSED']) }),
 ])
 const next = z.object({ hasNextPage: z.boolean() })
 const prev = z.object({ hasPreviousPage: z.boolean() })
 const connection = z.object({ nodes: z.array(z.unknown()).check(z.maxLength(50)), pageInfo: next })
+const commentsPage = z.object({
+  nodes: z.array(z.unknown()).check(z.maxLength(10)),
+  pageInfo: prev,
+})
+const comment = z.object({ id, body: z.string() })
+const timelinePage = z.object({
+  nodes: z.array(z.unknown()).check(z.maxLength(50)),
+  pageInfo: prev,
+})
+const incoming = z.object({ source: item, target: z.object({ id }) })
+
+const commit = z.object({
+  oid: z.string().check(z.regex(/^[0-9a-f]{40}$/i)),
+  statusCheckRollup: z.nullable(
+    z.object({
+      state: z.enum(['SUCCESS', 'FAILURE', 'ERROR', 'PENDING', 'EXPECTED']),
+    }),
+  ),
+})
+const lastCommit = z.object({ nodes: z.tuple([z.object({ commit })]) })
 const stackData = z.object({
   size: number,
   baseRefName: z.string().check(z.minLength(1), z.maxLength(1024)),
   entries: z.object({
-    nodes: z.array(z.object({ position: number, pullRequest: item })).check(z.maxLength(100)),
+    nodes: z
+      .array(
+        z.object({
+          position: number,
+          pullRequest: z.extend(pull, {
+            headRefOid: z.optional(z.unknown()),
+            commits: z.optional(z.unknown()),
+          }),
+        }),
+      )
+      .check(z.maxLength(100)),
     pageInfo: next,
   }),
 })
-const details = z.object({
-  id,
-  number,
-  body: z.string(),
-  comments: z.object({
-    nodes: z.array(z.nullable(z.object({ id, body: z.string() }))).check(z.maxLength(10)),
-    pageInfo: prev,
-  }),
-  timelineItems: z.object({ nodes: z.array(z.unknown()).check(z.maxLength(50)), pageInfo: prev }),
-  stack: z.optional(z.nullable(z.unknown())),
-  closingIssuesReferences: z.optional(z.nullable(connection)),
-  closedByPullRequestsReferences: z.optional(z.nullable(connection)),
-})
-const envelope = z.object({
-  data: z.object({
-    viewer,
-    repository: z.extend(named, {
-      issue: z.optional(z.nullable(details)),
-      pullRequest: z.optional(z.nullable(details)),
-    }),
-  }),
-})
-const incoming = z.object({ source: item, target: z.object({ id }) })
-const record = z.record(z.string(), z.unknown())
 
 function link(node: z.infer<typeof item>): RelatedLink {
   const pull = node.__typename === 'PullRequest'
@@ -68,7 +76,7 @@ function link(node: z.infer<typeof item>): RelatedLink {
   }
 }
 
-function stack(raw: unknown, target: Target): RelatedGroup['stack'] {
+function stack(raw: unknown, target: Target, errors: (string | number)[][]): RelatedGroup['stack'] {
   const parsed = stackData.safeParse(raw)
   if (!parsed.success) return
   const {
@@ -77,21 +85,40 @@ function stack(raw: unknown, target: Target): RelatedGroup['stack'] {
     size,
   } = parsed.data
   if (pageInfo.hasNextPage || size !== nodes.length) return
+  // Response paths use the original array indices, not the stack positions.
+  const unknown = new Set<number>()
+  for (const [, entries, list, index, pr, field] of errors) {
+    if (
+      entries !== 'entries' ||
+      list !== 'nodes' ||
+      typeof index !== 'number' ||
+      index >= size ||
+      pr !== 'pullRequest' ||
+      (field !== 'commits' && field !== 'headRefOid')
+    )
+      return
+    unknown.add(index)
+  }
   const entries: RelatedLink[] = []
   const ids = new Set<string>(),
     keys = new Set<string>()
   let position = 0
-  for (const [index, row] of nodes.sort((a, b) => a.position - b.position).entries()) {
+  for (const [index, row] of nodes.entries()) {
     const entry = link(row.pullRequest)
     if (
-      !entry.pull ||
       entry.repo.toLowerCase() !== target.repo.toLowerCase() ||
-      row.position !== index + 1 ||
+      row.position > size ||
+      entries[row.position - 1] ||
       ids.has(entry.id) ||
       keys.has(keyFor(entry))
     )
       return
-    entries.push(entry)
+    const head = lastCommit.safeParse(row.pullRequest.commits).data?.nodes[0].commit
+    entry.checks =
+      !unknown.has(index) && head && head.oid === row.pullRequest.headRefOid
+        ? (head.statusCheckRollup?.state ?? 'NONE')
+        : 'UNKNOWN'
+    entries[row.position - 1] = entry
     ids.add(entry.id)
     keys.add(keyFor(entry))
     if (entry.id === target.id && entry.number === target.number) position = row.position
@@ -99,48 +126,35 @@ function stack(raw: unknown, target: Target): RelatedGroup['stack'] {
   if (position) return { position, base: baseRefName, entries }
 }
 
-function checked(session: GitHubSession, target: Target, raw: unknown) {
-  if (!session.current() || session.signal.aborted) throw new GitHubFailure(401)
-  const result = record.parse(raw)
-  checkAccess(result, target, session.account.id)
-  if (viewer.parse(record.parse(result.data).viewer).databaseId !== session.account.id)
-    throw new AccessDenied({ repo: target.repo })
-  return result
-}
-
 async function load(session: GitHubSession, target: Target): Promise<RelatedOutput> {
-  const [owner, name] = target.repo.split('/')
-  const result = checked(
-    session,
-    target,
-    await session.graphql(query(target.pull), { owner, name, number: target.number }),
-  )
-  const { repository } = envelope.parse(result).data
-  const row = target.pull ? repository.pullRequest : repository.issue
-  const errors = Array.isArray(result.errors) && result.errors.length > 0
-  if (row === null && !errors) throw new AccessDenied({ repo: target.repo, number: target.number })
-  if (
-    !row ||
-    repository.nameWithOwner.toLowerCase() !== target.repo.toLowerCase() ||
-    row.id !== target.id ||
-    row.number !== target.number
-  )
-    throw new GitHubFailure(0)
-  const direct = target.pull ? row.closingIssuesReferences : row.closedByPullRequestsReferences
-  const verifiedStack = target.pull && row.stack ? stack(row.stack, target) : undefined
-  const comments = row.comments.nodes.filter((c) => c !== null)
-  const { found, partial } = references(target, row.body, comments)
+  const result = await parent(session, target)
+  const { row, failed, stackErrors } = result
+  const directField = target.pull ? 'closingIssuesReferences' : 'closedByPullRequestsReferences'
+  const direct = connection.safeParse(row[directField]).data
+  const verifiedStack = target.pull && row.stack ? stack(row.stack, target, stackErrors) : undefined
+  const comments = commentsPage.safeParse(row.comments).data
+  const timeline = timelinePage.safeParse(row.timelineItems).data
+  const readable =
+    comments?.nodes.flatMap((raw, index) => {
+      const parsed = comment.safeParse(raw).data
+      return parsed && !failed('comments', index) ? [parsed] : []
+    }) ?? []
+  const body = typeof row.body === 'string' && !failed('body') ? row.body : ''
+  const { found, partial } = references(target, body, readable)
   const group: RelatedGroup = {
     kind: 'links',
     links: [],
     stack: verifiedStack,
     partial: !!(
-      errors ||
+      result.partial ||
       !direct ||
       direct.pageInfo.hasNextPage ||
-      row.comments.pageInfo.hasPreviousPage ||
-      comments.length !== row.comments.nodes.length ||
-      row.timelineItems.pageInfo.hasPreviousPage ||
+      typeof row.body !== 'string' ||
+      !comments ||
+      comments.pageInfo.hasPreviousPage ||
+      readable.length !== comments.nodes.length ||
+      !timeline ||
+      timeline.pageInfo.hasPreviousPage ||
       partial ||
       (row.stack && !verifiedStack)
     ),
@@ -161,17 +175,21 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
     seen.set(key, entry)
     group.links.push(entry)
   }
-  for (const raw of direct?.nodes ?? []) {
+  for (const [index, raw] of (direct?.nodes ?? []).entries()) {
     const parsed = item.safeParse(raw)
-    if (!parsed.success || (parsed.data.__typename === 'PullRequest') === target.pull) {
+    if (
+      failed(directField, index) ||
+      !parsed.success ||
+      (parsed.data.__typename === 'PullRequest') === target.pull
+    ) {
       group.partial = true
       continue
     }
     add(link(parsed.data), { closing: true })
   }
-  for (const raw of row.timelineItems.nodes) {
+  for (const [index, raw] of (timeline?.nodes ?? []).entries()) {
     const parsed = incoming.safeParse(raw)
-    if (!parsed.success || parsed.data.target.id !== target.id) {
+    if (failed('timelineItems', index) || !parsed.success || parsed.data.target.id !== target.id) {
       group.partial = true
       continue
     }
@@ -184,24 +202,45 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
     else missing.push(citation)
   }
   if (missing.length) {
-    const request = mentions(missing)
-    const response = checked(session, target, await session.graphql(request.query, request.vars))
-    if (Array.isArray(response.errors) && response.errors.length) group.partial = true
-    const data = record.parse(response.data)
-    const destination = z.object({ issueOrPullRequest: item })
-    for (const [i, ref] of missing.entries()) {
-      const result = destination.safeParse(data['r' + i])
-      const entry = result.success ? link(result.data.issueOrPullRequest) : null
-      if (entry && keyFor(ref) === keyFor(entry)) add(entry, { outgoing: { comment: ref.comment } })
-      else group.partial = true
+    const { verified, denied } = await lookup(session, target, missing)
+    if (verified.length !== missing.length) group.partial = true
+    for (const { ref, node } of verified) {
+      const parsed = item.safeParse(node)
+      if (!parsed.success) {
+        group.partial = true
+        continue
+      }
+      const entry = link(parsed.data)
+      if (keyFor(ref) !== keyFor(entry) || entry.id === target.id) {
+        group.partial = true
+        denied.push({ repo: ref.repo, number: ref.number })
+        continue
+      }
+      add(entry, { outgoing: { comment: ref.comment } })
     }
+    // A later repository denial also invalidates its earlier direct links
+    // and successful siblings, independent of the order of aliases.
+    for (const scope of denied) {
+      if (!within(scope, target)) session.denied?.(scope)
+      group.links = group.links.filter((entry) => !within(scope, entry))
+    }
+    const revoked = denied.find((scope) => within(scope, target))
+    if (revoked) throw new AccessDenied(revoked)
   }
+  current(session)
   return group
 }
 
 export async function runRelated(session: GitHubSession, target: Target): Promise<RelatedOutput> {
   try {
-    return await withAccess(session, target, (scoped) => load(scoped, target))
+    const revoked: WorkScope[] = []
+    const data = await withAccess(
+      session,
+      target,
+      (scoped) => load(scoped, target),
+      (scope) => revoked.push(scope),
+    )
+    return data.kind === 'links' ? revoked.reduce(omitDenied, data) : data
   } catch (error) {
     if (error instanceof AccessDenied) {
       if (session.current()) session.denied?.(error.scope)

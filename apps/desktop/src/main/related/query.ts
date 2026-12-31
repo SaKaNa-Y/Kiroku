@@ -6,6 +6,7 @@ const brief = `__typename
   ...on Issue { ${fields} issueState:state }
   ...on PullRequest { ${fields} pullState:state }`
 const page = 'pageInfo{hasNextPage}'
+const checks = 'headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}'
 const details = `body comments(last:10){nodes{id body} pageInfo{hasPreviousPage}}
 timelineItems(last:50,itemTypes:[CROSS_REFERENCED_EVENT]){
   nodes{...on CrossReferencedEvent {source{${brief}} target{...on Node{id}}}}
@@ -15,7 +16,7 @@ timelineItems(last:50,itemTypes:[CROSS_REFERENCED_EVENT]){
 export function query(pull: boolean) {
   const linked = pull
     ? `closingIssuesReferences(first:50){nodes{${issue}} ${page}}
-    stack{size baseRefName entries(first:100){nodes{position pullRequest{${pr}}} ${page}}}`
+    stack{size baseRefName entries(first:100){nodes{position pullRequest{${pr} ${checks}}} ${page}}}`
     : `closedByPullRequestsReferences(first:50,includeClosedPrs:true){nodes{${pr}} ${page}}`
   return `query KirokuRelated($owner:String!,$name:String!,$number:Int!){
  viewer{databaseId}

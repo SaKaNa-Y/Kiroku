@@ -191,7 +191,8 @@ export function registerImports(
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubRelated', relatedInput, async ({ version, request }, frame) => {
-    const active = await session(frame, version, true)
+    // After the user changes layers, the stack reader refreshes its read-only metadata.
+    const active = await session(frame, version)
     if (!active) return fail('ACCESS_DENIED')
     const data = await runRelated(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')

@@ -1,3 +1,4 @@
+import type { WorkScope } from '../shared/bridge'
 import { isWorkThrottled } from '@kiroku/github-sync'
 import { GitHubFailure, type GitHubSession } from './github-session'
 
@@ -24,6 +25,10 @@ export function checkAccess(
   const data = fields(result.data)
   const repository = fields(data.repository)
   const repo = target.repo.toLowerCase()
+  const missing =
+    repository.pullRequest === null ||
+    repository.issue === null ||
+    repository.issueOrPullRequest === null
   let denied = false
   for (const entry of errors) {
     const { path, type, extensions } = fields(entry)
@@ -31,7 +36,7 @@ export function checkAccess(
     if (!['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES', 'UNAUTHORIZED'].includes(code)) continue
     if (!Array.isArray(path) || !path.length) {
       if (data.repository === null) throw new AccessDenied({ repo })
-      if (code !== 'NOT_FOUND' || repository.pullRequest === null) denied = true
+      if (code !== 'NOT_FOUND' || missing) denied = true
       continue
     }
     if (path[0] !== 'repository') continue
@@ -49,16 +54,16 @@ export function checkAccess(
   if (denied) throw new AccessDenied({ repo, number: target.number })
   if (isWorkThrottled(result)) throw new GitHubFailure(429)
   if (!errors.length && data.repository === null) throw new AccessDenied({ repo })
-  if (!errors.length && repository.pullRequest === null)
-    throw new AccessDenied({ repo, number: target.number })
+  if (!errors.length && missing) throw new AccessDenied({ repo, number: target.number })
 }
 
 type Target = { repo: string; number: number }
-type Operation = { target: Target; revoked: boolean }
+type Operation = { target: Target; revoked: boolean; observe?: (scope: WorkScope) => void }
 const operations = new WeakMap<AbortSignal, Set<Operation>>()
 
 export function revokeWork(lifetime: AbortSignal, scope: { repo: string; number?: number }) {
   for (const operation of operations.get(lifetime) ?? []) {
+    operation.observe?.(scope)
     const { repo, number } = operation.target
     if (
       repo.toLowerCase() === scope.repo.toLowerCase() &&
@@ -74,10 +79,11 @@ export async function withAccess<T>(
   session: GitHubSession,
   target: Target,
   run: (scoped: GitHubSession) => Promise<T>,
+  observe?: Operation['observe'],
 ) {
   const active = operations.get(session.lifetime) ?? new Set<Operation>()
   operations.set(session.lifetime, active)
-  const op = { target, revoked: false }
+  const op = { target, revoked: false, observe }
   active.add(op)
   const current = () => !op.revoked && session.current()
   try {
