@@ -1975,13 +1975,23 @@ it.each(['cancel', 'blocked', 'timestamp', 'unknown', 'archive-only', 'edited'] 
   },
 )
 
-it('retains the archive target across a second verified correction in the same project', async () => {
+it('keeps the same events across JSON reformatting and a second verified correction', async () => {
   const f = await correctionFixture()
   f.graphql.mockResolvedValueOnce(trees())
   await f.start()
   await vi.advanceTimersByTimeAsync(0)
   await f.decide('confirm')
   const first = (await f.status()).corrections!
+  const record = f.records[1]
+  const original = record.archiveEvidence!
+  const { record: uuid, reused } = JSON.parse(original)
+  record.archiveEvidence = JSON.stringify({ reused, record: uuid }, null, 2)
+  await f.restart()
+  expect((await f.status()).corrections).toEqual(first)
+  // A substituted target cannot inherit this correction.
+  record.archiveEvidence = original.replaceAll(previous, 'e'.repeat(40))
+  expect((await f.status()).corrections?.some((c) => c.uuid === uuid)).toBe(false)
+  record.archiveEvidence = JSON.stringify({ record: uuid, reused }, null, 4)
   const next = 'd'.repeat(40)
   f.merged.data.mergeCommit = next
   f.graphql.mockResolvedValueOnce(trees(next))

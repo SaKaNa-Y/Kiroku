@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { affectedUses, archiveGap, compareArchive } from '@kiroku/records/archive-evidence'
+import {
+  affectedUses,
+  archiveGap,
+  archivedUses,
+  compareArchive,
+} from '@kiroku/records/archive-evidence'
 import type { GitHost } from '@kiroku/records/git'
 import { readSnapshot } from '@kiroku/records/sync'
 import * as z from 'zod/mini'
@@ -26,10 +31,16 @@ export const correction = z.strictObject({
 })
 type Correction = z.infer<typeof correction>
 type Inventory = ActiveCollection['inventory']
-function fingerprint(text?: string) {
-  return createHash('sha256')
-    .update(text ?? '')
-    .digest('hex')
+// Match the proven uses of this delivery, independent of Markdown offsets,
+// formatting, case order and whether all supporting criteria still resolve.
+function fingerprint(record: Parameters<typeof archivedUses>[0], url: string) {
+  const uses = (archivedUses(record) ?? [])
+    .filter((row) => row.merge?.delivery === url)
+    .map(({ decisionId, caseId, phase, from, tested, target, merge }) =>
+      JSON.stringify([decisionId, caseId, phase, from, tested, target, merge?.mergeCommit]),
+    )
+    .sort()
+  return createHash('sha256').update(JSON.stringify(uses)).digest('hex')
 }
 
 // Stage the references with the existing journal. A cancelled preview or a blocked
@@ -70,7 +81,7 @@ export function stageCorrections(
           record.diagnostics.length
         )
           continue
-        const evidence = fingerprint(record.archiveEvidence)
+        const evidence = fingerprint(record, url)
         const last = history.find(
           (c) =>
             c.projectId === project.projectId &&
@@ -128,11 +139,7 @@ export function presentCorrections(active: ActiveCollection, session: SavedSessi
     const { id, projectId, uuid, url, previous, original, corrected, at, gap } = event
     const project = active.inventory.projects.find((p) => p.projectId === projectId)
     const record = project?.records.find((r) => r.uuid === uuid)
-    if (
-      !record ||
-      record.diagnostics.length ||
-      fingerprint(record.archiveEvidence) !== event.evidence
-    )
+    if (!record || record.diagnostics.length || fingerprint(record, url) !== event.evidence)
       continue
     const uses = affectedUses(record, url, original)
     if (gap ? !archiveGap(record, url, original) : !uses.length) continue
