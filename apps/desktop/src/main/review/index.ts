@@ -40,11 +40,11 @@ async function open(
   const { remote, rewritten } = await readRemote(session, target)
   const { files, partial } = await loadFiles(session, target, remote.changedFiles)
   remote.partial ||= partial
-  const interval = remote.last
-    ? rewritten
-      ? { kind: 'fallback' as const, reason: 'history' as const }
-      : await compare(session, target, remote, remote.last)
-    : undefined
+  const interval = rewritten
+    ? { kind: 'fallback' as const, reason: 'history' as const }
+    : remote.last
+      ? await compare(session, target, remote, remote.last)
+      : undefined
   await checkRevision(session, target, remote)
   let state = empty()
   let storage = false

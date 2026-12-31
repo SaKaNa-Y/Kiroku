@@ -255,6 +255,35 @@ export function registerReview(fixture) {
   )
 
   test(
+    'permits a maintainer comment on a locked PR while a rewritten review falls back to the full diff',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareReview(context)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await context.app.evaluate(() => {
+        const pr = globalThis.reviewPR
+        pr.locked = true
+        pr.lastReview.nodes[0].commit = null
+        pr.changes.nodes = [{ createdAt: '2026-05-20T12:34:00Z' }]
+      })
+      await button('Review changes').click()
+      await page.getByText(/branch history or comparison base changed/).waitFor()
+      await button('Comment on PR').click()
+      await page
+        .getByRole('textbox', { name: 'Comment on PR' })
+        .fill('Keep the overnight transfer.')
+      await button('Preview comment').click()
+      await button('Post PR comment').waitFor()
+      await button('Cancel').click()
+      await button('Review and submit').click()
+      await page.getByRole('combobox', { name: 'Decision' }).selectOption('APPROVE')
+      assert.equal(await button('Preview review').isDisabled(), true)
+      assert.deepEqual(await context.app.evaluate(() => globalThis.reviewWrites), [])
+    },
+  )
+
+  test(
     'distinguishes opposite discussions on the same numbered line before resolving',
     { timeout: 30000 },
     async (t) => {

@@ -101,7 +101,11 @@ function reviewFixture() {
     },
     lastReview: {
       nodes: [
-        { viewerDidAuthor: true, submittedAt: '2026-11-09T10:00:00Z', commit: { oid: prior } },
+        {
+          viewerDidAuthor: true,
+          submittedAt: '2026-11-09T10:00:00Z',
+          commit: { oid: prior } as { oid: string } | null,
+        },
       ],
     },
     changes: { nodes: [] as { createdAt: string }[] },
@@ -276,6 +280,19 @@ it('uses the submitted review commit and falls back to PR files after a rewrite 
     interval: { kind: 'fallback', reason: 'incomplete' },
   })
   expect(write).not.toHaveBeenCalled()
+})
+
+it('explains a rewrite even if GitHub no longer returns the reviewed commit', async () => {
+  const { load, read, pr } = await fixture()
+  pr.changes.nodes.push({ createdAt: '2026-11-10T01:00:00Z' })
+  pr.lastReview.nodes[0].commit = null
+  expect(await load()).toMatchObject({
+    files: [{ path: file.filename }],
+    interval: { kind: 'fallback', reason: 'history' },
+  })
+  pr.lastReview.nodes = []
+  expect((await load()).interval).toBeUndefined()
+  expect(read.mock.calls.some(([path]) => path.includes('/compare/'))).toBe(false)
 })
 
 it('keeps unselected local drafts across frame changes and pins the exact range when creating a pending review', async () => {
