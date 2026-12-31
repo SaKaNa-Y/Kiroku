@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { prepareWork } from './github-work.mjs'
+import { openAndRecheck } from './launch.mjs'
 
 async function linkedCollection({ home, app }, suffix = '') {
   const root = join(home, 'Transit')
@@ -34,6 +36,12 @@ async function linkedCollection({ home, app }, suffix = '') {
         '- **Next action** `now` `build=preview-b` Check the boundary.',
         '## 2026-02-14',
         '- **Decision** `selected` `id=old` Assume four minutes.',
+        '  - **Case** `earlier-rule` Check the earlier rule.',
+        '### `patch` `for=old` [Original](https://github.com/demo/transit/commit/' +
+          'c'.repeat(40) +
+          ')',
+        '- **Check** [Historical proof](old.md)',
+        '  - `passed` `covers=earlier-rule` Former boundaries passed.',
         '## 2026-02-16',
         '- **Decision** `selected` `id=transfer` `replaces=old` ' +
           (fix
@@ -52,12 +60,69 @@ async function linkedCollection({ home, app }, suffix = '') {
         '  - [Comparison](evidence.md#scope)',
       ].join('\n'),
     )
+    await writeFile(join(folder, 'old.md'), '# Early run\n\nWalked across the original platform.')
     await writeFile(
       join(folder, 'evidence.md'),
       '# Test\n\nTransfer at 05:10 succeeded.' +
         (fix ? '\n\n## Scope\n\nOnly the label changed.' : ''),
     )
   }
+  await offerCollection(root, app, projects)
+}
+
+async function ambiguousCollection({ home, app }) {
+  const root = join(home, 'Transit')
+  const entries = {
+    planner: [
+      '- **Next action** `after-review` Retry the test.',
+      '## 2026-02-14',
+      '- **Decision** `selected` `id=short` Allow four minutes.',
+      '- **Decision** `selected` `id=long` Allow seven minutes.',
+      '- **Decision** `selected` `id=notice` `scope=docs` Explain the delay. [Platform observation](reason.md#scope)',
+    ],
+    guide: [
+      '- **Next action** `now` Check the signage.',
+      '## 2026-02-14',
+      '- **Decision** `paused` `id=pause` `scope=product-delivery` Pause publication.',
+      '- **Decision** `resumed` `id=one` `scope=product-delivery` `replaces=pause` Publish today.',
+      '- **Decision** `resumed` `id=two` `scope=product-delivery` `replaces=pause` Publish tomorrow.',
+    ],
+    stations: [
+      '- **Archive** `finding` `unresolved` `on=2026-02-20` We canceled this task.',
+      '- **Next action** `now` Update the timetable.',
+      '- **Next action** `after-merge` Retry after merge.',
+    ],
+  }
+  for (const [id, lines] of Object.entries(entries)) {
+    const folder = join(root, id, id === 'stations' ? 'archive' : 'findings', '008-walk')
+    await mkdir(folder, { recursive: true })
+    await writeFile(
+      join(folder, 'record.md'),
+      [
+        '# Check the transfer window',
+        '## Current summary',
+        '- **ID** `' + randomUUID() + '`',
+        '- **Assessment** `confirmed` Check a transfer.',
+        '- **Delivery** `' +
+          (id === 'planner' ? 'fix' : 'reference') +
+          '` `ours` [Transit](https://github.com/demo/transit/pull/81)',
+        ...lines,
+      ].join('\n'),
+    )
+    if (id === 'planner')
+      await writeFile(
+        join(folder, 'reason.md'),
+        '# Observations\n\n## Scope\n\nThe platform was closed for repairs.',
+      )
+  }
+  await offerCollection(
+    root,
+    app,
+    Object.keys(entries).map((id) => ({ id, path: id, name: 'Transit' })),
+  )
+}
+
+async function offerCollection(root, app, projects) {
   await writeFile(
     join(root, 'records.json'),
     JSON.stringify({ type: 'records', schemaVersion: 1, id: 'transit', projects }),
@@ -65,6 +130,18 @@ async function linkedCollection({ home, app }, suffix = '') {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
   }, root)
+}
+
+async function openComment(page) {
+  await openAndRecheck(page.getByRole('button', { name: 'Open Existing Collection', exact: true }))
+  await page.locator('.toolbar .work-entry').click()
+  await page.locator('.work-row').filter({ hasText: '#81' }).click()
+  await page.getByText('Please include a case across midnight.').waitFor()
+}
+async function openReply(page) {
+  await openComment(page)
+  await page.getByRole('button', { name: 'Read with context' }).click()
+  return page.locator('.work-reader section .recap')
 }
 
 export function registerRecap(fixture) {
@@ -91,33 +168,14 @@ export function registerRecap(fixture) {
   })
 
   test(
-    'keeps the selected reply while comparing linked records and historical checks',
+    'returns to the original comment when a linked record moves to another PR',
     { timeout: 30000 },
     async (t) => {
       const ctx = await fixture(t)
       const page = await prepareWork(ctx)
-      const { app } = ctx
       const button = (name) => page.getByRole('button', { name, exact: true })
       await linkedCollection(ctx)
-      // The watcher reconciles its initial scan with a fresh set of citation IDs.
-      await page.evaluate(() => {
-        window.reconciled = new Promise((resolve) => {
-          const off = window.kiroku.onCollectionChanged(({ viewId }) => {
-            off()
-            const unwatch = window.kiroku.onWatchStatus((next) => {
-              if (next.viewId !== viewId) {
-                unwatch()
-                resolve()
-              }
-            })
-          })
-        })
-      })
-      await button('Open Existing Collection').click()
-      await page.evaluate(() => window.reconciled)
-      await page.locator('.toolbar .work-entry').click()
-      await page.locator('.work-row').filter({ hasText: '#81' }).click()
-      await page.getByText('Please include a case across midnight.').waitFor()
+      await openComment(page)
       await button('Related work from this comment').click()
       await page.getByText('Linked records (2)').click()
       await page
@@ -146,8 +204,18 @@ export function registerRecap(fixture) {
       await writeFile(guide, original)
       await button('Related work from this comment').click()
       await page.getByText('Linked records (2)').waitFor()
-      await button('Read with context').click()
-      const recap = page.locator('.work-reader section .recap')
+    },
+  )
+  test(
+    'keeps the selected reply while comparing linked records and historical checks',
+    { timeout: 30000 },
+    async (t) => {
+      const ctx = await fixture(t)
+      const page = await prepareWork(ctx)
+      const { app } = ctx
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await linkedCollection(ctx)
+      const recap = await openReply(page)
       await recap.getByText(/Use seven minutes because/).waitFor()
       await recap.getByText(/Keep an extra minute/).waitFor()
       assert.equal(await recap.locator('.recap-record').count(), 2)
@@ -168,7 +236,8 @@ export function registerRecap(fixture) {
         .locator('.recap-preview mark')
         .filter({ hasText: /Use seven minutes/ })
         .waitFor()
-      await button('Back to conversation').click()
+      await button('Back to context').click()
+      await pair.locator('.recap-choice button:focus').waitFor()
       assert.equal(await app.evaluate(() => globalThis.lookups.length), requests)
       const first = pair.locator('.recap-record').first()
       await first.getByRole('button', { name: 'Timeline', exact: true }).click()
@@ -192,9 +261,17 @@ export function registerRecap(fixture) {
       await comparison(first).click()
       await page.locator('.recap-preview h2[data-cited]').waitFor()
       await button('Back to conversation').click()
+      await page.locator('.recap-anchor[aria-pressed="true"]:focus').waitFor()
       await first.getByRole('button', { name: 'Needs confirmation' }).click()
       await first.locator('.recap-case-result').filter({ hasText: 'Reused' }).waitFor()
       assert.match(await second.innerText(), /Open the cited comparison/)
+      await button('By role').click()
+      await recap.locator('.recap-case-result').filter({ hasText: 'Reused' }).waitFor()
+      await button('Hide').click()
+      await button('Full context').click()
+      await button('Compare two').click()
+      await first.locator('.recap-case-result').filter({ hasText: 'Reused' }).waitFor()
+      await second.getByText(/Open the cited comparison/).waitFor()
       await pair.getByRole('combobox', { name: 'First record' }).selectOption({ index: 1 })
       await first.getByText(/Keep an extra minute/).waitFor()
       const path = join(ctx.home, 'Transit', 'planner', 'findings', '008-walk', 'record.md')
@@ -208,6 +285,16 @@ export function registerRecap(fixture) {
         .waitFor()
       await first.getByText(/Keep an extra minute/).waitFor()
       await second.getByText(/Open the cited comparison/).waitFor()
+      const filter = second.getByRole('button', { name: 'Needs confirmation' })
+      await filter.click()
+      await comparison(second).click()
+      await page.locator('.recap-preview h2[data-cited]').waitFor()
+      await button('Back to context').click()
+      await second.getByText(/No outstanding cases/).waitFor()
+      await second
+        .locator('button[aria-pressed="true"]:focus')
+        .filter({ hasText: 'Needs confirmation' })
+        .waitFor()
       await button('Hide').click()
       await button('Refresh conversation').click()
       await page.waitForFunction(() => !document.querySelector('.work-loading'))
@@ -244,4 +331,76 @@ export function registerRecap(fixture) {
       assert.equal(await button('Forward one visit').count(), 0)
     },
   )
+
+  test('opens the original proof on an earlier build without counting it on the target', async (t) => {
+    const ctx = await fixture(t)
+    const page = await prepareWork(ctx)
+    await linkedCollection(ctx)
+    const recap = await openReply(page)
+    await recap.getByRole('button', { name: 'Full context' }).click()
+    const checks = recap.locator('.recap-record').first().locator('.recap-verification')
+    await checks.getByRole('button', { name: 'History' }).click()
+    const build = checks.getByRole('combobox', { name: 'Build' })
+    await build.selectOption({ label: 'demo/transit@' + 'c'.repeat(40) })
+    assert.match(await checks.innerText(), /Needs confirmation · 1 \/ 1/)
+    assert.match(await checks.innerText(), /Check the earlier rule/)
+    assert.match(await checks.innerText(), /Former boundaries passed/)
+    assert.doesNotMatch(await checks.innerText(), /Caught the early train/)
+    await checks.getByRole('button', { name: 'Historical proof' }).click()
+    await page
+      .locator('.recap-preview')
+      .getByText(/Walked across the original platform/)
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await checks.locator('button:focus').filter({ hasText: 'Historical proof' }).waitFor()
+    await build.selectOption({ label: 'PR head · demo/transit@' + 'a'.repeat(40) })
+    assert.match(await checks.innerText(), /No check recorded/)
+    assert.doesNotMatch(await checks.innerText(), /Former boundaries passed/)
+  })
+
+  test('keeps ambiguous decisions and inactive steps distinct across same-name projects', async (t) => {
+    const ctx = await fixture(t)
+    const page = await prepareWork(ctx)
+    await ambiguousCollection(ctx)
+    const recap = await openReply(page)
+    const planner = recap.locator('.recap-record').filter({ hasText: 'planner' })
+    const guide = recap.locator('.recap-record').filter({ hasText: 'guide' })
+    await planner.getByText(/Explain the delay/).waitFor()
+    assert.match(await planner.innerText(), /Several decisions compete/)
+    await guide.getByText(/Pause publication/).waitFor()
+    assert.match(await guide.innerText(), /Several decisions replace/)
+    assert.doesNotMatch(await guide.innerText(), /No decision recorded/)
+    assert.equal((await planner.innerText()).match(/Platform observation/g)?.length, 1)
+    await planner.getByRole('button', { name: 'Platform observation' }).click()
+    await page.locator('.recap-preview h2[data-cited]').waitFor()
+    assert.match(await page.locator('.recap-preview').innerText(), /closed for repairs/)
+    await page.getByRole('button', { name: 'Back to conversation' }).click()
+    await recap.getByRole('button', { name: 'Full context' }).click()
+    await planner.getByText(/Check the value of Next action/).waitFor()
+    assert.doesNotMatch(await planner.innerText(), /Actions\s+Retry the test/)
+    assert.match(await guide.innerText(), /Check the signage/)
+    const archived = recap.locator('.recap-record').filter({ hasText: 'stations' })
+    await archived.getByText(/We canceled this task/).waitFor()
+    assert.doesNotMatch(await archived.innerText(), /Update the timetable|Retry after merge/)
+    await archived.locator('.recap-roles button').first().click()
+    await page.getByRole('button', { name: 'Back to conversation' }).click()
+    await page.waitForFunction(() => {
+      const reply = document.querySelector('.recap-anchor[aria-pressed="true"]:focus')
+      if (!reply) return false
+      const { x, y, width, height } = reply.getBoundingClientRect()
+      return reply.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    })
+    await recap.getByRole('button', { name: 'Compare two' }).click()
+    const first = recap.getByRole('combobox', { name: 'First record' })
+    const second = recap.getByRole('combobox', { name: 'Second record' })
+    const options = await first.locator('option').allTextContents()
+    assert.match(options[0], /planner/)
+    assert.match(options[1], /guide/)
+    assert.match(options[2], /stations/)
+    const right = await second.inputValue()
+    await first.selectOption({ index: 2 })
+    await archived.getByText(/We canceled this task/).waitFor()
+    assert.equal(await second.inputValue(), right)
+    await guide.getByText(/Check the signage/).waitFor()
+  })
 }
