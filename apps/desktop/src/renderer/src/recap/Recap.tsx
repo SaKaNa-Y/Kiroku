@@ -206,12 +206,15 @@ export function Recap({
   const level = reply ? (choice ?? preference()) : (direct ?? 'closed')
   const [mode, setMode] = useState<'group' | 'single' | 'pair'>('group')
   const [limit, extend] = useState(6)
-  const [left, selectLeft] = useState('')
-  const [right, selectRight] = useState('')
+  const [[left, right], selectPair] = useState<[string?, string?]>(() => [
+    records[0]?.selection,
+    records[1]?.selection,
+  ])
   if (!records.length) return null
-  const first = records.find((r) => r.selection === left) ?? records[0]
-  const second =
-    records.find((r) => r.selection === right && r !== first) ?? records.find((r) => r !== first)
+  const savedRight = records.find((r) => r.selection === right)
+  const first =
+    records.find((r) => r.selection === left) ?? records.find((r) => r !== savedRight) ?? records[0]
+  const second = savedRight && savedRight !== first ? savedRight : records.find((r) => r !== first)
   const card = (link: Linked) => (
     <Record
       key={view.viewId + link.recordRef}
@@ -228,11 +231,9 @@ export function Recap({
         value={detail.selection}
         onChange={(event) => {
           const value = event.target.value
-          if (side === 'right') selectRight(value)
-          else {
-            if (second?.selection === value) selectRight(first.selection)
-            selectLeft(value)
-          }
+          if (side === 'right') selectPair([first.selection, value])
+          else
+            selectPair([value, second?.selection === value ? first.selection : second?.selection])
         }}
       >
         {records
