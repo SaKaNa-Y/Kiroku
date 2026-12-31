@@ -647,44 +647,38 @@ class Inbox {
     }
     if (revision !== this.revision) return 'stale'
     if (displayed && (!local.permissions.automatic || !item.unread)) return 'ok'
-    if (!current(session) || !this.active.ids.has(id)) return 'stale'
-    // Dismissing a local reminder needs only a successful display. A remote
-    // read additionally needs fresh evidence for the exact displayed activity.
-    if (displayed && session.poll) {
-      if (!session.foreground?.()) return 'stale'
-      const latest = await this.latest(session, id)
-      if (
-        !current(session) ||
-        revision !== this.revision ||
-        this.hidden(item) ||
-        !latest ||
-        typeof latest !== 'object'
-      )
-        return 'stale'
-      const fresh = parseThread(latest, 'is_done' in latest && latest.is_done === true)
-      if (!fresh || fresh.id !== id || this.hidden(fresh)) return 'stale'
-      if (!sameActivity(item, fresh) || ('is_done' in latest && latest.is_done !== false)) {
-        this.accept(fresh)
-        return 'stale'
-      }
-      if (!session.foreground()) return 'stale'
-    }
     if (!displayed && !local.permissions.manual) return 'denied'
     if (item.unknown) return 'unknown'
-    if (displayed || action === 'read') {
-      if (!item.unread) return 'ok'
-      return this.send(session, item, 'read', displayed ? session.foreground : undefined)
-    }
+    const write = displayed ? 'read' : action
+    if (write !== 'read' && write !== 'done' && write !== 'unsubscribe') return 'stale'
+    if (write === 'read' && !item.unread) return 'ok'
     if (
-      action === 'unsubscribe' &&
-      request.kind === 'unsubscribe' &&
-      request.confirmed &&
-      !item.unsubscribed
+      write === 'unsubscribe' &&
+      (request.kind !== 'unsubscribe' || !request.confirmed || item.unsubscribed)
     )
-      return this.send(session, item, action)
-    if (action !== 'done') return 'stale'
-    const outcome = await this.send(session, item, action)
-    if (outcome === 'ok' && reminder) await this.cleanReminders(session, local)
+      return 'stale'
+
+    // A batch freezes the selection, but new activity can arrive between
+    // writes. Verify each thread immediately before its own request.
+    const permitted = () =>
+      current(session) &&
+      revision === this.revision &&
+      session.foreground?.() === true &&
+      this.items.get(id) === item &&
+      this.active.ids.has(id) &&
+      !this.unavailable.has(id) &&
+      !this.hidden(item)
+    if (!permitted()) return 'stale'
+    const latest = await this.latest(session, id, permitted)
+    if (!permitted() || !latest || typeof latest !== 'object') return 'stale'
+    const fresh = parseThread(latest, 'is_done' in latest && latest.is_done === true)
+    if (!fresh || fresh.id !== id || this.hidden(fresh)) return 'stale'
+    if (!sameActivity(item, fresh) || ('is_done' in latest && latest.is_done !== false)) {
+      this.accept(fresh)
+      return 'stale'
+    }
+    const outcome = await this.send(session, item, write, permitted)
+    if (write === 'done' && outcome === 'ok' && reminder) await this.cleanReminders(session, local)
     return outcome
   }
 

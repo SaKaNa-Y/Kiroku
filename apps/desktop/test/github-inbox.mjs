@@ -265,6 +265,54 @@ export function registerInbox(fixture) {
   )
 
   test(
+    'keeps a new mention in Inbox when it arrives during bulk Done',
+    { timeout: 25000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareInbox(context)
+      await page.getByLabel('Allow manual notification actions').check()
+      for (const title of ['Recalculate night transfers', 'Support exceptions']) {
+        await page.locator('.triage-row').filter({ hasText: title }).getByRole('checkbox').check()
+      }
+      await context.app.evaluate(() => {
+        const request = globalThis.fetch
+        globalThis.fetch = async (url, init) => {
+          const response = await request(url, init)
+          if (
+            new URL(url).pathname.startsWith('/notifications/threads/') &&
+            init.method === 'GET' &&
+            globalThis.notificationRequests.some((row) => row.startsWith('DELETE '))
+          ) {
+            const item = await response.json()
+            item.reason = 'mention'
+            item.subject.title = 'New question for the reviewer'
+            item.subject.latest_comment_url = item.subject.latest_comment_url.replace(/\d+$/, '987')
+            return Response.json(item)
+          }
+          return response
+        }
+      })
+      await page
+        .locator('.triage-bulk')
+        .getByRole('button', { name: 'Done (2)', exact: true })
+        .click()
+      const report = page.locator('.triage-panel[role=status]')
+      await report.getByText('1 succeeded, 1 failed, 0 unconfirmed', { exact: false }).waitFor()
+      await page
+        .locator('.triage-row')
+        .filter({ hasText: 'New question for the reviewer' })
+        .waitFor()
+      assert.equal(await report.getByText('Retry failed', { exact: false }).count(), 0)
+      assert.equal(
+        await context.app.evaluate(
+          () => globalThis.notificationRequests.filter((row) => row.startsWith('DELETE ')).length,
+        ),
+        1,
+      )
+    },
+  )
+
+  test(
     'triages a GitHub notification only after the selected conversation is visible',
     { timeout: 30000 },
     async (t) => {

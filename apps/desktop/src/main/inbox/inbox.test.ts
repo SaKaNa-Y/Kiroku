@@ -42,9 +42,11 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'kiroku-inbox-'))
   onTestFinished(() => rm(directory, { recursive: true, force: true }))
   const server = { active: [thread()], done: [] as ReturnType<typeof thread>[] }
-  const get = vi.fn(async (path: string): Promise<unknown> =>
-    path.includes('is_done=true') ? server.done : server.active,
-  )
+  const get = vi.fn(async (path: string): Promise<unknown> => {
+    if (path.startsWith('/notifications/threads/'))
+      return server.active.find((entry) => path === '/notifications/threads/' + entry.id)
+    return path.includes('is_done=true') ? server.done : server.active
+  })
   const write = vi.fn<GitHubSession['write']>().mockResolvedValue(null)
   const vault = new Map<string, string>()
   const storage = {
@@ -74,6 +76,7 @@ async function fixture() {
     lifetime: lifetime.signal,
     signal: new AbortController().signal,
     current: () => true,
+    foreground: () => true,
     storage,
     read: get,
     write,
@@ -114,7 +117,7 @@ it('limits the bridge to exact actions and confirmed unsubscribes', () => {
 })
 
 it('requires account read permission, issues no writes on load, and keeps the two write controls independent', async () => {
-  const { get, run, enable, write } = await fixture()
+  const { get, run, enable, write, server } = await fixture()
   expect((await run(first)).outcome).toBe('denied')
   expect((await run(manual)).outcome).toBe('denied')
   expect(get).not.toHaveBeenCalled()
@@ -136,6 +139,7 @@ it('requires account read permission, issues no writes on load, and keeps the tw
   await run(automatic)
   expect((await run(done)).outcome).toBe('denied')
   expect((await run(display)).snapshot?.threads[0].unread).toBe(false)
+  server.active[0].unread = false
   await run(display)
   expect(write.mock.calls).toEqual([
     ['PATCH', '/notifications/threads/7501', undefined, expect.any(Function)],
@@ -665,6 +669,53 @@ it('checks the exact displayed comment and rejects a stale display event within 
   get.mockRejectedValueOnce(new GitHubFailure(403))
   expect((await run(display)).snapshot?.threads).toEqual([])
   expect(write).not.toHaveBeenCalled()
+})
+
+it('skips a new mention that arrives while the first batch write is in progress', async () => {
+  const { run, enable, server, write } = await fixture()
+  server.active.push(thread('7502'))
+  const targets = (await enable()).snapshot!.threads.map(({ activity, id, updatedAt }) => ({
+    id,
+    updatedAt,
+    activity,
+  }))
+  await run(manual)
+  const { ticket } = await run({ kind: 'batch', action: 'done', targets, confirmed: true })
+  expect(ticket).toBeTruthy()
+  write.mockImplementationOnce(async () => {
+    server.active[1].reason = 'mention'
+    server.active[1].updated_at = '2026-02-03T11:25:00Z'
+    return null
+  })
+  expect((await run({ ...done, ticket })).outcome).toBe('ok')
+  const skipped = await run({ ...done, ...targets[1], ticket })
+  expect(skipped.outcome).toBe('stale')
+  expect(skipped.snapshot?.threads.find((t) => t.id === '7502')).toMatchObject({
+    reason: 'mention',
+    unread: true,
+    done: false,
+  })
+  expect(write.mock.calls.map(([, path]) => path)).toEqual(['/notifications/threads/7501'])
+})
+
+it('requires a fresh matching thread for manual read, Done and unsubscribe', async () => {
+  const { run, enable, get, write, server } = await fixture()
+  await enable()
+  await run(manual)
+  get.mockRejectedValueOnce(new GitHubFailure(503))
+  expect((await run(done)).outcome).toBe('stale')
+  get.mockResolvedValueOnce({ ...thread(), id: '7502' })
+  expect((await run({ ...done, action: 'read' })).outcome).toBe('stale')
+  const unsubscribe = { kind: 'unsubscribe', ...key, confirmed: true } as const
+  server.active[0].subject.latest_comment_url =
+    'https://api.github.com/repos/example/calendar/issues/comments/91'
+  expect((await run(unsubscribe)).outcome).toBe('stale')
+  expect(write).not.toHaveBeenCalled()
+  expect((await run(unsubscribe)).outcome).toBe('ok')
+  expect(write.mock.calls[0].slice(0, 2)).toEqual([
+    'DELETE',
+    '/notifications/threads/7501/subscription',
+  ])
 })
 
 it('limits a confirmed batch to each requested activity and verb once while in the foreground', async () => {
