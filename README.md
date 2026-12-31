@@ -80,11 +80,11 @@ Desktop unit tests run on Ubuntu by default. Add suites that need the macOS file
 | `pnpm typecheck`  | Check the tools, desktop host and preload, renderer and library. Both desktop projects check shared code. |
 | `pnpm check:i18n` | Check both local translation catalogs and message uses.                                                   |
 | `pnpm knip`       | Find unused files, exports and dependencies.                                                              |
-| `pnpm test`       | Run the GitHub Sync and Records tests in Node.js and the desktop unit tests in Vitest.                    |
+| `pnpm test`       | Run all three library suites in Node.js and the desktop unit tests in Vitest.                             |
 
 ### Inspect unit test coverage
 
-Run `pnpm test:coverage` on macOS. Node.js prints a report for the two libraries. Vitest prints a separate desktop summary and writes `coverage/index.html`. Both reports include source files that the tests never import. They exclude Electron end-to-end tests and the native C++ reader.
+Run `pnpm test:coverage` on macOS. Node.js reports coverage for GitHub Sync, Notification Rules and Records. Vitest prints a separate desktop summary and writes `coverage/index.html`. Both reports include source files that the tests never import. They exclude Electron end-to-end tests and the native C++ reader.
 
 Run `pnpm test:coverage:packages` to inspect only the libraries on Ubuntu or macOS. Use `pnpm test:coverage:desktop` for the desktop report on macOS. Coverage does not affect the required CI checks.
 
