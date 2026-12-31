@@ -29,7 +29,7 @@ function read(text: string, directory: 'archive' | 'findings' = 'archive') {
   return resolveInventory('calendar', [{ projectId: 'app', records: [item] }]).projects[0]
     .records[0]
 }
-async function move(details?: ReuseBasis, direct = false) {
+async function move(details?: ReuseBasis, direct = false, declaration?: ReuseBasis) {
   const text = [
     '# Display dates',
     '## Current summary',
@@ -54,12 +54,33 @@ async function move(details?: ReuseBasis, direct = false) {
         '/commits/' +
         mergeCommit +
         ')',
-      '  - **Reason** The date layout is identical. [Comparison](#compare)',
+      '  - **Reason** The date layout is identical. [Comparison](#compare)' +
+        (declaration && id === 'day' ? ' [Reuse evidence](#reuse-evidence)' : ''),
     ]),
     '- **Check** `build=b` [Run](#compare)',
     '  - `passed` `covers=' + (direct ? 'day,month' : 'month') + '`',
     '## Compare',
     'Run the date tests.',
+    ...(declaration
+      ? [
+          '## Reuse evidence',
+          '```json',
+          JSON.stringify({
+            record,
+            reused: [
+              {
+                decisionId: 'display',
+                caseId: 'day',
+                from: 'original',
+                phase: 'integrated',
+                tested,
+                ...declaration,
+              },
+            ],
+          }),
+          '```',
+        ]
+      : []),
     '',
   ].join('\r\n')
   const active = read(text, 'findings')
@@ -131,6 +152,19 @@ test('link only counted reuse and resolve it after the archive move, CRLF and un
   assert.equal(archiveGap(read(await move(basis, true)), delivery, mergeCommit), false)
   assert.equal(archiveGap(legacy, delivery, corrected), false)
 })
+test('preserve local builds without guessing a merge for planner callers that omit reuseBasis', async () => {
+  const local = archivedUses(read(await move()))!
+  assert.equal(local[0].target, target)
+  assert.equal(local[0].merge, undefined)
+  const linked = read(await move(undefined, false, basis))
+  assert.equal(affectedUses(linked, delivery, mergeCommit).length, 1)
+  assert.deepEqual(archivedUses(linked)?.[0].conditions, basis.conditions)
+  await assert.rejects(move(undefined, false, { ...basis, target: 'local:c' }))
+  await assert.rejects(
+    move(undefined, false, { ...basis, merge: { delivery, mergeCommit: corrected } }),
+  )
+})
+
 test('reject stale mappings, unverified merges and nonportable fields without broadening eligibility', async () => {
   await assert.rejects(move({ ...basis, target: 'local:c' }))
   await assert.rejects(move({ ...basis, merge: { delivery, mergeCommit: corrected } }))

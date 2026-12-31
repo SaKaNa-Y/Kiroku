@@ -93,7 +93,10 @@ export function archiveUses(
   const reused: Used[] = []
   for (const { decisionId, caseId, reuse, target } of cases) {
     if (!reuse || !target) continue
-    const details = basis.parse(evidence.reuseBasis?.get(reuse.line) ?? { target: target.build })
+    const supplied = evidence.reuseBasis?.get(reuse.line)
+    const details = supplied
+      ? basis.parse(supplied)
+      : (linkedBasis(record, reuse.line, reuse.tested) ?? { target: target.build })
     if (details.target !== target.build) throw new Error('Stale reuse target.')
     if (details.conditions && !supported(record, details.conditions))
       throw new Error('Missing reuse evidence.')
@@ -168,6 +171,27 @@ function original(record: RecordFacts, entry: Used) {
     line: declarations[0].at.line,
     resultLine: result.at.line,
   }
+}
+
+// Older planner callers may know the local build without a PR mapping.
+// Only an explicit reference on the counted declaration can fill that gap.
+function linkedBasis(record: RecordFacts, line: number, tested: string): ReuseBasis | undefined {
+  const declaration = record.reuses.find((r) => r.at.line === line)
+  if (!record.reuseEvidence || !declaration?.links.some((l) => l.url === '#reuse-evidence')) return
+  const proof = parse(record.reuseEvidence, archive)
+  const matches = proof?.reused.filter(
+    (r) => r.decisionId === declaration.decisionId && r.caseId === declaration.caseId,
+  )
+  if (
+    !proof ||
+    proof.record !== record.uuid ||
+    matches?.length !== 1 ||
+    matches[0].tested !== tested ||
+    original(record, matches[0])?.line !== line
+  )
+    throw new Error('Invalid reuse evidence.')
+  const { target, merge, conditions } = matches[0]
+  return { target, merge, conditions }
 }
 
 // These mappings select only the local builds named by explicit reuse decisions.
