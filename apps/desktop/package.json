@@ -17,8 +17,10 @@
   "dependencies": {
     "@base-ui/react": "catalog:frontend",
     "@fontsource-variable/geist": "catalog:frontend",
+    "@pierre/diffs": "catalog:frontend",
     "@tanstack/react-query": "catalog:frontend",
     "chokidar": "catalog:desktop",
+    "diff": "catalog:frontend",
     "i18next": "catalog:frontend",
     "mdast-util-to-string": "catalog:records",
     "react": "catalog:frontend",

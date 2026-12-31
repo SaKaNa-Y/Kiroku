@@ -1,5 +1,6 @@
 import type { CollectionView } from '../../shared/bridge'
 import type { Level } from './recap/context'
+import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
 import { Recap } from './recap/Recap'
 import { ReplyAnchor } from './recap/Source'
@@ -287,7 +288,17 @@ function Overview({ session }: { session: Session }) {
   )
 }
 
-function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
+function Reader({
+  session,
+  collection,
+  reviewing,
+  onFocusChange,
+}: {
+  session: Session
+  collection?: CollectionView
+  reviewing: boolean
+  onFocusChange: (full: boolean) => void
+}) {
   const [selected, selectReply] = useState<{ id: string; level?: Level }>()
   const reply = selected?.id
   const { account } = useGitHub()
@@ -355,9 +366,19 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
           </div>
         ) : (
           <>
+            {account && (
+              <ReviewPanel
+                item={item}
+                account={account}
+                onFocusChange={onFocusChange}
+                observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
+                onSubmitted={() => session.reviewSubmitted(item.id)}
+              />
+            )}
             {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
             {account && (
               <ChecksPanel
+                suspended={reviewing}
                 account={account}
                 item={item}
                 evidenceVersion={session.evidenceVersion}
@@ -419,6 +440,7 @@ function Reader({ session, collection }: { session: Session; collection?: Collec
 
 function Workspace({ account, collection }: { account: Account; collection?: CollectionView }) {
   const { t } = useTranslation()
+  const [reviewing, setReviewing] = useState(false)
   const session = useGitHubWork(account)
   const { error, pending, destination, thread, load, offline } = session
   const retry = () =>
@@ -448,7 +470,7 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
             if (event.metaKey && event.key.toLowerCase() === 'r') {
               event.stopPropagation()
               event.preventDefault()
-              if (!pending && !event.repeat) retry()
+              if (!reviewing && !pending && !event.repeat) retry()
             }
           }}
         >
@@ -484,9 +506,19 @@ function Workspace({ account, collection }: { account: Account; collection?: Col
               )}
             </div>
           ) : (
-            <div className="work-body" data-reading={!!thread} data-list={!!session.list}>
+            <div
+              className="work-body"
+              data-reading={!!thread}
+              data-list={!!session.list && !reviewing}
+            >
               <Overview session={session} />
-              <Reader key={thread?.item.id} session={session} collection={collection} />
+              <Reader
+                reviewing={reviewing}
+                onFocusChange={setReviewing}
+                key={thread?.item.id}
+                session={session}
+                collection={collection}
+              />
             </div>
           )}
         </Dialog.Popup>

@@ -23,7 +23,12 @@ export interface GitHubSession {
   verifyLog(path: string): Promise<void>
   stream(path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>
   /** A single attempt. A failed transport after dispatch leaves the effect unknown. */
-  write(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<unknown>
+  write(
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    path: string,
+    body?: unknown,
+    permitted?: () => boolean,
+  ): Promise<unknown>
   /** Chromium userData directory. Use encrypted per-account storage for private work. */
   directory: string
 }
@@ -114,11 +119,15 @@ export function githubSession(options: SessionOptions): GitHubSession {
   const { lifetime, account, storage, directory } = options
   const current = () => !lifetime.aborted && options.current()
   const signal = AbortSignal.any([lifetime, AbortSignal.timeout(60_000)])
-  async function send(request: Omit<Parameters<Exchange>[0], 'dispatch'>) {
+  async function send(
+    request: Omit<Parameters<Exchange>[0], 'dispatch'>,
+    permitted?: () => boolean,
+  ) {
     const resource = request.path === '/graphql' ? 'graphql' : 'core'
     let dispatched = false
     const check = () => {
-      if (!current() || request.signal.aborted) throw new GitHubFailure(401)
+      if (!current() || request.signal.aborted || permitted?.() === false)
+        throw new GitHubFailure(401)
       if (options.blocked(resource)) throw new GitHubFailure(429)
     }
     check()
@@ -134,7 +143,13 @@ export function githubSession(options: SessionOptions): GitHubSession {
     } catch {
       await options.retireRejected()
       throw new GitHubFailure(
-        dispatched ? 0 : !current() ? 401 : options.blocked(resource) ? 429 : 0,
+        dispatched
+          ? 0
+          : !current() || permitted?.() === false
+            ? 401
+            : options.blocked(resource)
+              ? 429
+              : 0,
         dispatched,
       )
     }
@@ -165,8 +180,11 @@ export function githubSession(options: SessionOptions): GitHubSession {
     }
     return response
   }
-  async function json(request: Omit<Parameters<Exchange>[0], 'dispatch' | 'signal'>) {
-    const response = await send({ ...request, signal })
+  async function json(
+    request: Omit<Parameters<Exchange>[0], 'dispatch' | 'signal'>,
+    permitted?: () => boolean,
+  ) {
+    const response = await send({ ...request, signal }, permitted)
     const data = await decode(response).catch(() => {
       throw new GitHubFailure(0, true)
     })
@@ -202,7 +220,8 @@ export function githubSession(options: SessionOptions): GitHubSession {
           mutation: false,
         })
       ).data,
-    write: async (method, path, body) => (await json({ method, path, body, mutation: true })).data,
+    write: async (method, path, body, permitted) =>
+      (await json({ method, path, body, mutation: true }, permitted)).data,
     async poll(path, etag) {
       const { response, data } = await json({ path, method: 'GET', etag, mutation: false })
       const interval = Number(response.headers.get('x-poll-interval'))

@@ -1,3 +1,6 @@
+import { registerReview } from './github-review.mjs'
+import { registerReviewDrafts } from './github-review-drafts.mjs'
+import { registerReviewStatus } from './github-review-status.mjs'
 import { registerChecks } from './github-checks.mjs'
 import { registerSync } from './sync.mjs'
 import { registerRecap } from './github-recap.mjs'
@@ -52,6 +55,9 @@ async function fixture(t) {
 
 export function registerGitHub() {
   registerWork(fixture)
+  registerReview(fixture)
+  registerReviewDrafts(fixture)
+  registerReviewStatus(fixture)
   registerChecks(fixture)
   registerRecap(fixture)
   registerSync(fixture)
@@ -412,6 +418,12 @@ esac
     await page.locator('.gh-popup').waitFor({ state: 'hidden' })
     assert.equal((await list()).data.accounts[0].state, 'connected')
     await page.locator('.gh-signout').click()
+    await page
+      .locator('.gh-popup')
+      .getByText(
+        /Unpublished review drafts stay encrypted on this Mac.*this account|未发布的评审草稿仍会加密保存在此 Mac 上.*同一账号/,
+      )
+      .waitFor()
     await page.locator('.gh-remove').click()
     await page.locator('.gh-connect').waitFor()
     assert.deepEqual(await list(), empty)

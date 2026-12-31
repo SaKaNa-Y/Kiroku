@@ -3,7 +3,12 @@ import type { WorkItem, WorkResult, WorkRole } from '@kiroku/github-sync/work'
 
 export type WorkRow = { item: WorkItem; roles: WorkRole[] }
 // A successful read can confirm access even when it returns an older snapshot.
-export type Observation = { item: WorkItem; confirmed: number }
+export type Observation = {
+  item: WorkItem
+  confirmed: number
+  headRead?: number
+  checksRead?: number
+}
 type ListedRow = WorkRow & Observation
 export type WorkList = {
   rows: ListedRow[]
@@ -133,29 +138,14 @@ export function rememberGitHubDestination(destination?: Destination) {
   }
 }
 
-/** A head observation can refresh check evidence. It cannot renew
- * the merge or approval facts that went with a different commit. */
-export function observedChecks(item: WorkItem, latest: ChecksOverview): WorkItem {
-  const pull = item.pull
-  if (!pull) return item
-  const checks = {
-    passed: latest.partial ? 'UNKNOWN' : 'SUCCESS',
-    failed: 'FAILURE',
-    running: 'PENDING',
-    none: 'NONE',
-    cancelled: 'UNKNOWN',
-    skipped: 'UNKNOWN',
-    unknown: 'UNKNOWN',
-  } as const
-  const status = checks[latest.state]
-  if (pull.head === latest.sha)
-    return pull.checks === status ? item : { ...item, pull: { ...pull, checks: status } }
+// Submitting a review can change merge eligibility even when the commit stays
+// the same. Only a new work read can establish the aggregate GitHub verdict.
+export function withoutReview(item: WorkItem): WorkItem {
+  if (!item.pull) return item
   return {
     ...item,
     pull: {
-      ...pull,
-      head: latest.sha,
-      checks: status,
+      ...item.pull,
       mergeable: 'UNKNOWN',
       mergeState: 'UNKNOWN',
       queued: null,
@@ -163,4 +153,33 @@ export function observedChecks(item: WorkItem, latest: ChecksOverview): WorkItem
       review: 'UNKNOWN',
     },
   }
+}
+
+// A review confirms only the head. A slower check read can still supply the
+// result for that commit, but cannot undo a later head or check observation.
+export function observedHead(
+  entry: Observation,
+  order: number,
+  value: ChecksOverview | string,
+): Observation {
+  const { item, headRead = 0, checksRead = 0 } = entry
+  if (!item.pull) return entry
+  const sha = typeof value === 'string' ? value : value.sha
+  const moved = item.pull.head !== sha
+  if (order < checksRead || (order < headRead && (moved || typeof value === 'string'))) return entry
+  const next = { ...entry, headRead: Math.max(order, headRead) }
+  if (typeof value === 'string' && !moved) return next
+  const checks = {
+    passed: typeof value !== 'string' && !value.partial ? 'SUCCESS' : 'UNKNOWN',
+    failed: 'FAILURE',
+    running: 'PENDING',
+    none: 'NONE',
+    cancelled: 'UNKNOWN',
+    skipped: 'UNKNOWN',
+    unknown: 'UNKNOWN',
+  } as const
+  const status = typeof value === 'string' ? 'UNKNOWN' : checks[value.state]
+  if (typeof value !== 'string') next.checksRead = order
+  const updated = { ...item, pull: { ...item.pull, head: sha, checks: status } }
+  return { ...next, item: moved ? withoutReview(updated) : updated }
 }

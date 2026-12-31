@@ -10,7 +10,13 @@ const historyRequest = z.strictObject({ action: z.enum(['read', 'clear']) })
 const failures: Record<
   Exclude<
     keyof Requests,
-    'cancelImport' | 'getGitHubCliHint' | 'githubAccounts' | 'githubWork' | 'githubChecks' | 'sync'
+    | 'cancelImport'
+    | 'getGitHubCliHint'
+    | 'githubAccounts'
+    | 'githubWork'
+    | 'githubChecks'
+    | 'githubReview'
+    | 'sync'
   >,
   SessionCode
 > = {
@@ -88,6 +94,7 @@ export class Diagnostics {
       operation === 'cancelImport' ||
       operation === 'getGitHubCliHint' ||
       operation === 'githubAccounts' ||
+      operation === 'githubReview' ||
       operation === 'githubChecks' ||
       operation === 'githubWork' ||
       operation === 'sync' ||

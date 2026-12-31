@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { getFiletypeFromFileName } from '@pierre/diffs'
 import { languageFor, tooLarge, type Highlight } from './highlight'
 import { watchBlock } from './queue'
 import './code.css'
@@ -50,7 +51,13 @@ export function useCodeLines(
   path: string,
   lines: string[],
 ) {
-  const language = languageFor(path.split('/').at(-1)?.split('.').at(-1) ?? '')?.id
+  const name = path.split('/').at(-1) ?? ''
+  const format = getFiletypeFromFileName(name)
+  const language = (
+    typeof format === 'string' && format !== 'text'
+      ? languageFor(format)
+      : languageFor(name.split('.').at(-1) ?? '')
+  )?.id
   const source = lines.join('\n')
   const [highlight, setHighlight] = useState<{
     language: string

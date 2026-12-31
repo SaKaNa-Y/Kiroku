@@ -1,5 +1,5 @@
 import { isWorkThrottled } from '@kiroku/github-sync'
-import { GitHubFailure } from './github-session'
+import { GitHubFailure, type GitHubSession } from './github-session'
 
 function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -28,9 +28,10 @@ export function checkAccess(
   for (const entry of errors) {
     const { path, type, extensions } = fields(entry)
     const code = String(type ?? fields(extensions).code)
-    if (!['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES'].includes(code)) continue
+    if (!['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES', 'UNAUTHORIZED'].includes(code)) continue
     if (!Array.isArray(path) || !path.length) {
-      if (code !== 'NOT_FOUND') denied = true
+      if (data.repository === null) throw new AccessDenied({ repo })
+      if (code !== 'NOT_FOUND' || repository.pullRequest === null) denied = true
       continue
     }
     if (path[0] !== 'repository') continue
@@ -50,4 +51,43 @@ export function checkAccess(
   if (!errors.length && data.repository === null) throw new AccessDenied({ repo })
   if (!errors.length && repository.pullRequest === null)
     throw new AccessDenied({ repo, number: target.number })
+}
+
+type Target = { repo: string; number: number }
+type Operation = { target: Target; revoked: boolean }
+const operations = new WeakMap<AbortSignal, Set<Operation>>()
+
+export function revokeWork(lifetime: AbortSignal, scope: { repo: string; number?: number }) {
+  for (const operation of operations.get(lifetime) ?? []) {
+    const { repo, number } = operation.target
+    if (
+      repo.toLowerCase() === scope.repo.toLowerCase() &&
+      (scope.number === undefined || scope.number === number)
+    )
+      operation.revoked = true
+  }
+}
+
+// Keep an operation visible to other readers until it settles. The transport
+// repeats this guard after credential lookup, immediately before fetch.
+export async function withAccess<T>(
+  session: GitHubSession,
+  target: Target,
+  run: (scoped: GitHubSession) => Promise<T>,
+) {
+  const active = operations.get(session.lifetime) ?? new Set<Operation>()
+  operations.set(session.lifetime, active)
+  const op = { target, revoked: false }
+  active.add(op)
+  const current = () => !op.revoked && session.current()
+  try {
+    return await run({
+      ...session,
+      current,
+      write: (method, path, body, permitted) =>
+        session.write(method, path, body, () => current() && permitted?.() !== false),
+    })
+  } finally {
+    active.delete(op)
+  }
 }

@@ -260,7 +260,10 @@
 .work-body:has(.ci-columns[data-split='true'], .ci-tabs[data-compare='true']) > .work-list {
   display: none;
 }
-.work-article:has(.ci-columns[data-split='true'], .ci-tabs[data-compare='true']) {
+.work-article:not(:has(.rv-full)):has(
+    .ci-columns[data-split='true'],
+    .ci-tabs[data-compare='true']
+  ) {
   max-width: 1520px;
   padding-inline: clamp(14px, 3cqw, 44px);
 }
