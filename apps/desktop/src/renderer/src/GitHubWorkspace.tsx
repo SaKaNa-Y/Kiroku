@@ -435,6 +435,7 @@ function Reader({
                     account={account}
                     onFocusChange={onFocusChange}
                     observeHead={() => session.observeHead(item.id, session.evidenceVersion)}
+                    onSubmitted={() => session.reviewSubmitted(item.id)}
                   />
                 )}
                 {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}

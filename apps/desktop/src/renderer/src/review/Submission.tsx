@@ -5,11 +5,54 @@ import {
   type LineDraft,
   type ReviewAction,
   type ReviewData,
+  type ReviewLocal,
 } from '../../../shared/review'
 import { ThreadLocation, useLineLabel } from './Discussion'
-import { range, revision, short, type Editor, type ReviewController } from './useReview'
+import {
+  range,
+  revision,
+  revisionLabel,
+  short,
+  type Editor,
+  type ReviewController,
+} from './useReview'
 
 export type Verdict = Extract<ReviewAction, { kind: 'submit' }>['verdict']
+
+export function ConflictingEdit({ local }: { local: ReviewLocal }) {
+  const { t } = useTranslation()
+  const label = useLineLabel()
+  function copyText(name: string, message: ReviewLocal['comment']) {
+    return (
+      message && (
+        <label>
+          {name} · {revisionLabel(message.revision)}
+          <textarea readOnly value={message.body} />
+        </label>
+      )
+    )
+  }
+  return (
+    <details className="rv-note rv-unavailable">
+      <summary>{t('prReview.conflictingEdit')}</summary>
+      {copyText(t('prReview.comment'), local.comment)}
+      {copyText(t('prReview.summary'), local.summary)}
+      {local.lines.map((draft) => (
+        <div key={draft.id}>
+          {copyText(
+            draft.path +
+              ' · ' +
+              label({ line: draft.line, startLine: draft.start, diffSide: draft.side }),
+            draft,
+          )}
+        </div>
+      ))}
+      {local.replies.map((reply) => (
+        <div key={reply.thread}>{copyText(t('prReview.reply'), reply)}</div>
+      ))}
+    </details>
+  )
+}
 
 function DraftLabel({ draft }: { draft: LineDraft }) {
   const { t } = useTranslation()
@@ -115,7 +158,9 @@ export function SubmitPanel({
                 <DraftLabel draft={draft} />
               </span>
             </label>
-            {stale && <small>{t('prReview.earlier', { sha: short(draft.revision.head) })}</small>}
+            {stale && (
+              <small>{t('prReview.earlier', { sha: revisionLabel(draft.revision) })}</small>
+            )}
             <div className="rv-row">
               {stale && (
                 <button disabled={!!data.uncertain || !data.open} onClick={() => move(draft)}>
@@ -158,7 +203,7 @@ export function SubmitPanel({
       </label>
       {staleSummary && local.summary && (
         <div className="rv-note">
-          {t('prReview.earlier', { sha: short(local.summary.revision.head) })}
+          {t('prReview.earlier', { sha: revisionLabel(local.summary.revision) })}
           <button onClick={() => summary(local.summary!.body, true)}>
             {t('prReview.useCurrent')}
           </button>
