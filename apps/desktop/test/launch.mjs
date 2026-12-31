@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path'
 import electron from 'electron'
-import { _electron } from 'playwright-core'
+import { _electron } from 'playwright'
 
 export const headed = process.env.KIROKU_E2E_HEADED === '1'
 
