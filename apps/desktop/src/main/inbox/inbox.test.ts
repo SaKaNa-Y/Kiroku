@@ -192,6 +192,102 @@ it('preserves unknown subjects, paginates account-wide data, and keeps the last 
   expect(failed.snapshot).toMatchObject({ partial: true, lastComplete: more.lastComplete })
 })
 
+it('lets the reader clear a denied reminder without exposing the conversation or contacting GitHub', async () => {
+  const { run, enable, lifetime, get, write, server } = await fixture()
+  await enable()
+  const until = Date.now() + 60_000
+  await run({ kind: 'snooze', ...key, until })
+  denyInbox(lifetime.signal, { repo: 'example/calendar', number: 58 })
+  server.active = []
+  const denied = (await run(first)).snapshot!
+  expect(denied.threads).toEqual([])
+  expect(denied.unavailableReminders).toEqual([{ id: key.id, remindAt: until }])
+  expect(JSON.stringify(denied)).not.toContain('example/calendar')
+  expect(JSON.stringify(denied)).not.toContain('Clock drift')
+  get.mockClear()
+  const clear = { kind: 'clearUnavailable', id: key.id, until } as const
+  expect((await run({ ...clear, until: until - 1 })).outcome).toBe('stale')
+  expect((await run(clear)).snapshot?.unavailableReminders).toEqual([])
+  expect(get).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps the reminder clearable when only the saved destination recovers', async () => {
+  const { run, enable, lifetime, get, write, server } = await fixture()
+  await enable()
+  const until = Date.now() + 60_000
+  await run({ ...done, action: 'save' })
+  await run({ kind: 'snooze', ...key, until })
+  denyInbox(lifetime.signal, { repo: 'example/calendar', number: 58 })
+  server.active = []
+  await run(first)
+  get.mockResolvedValueOnce({
+    html_url: 'https://github.com/example/calendar/pull/58',
+    number: 58,
+    title: 'Recovered',
+    updated_at: updatedAt,
+  })
+  const saved = (await run({ kind: 'bookmarks', id: key.id })).snapshot!
+  expect(saved.threads).toMatchObject([{ saved: true, detached: true, title: 'Recovered' }])
+  expect(saved.unavailableReminders).toEqual([{ id: key.id, remindAt: until }])
+  get.mockClear()
+  const clear = await run({ kind: 'clearUnavailable', id: key.id, until })
+  expect(clear.snapshot?.unavailableReminders).toEqual([])
+  expect(clear.snapshot?.threads[0].saved).toBe(true)
+  expect(get).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('restores an unbookmarked reminder only after a fresh destination check outlives any denial', async () => {
+  const { run, enable, get, lifetime, write, server } = await fixture()
+  await enable()
+  const until = Date.now() + 60_000
+  await run({ kind: 'snooze', ...key, until })
+  const deny = () => denyInbox(lifetime.signal, { repo: 'example/calendar', number: 58 })
+  deny()
+  const verified = {
+    html_url: 'https://github.com/example/calendar/pull/58',
+    number: 58,
+    title: 'Verified title',
+    updated_at: updatedAt,
+  }
+  let revoked = true
+  get.mockImplementation(async (path) => {
+    if (path === '/repos/example/calendar/pulls/58') {
+      if (revoked) deny()
+      return verified
+    }
+    return path.includes('is_done=true') ? server.done : server.active
+  })
+  const blocked = (await run(first)).snapshot!
+  expect(blocked.threads).toEqual([])
+  expect(blocked.unavailableReminders).toEqual([{ id: key.id, remindAt: until }])
+  expect(JSON.stringify(blocked)).not.toContain(verified.title)
+  revoked = false
+  const restored = (await run(first)).snapshot!
+  expect(restored.threads).toMatchObject([
+    { id: key.id, saved: false, unread: true, title: verified.title, remindAt: until },
+  ])
+  expect(restored.unavailableReminders).toEqual([])
+  expect(restored.partial).toBe(false)
+
+  // A second denial removes the exception. Hold back the Done page until
+  // the exact destination can be verified again.
+  deny()
+  server.done = server.active
+  server.active = []
+  revoked = true
+  expect((await run(first)).snapshot?.unavailableReminders).toHaveLength(1)
+  revoked = false
+  const handled = (await run(first)).snapshot!
+  expect(handled.threads).toMatchObject([{ id: key.id, done: true }])
+  expect(handled.unavailableReminders).toEqual([])
+  server.active = [{ ...thread(), updated_at: '2026-02-04T11:20:00Z' }]
+  server.done = []
+  expect((await run(first)).snapshot?.threads[0].remindAt).toBeUndefined()
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('keeps an unread reminder through later activity and absence, then clears only that thread on positive Done', async () => {
   const { run, enable, server, write } = await fixture()
   await enable()

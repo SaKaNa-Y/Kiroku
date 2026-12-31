@@ -145,6 +145,7 @@ export async function page(
 export async function restoreBookmark(
   session: GitHubSession,
   bookmark: Local['bookmarks'][number],
+  permitted?: () => boolean,
 ) {
   const { repo, kind, number, id } = bookmark
   if (['.', '..'].includes(repo.split('/')[1])) return
@@ -157,7 +158,7 @@ export async function restoreBookmark(
   const pull = kind === 'PullRequest'
   const target = 'https://github.com/' + repo + '/' + (pull ? 'pull' : 'issues') + '/' + number
   const path = '/repos/' + repo + '/' + (pull ? 'pulls' : 'issues') + '/' + number
-  const response = await session.read(path)
+  const response = permitted ? await session.read(path, permitted) : await session.read(path)
   const parsed = z
     .object({
       number: z.literal(number),
