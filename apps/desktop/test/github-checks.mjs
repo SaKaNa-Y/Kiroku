@@ -352,6 +352,17 @@ export function registerChecks(fixture) {
             })
           if (address.startsWith(base + '/actions/runs/429/attempts/1/jobs?'))
             return Response.json({ total_count: 0, jobs: [] })
+          if (address === base + '/actions/runs/428/attempts/3')
+            return Response.json({
+              id: 428,
+              repository: { full_name: 'demo/transit' },
+              head_sha: 'a'.repeat(40),
+              run_number: 94,
+              run_attempt: 3,
+              conclusion: 'success',
+            })
+          if (address.startsWith(base + '/actions/runs/428/attempts/3/jobs?'))
+            return Response.json({ total_count: 0, jobs: [] })
           for (const id of [428, 429])
             if (address === base + '/actions/runs/' + id)
               return Response.json({
@@ -359,7 +370,7 @@ export function registerChecks(fixture) {
                 name: 'CI',
                 head_sha: 'a'.repeat(40),
                 run_number: 94,
-                run_attempt: 2,
+                run_attempt: id === globalThis.newAttempt ? 3 : 2,
                 repository: { full_name: 'demo/transit' },
                 pull_requests: id === 428 ? [{ number: 81, url: base + '/pulls/81' }] : [],
               })
@@ -404,12 +415,41 @@ export function registerChecks(fixture) {
         2,
       )
       assert.deepEqual(await changes(), [])
+      await context.app.evaluate(() => {
+        globalThis.denyCheckRead = true
+      })
+      await button('Refresh checks').click()
+      await page.getByText(/The linked PR is unavailable/).waitFor()
+      assert.equal(await page.locator('.ci-head').count(), 0)
+      assert.equal(await button('History').count(), 0)
+      await context.app.evaluate(() => {
+        globalThis.newAttempt = 428
+      })
+      await button('Refresh runs').click()
+      const selected = page.getByRole('combobox', { name: 'Attempt', exact: true })
+      await selected.locator('option[value="3"]').waitFor({ state: 'attached' })
+      assert.equal(await selected.inputValue(), '1')
+      assert.equal(await page.locator('.ci-head').count(), 0)
+      await line.waitFor()
+      await active.getByText('Matching lines · 1').waitFor()
+      assert.equal(
+        await context.app.evaluate(() => globalThis.checks.filter((x) => x === 'download').length),
+        2,
+      )
       await page.getByLabel('Mark as read when I open a conversation').check()
       await row('Nightly build').click()
       await page.getByText('The original attempt is unknown.').waitFor()
       assert.equal(await page.locator('.ci-head').count(), 0)
       await page.getByRole('combobox', { name: 'Attempt', exact: true }).selectOption('1')
       await page.locator('.ci-check [data-state="passed"]').waitFor()
+      const attempts = page.getByRole('combobox', { name: 'Attempt', exact: true })
+      assert.equal(await attempts.locator('option[value="3"]').count(), 0)
+      await context.app.evaluate(() => {
+        globalThis.newAttempt = 429
+      })
+      await button('Refresh runs').click()
+      await attempts.locator('option[value="3"]').waitFor({ state: 'attached' })
+      assert.equal(await attempts.inputValue(), '1')
       await page.getByText('The original attempt is unknown.').waitFor()
       assert.deepEqual(await changes(), [])
       await original.click()

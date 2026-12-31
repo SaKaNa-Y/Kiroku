@@ -137,6 +137,8 @@
     "pathMissing": "当前差异不包含 {{path}}。请在文件树中选择其他文件。"
   },
   "ciReader": {
+    "refreshRuns": "刷新运行记录",
+    "pullAccess": "关联的 PR 不可用，仍可查看工作流运行记录。",
     "original": "原始通知",
     "actionsPage": "在 GitHub 打开 Actions",
     "showCurrent": "查看当前检查",

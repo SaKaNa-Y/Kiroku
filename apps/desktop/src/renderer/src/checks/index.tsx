@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
 import type {
@@ -234,6 +242,7 @@ function ConnectedReader({
   const [denied, setDenied] = useState(false)
   const [loaded, setHead] = useState<{ ticket: number; data: ChecksOverview }>()
   const [origin, setOrigin] = useState<NotificationRuns>()
+  const [pullDenied, setPullDenied] = useState(false)
   const [originPending, setOriginPending] = useState(false)
   const [originError, setOriginError] = useState<Issue>()
   const [atOrigin, setAtOrigin] = useState(!!notice)
@@ -269,7 +278,7 @@ function ConnectedReader({
   const last = useRef(0)
   const busy = useRef(false)
   const version = account.version
-  const number = item?.number ?? origin?.pull
+  const number = item?.number ?? (pullDenied ? undefined : origin?.pull)
   const repo = item ? item.repo : notice.item.repo
   const id = item?.id
   const thread = notice?.item.id
@@ -309,6 +318,46 @@ function ConnectedReader({
     [reader, version],
   )
 
+  const retainRuns = useCallback((runs: RunRef[]) => {
+    const keep = (run: RunRef) =>
+      runs.some(
+        (known) =>
+          known.id === run.id &&
+          known.sha === run.sha &&
+          known.number === run.number &&
+          known.attempt >= run.attempt,
+      )
+    setTabs((old) => old.filter((tab) => keep(tab.run)))
+    setAttempts((old) =>
+      Object.fromEntries(Object.entries(old).filter(([, value]) => keep(value.run))),
+    )
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!origin || !number) return
+    return window.kiroku.onGitHubAccessDenied((owner, scope) => {
+      if (
+        owner !== version ||
+        repo.toLowerCase() !== scope.repo.toLowerCase() ||
+        scope.number !== number
+      )
+        return
+      pin.current++
+      last.current++
+      setPullDenied(true)
+      setAtOrigin(true)
+      setHead(undefined)
+      setOlder(undefined)
+      setRevision(undefined)
+      setHistory(undefined)
+      setRuns(undefined)
+      setSource(undefined)
+      setSelected([])
+      setChosen({})
+      retainRuns(origin.runs)
+    })
+  }, [origin, number, version, repo, retainRuns])
+
   const loadOrigin = useCallback(async () => {
     if (!thread || !activity) return
     setOriginError(undefined)
@@ -316,11 +365,12 @@ function ConnectedReader({
     const result = await call({ kind: 'notification', thread, activity })
     setOriginPending(false)
     if (result.kind === 'notification') {
+      retainRuns(result.runs)
       setOrigin(result)
       setLimited(false)
     }
     if (result.kind === 'error') setOriginError(result.reason)
-  }, [thread, activity, call])
+  }, [thread, activity, call, retainRuns])
 
   useEffect(() => {
     if (!thread || !activity || suspended || denied) return
@@ -343,12 +393,12 @@ function ConnectedReader({
       setIssue(undefined)
     }
     if (data.kind === 'error') {
-      setIssue(data.reason)
+      if (!thread || data.reason !== 'access') setIssue(data.reason)
       setHead(undefined)
     }
     busy.current = false
     setPending(false)
-  }, [call, id, number, repo, evidenceVersion, observeHead, target])
+  }, [call, id, number, repo, evidenceVersion, observeHead, target, thread])
 
   useEffect(() => {
     const stop = window.kiroku.onGitHubSessionEnded((value) => {
@@ -618,6 +668,12 @@ function ConnectedReader({
               <span className="icon i-lucide-arrow-up-right" aria-hidden />
             </button>
           )}
+          {origin && !!origin.runs.length && !number && (
+            <button disabled={originPending} onClick={() => void loadOrigin()}>
+              {t('ciReader.refreshRuns')}
+            </button>
+          )}
+          {pullDenied && <span role="alert">{t('ciReader.pullAccess')}</span>}
           {originPending && <span role="status">{t('ciReader.checking')}</span>}
           {originError && <span role="alert">{errors[originError]}</span>}
           {origin && !origin.runs.length && <span>{t('ciReader.noRun')}</span>}

@@ -137,6 +137,8 @@
     "pathMissing": "This diff does not include {{path}}. Choose another file from the tree."
   },
   "ciReader": {
+    "refreshRuns": "Refresh runs",
+    "pullAccess": "The linked PR is unavailable. You can still inspect the workflow run.",
     "original": "Original notification",
     "actionsPage": "Actions on GitHub",
     "showCurrent": "Show current checks",

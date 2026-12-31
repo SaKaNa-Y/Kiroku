@@ -56,12 +56,18 @@ interface OpenStep {
 }
 
 class Reader {
-  readonly target: Target
+  target: Target
   readonly revisions = new Set<string>()
   currentOverview?: ChecksOverview
   history?: HistoryState
   paging = 0
-  notification?: { thread: string; activity: string; actionsPage: boolean }
+  notification?: {
+    thread: string
+    activity: string
+    actionsPage: boolean
+    runs: RunRef[]
+    restricted?: boolean
+  }
   readonly snapshots = new Map<string, ChecksOverview>()
   readonly runs = new Map<number, RunRef>()
   readonly attempts = new Map<string, Attempt>()
@@ -139,6 +145,35 @@ class Scope {
     this.readers.delete(id)
     reader.pending.clear()
     await Promise.all([...reader.views.keys()].map((view) => this.close(reader, view)))
+  }
+
+  // A PR denial withdraws all data learned through the PR. Runs confirmed
+  // separately through the Inbox keep their own attempts and open steps.
+  async retainNotification(reader: Reader, runs: RunRef[]) {
+    reader.target = { repo: reader.target.repo }
+    reader.generation++
+    reader.paging++
+    reader.history = undefined
+    reader.currentOverview = undefined
+    reader.snapshots.clear()
+    reader.revisions.clear()
+    reader.runs.clear()
+    for (const run of runs) reader.rememberRun(run)
+    const keep = (run: RunRef) => {
+      const known = reader.runs.get(run.id)
+      return (
+        known &&
+        known.sha === run.sha &&
+        known.number === run.number &&
+        known.attempt >= run.attempt
+      )
+    }
+    for (const [key, value] of reader.attempts) if (!keep(value.run)) reader.attempts.delete(key)
+    for (const [key, value] of reader.pending) if (!keep(value.run)) reader.pending.delete(key)
+    const closes = []
+    for (const [view, step] of reader.views)
+      if (!keep(step.run)) closes.push(this.close(reader, view))
+    await Promise.all(closes)
   }
 
   async revokeJob(run: RunRef, job: number) {
@@ -272,13 +307,15 @@ export async function denyChecks(
   const scope = scopes.get(lifetime)
   if (!scope) return
   const waits = []
-  for (const [id, { target, openedAt }] of scope.readers) {
+  for (const [id, reader] of scope.readers) {
+    const { target, openedAt, notification } = reader
     if (order !== undefined && openedAt > order) continue
-    if (
-      target.repo.toLowerCase() === denied.repo.toLowerCase() &&
-      (denied.number === undefined || target.number === denied.number)
-    )
-      waits.push(scope.release(id))
+    if (target.repo.toLowerCase() !== denied.repo.toLowerCase()) continue
+    if (denied.number !== undefined && target.number !== denied.number) continue
+    if (denied.number !== undefined && notification) {
+      notification.restricted = true
+      waits.push(scope.retainNotification(reader, notification.runs))
+    } else waits.push(scope.release(id))
   }
   await Promise.all(waits)
 }
@@ -340,7 +377,10 @@ async function dispatch(
       if (reader.generation !== generation || !reader.authorized(session))
         throw new GitHubFailure(409)
       reader.notification.actionsPage = result.actionsPage
-      target.number = result.pull
+      if (reader.notification.restricted) delete result.pull
+      if (reader.notification.runs.length) await scope.retainNotification(reader, result.runs)
+      reader.notification.runs = result.runs
+      reader.target.number = result.pull
       for (const run of result.runs) reader.rememberRun(run)
       return result
     }
@@ -351,7 +391,11 @@ async function dispatch(
       if (revision && !reader.revisions.has(revision)) throw new GitHubFailure(409)
       const generation = revision ? undefined : ++reader.generation
       const data = await overview(session, target, revision)
-      if (generation !== undefined && generation !== reader.generation) throw new GitHubFailure(409)
+      if (
+        reader.target !== target ||
+        (generation !== undefined && generation !== reader.generation)
+      )
+        throw new GitHubFailure(409)
       if (generation !== undefined) reader.currentOverview = data
       reader.remember(data)
       return data
@@ -370,6 +414,7 @@ async function dispatch(
     case 'runs': {
       if (!reader.revisions.has(request.sha)) throw new GitHubFailure(409)
       const { runs, partial } = await listRuns(session, target.repo, { sha: request.sha })
+      if (reader.target !== target) throw new GitHubFailure(409)
       for (const run of runs) reader.rememberRun(run)
       return { kind: 'runs', sha: request.sha, runs, partial }
     }
@@ -383,6 +428,8 @@ async function dispatch(
         // A superseded read establishes nothing about the other jobs'
         // permissions. Leave their open tabs and positions alone.
         if (reader.loading.get(key) !== ticket) return { kind: 'done' }
+        const current = reader.run(run.id, run.attempt)
+        if (current.sha !== run.sha || current.number !== run.number) throw new GitHubFailure(409)
         reader.attempts.set(key, data)
         if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
         return data
@@ -415,7 +462,7 @@ async function dispatch(
         if (note?.path !== request.path || note.line !== request.line)
           return { kind: 'error', reason: 'source' }
         const file = await sourceFile(session, target, request.sha, note)
-        if (!file) return { kind: 'error', reason: 'source' }
+        if (!file || reader.target !== target) return { kind: 'error', reason: 'source' }
         if (!request.browse) return file.preview
         url = file.url
       }
@@ -504,6 +551,7 @@ export async function runChecks(
     }
     let reader = scope.readers.get(id)
     if (request.kind === 'overview') {
+      if (reader?.notification?.restricted) return { kind: 'error', reason: 'access' }
       if (
         reader &&
         (reader.target.repo !== request.repo || reader.target.number !== request.number)
@@ -525,6 +573,7 @@ export async function runChecks(
           thread: request.thread,
           activity: request.activity,
           actionsPage: false,
+          runs: [],
         }
         scope.readers.set(id, reader)
       }
@@ -549,9 +598,16 @@ export async function runChecks(
       return { kind: 'error', reason: 'access', revokedJob: error.job }
     }
     if (error instanceof AccessDenied) {
+      const reader = request.kind === 'preference' ? undefined : scope.readers.get(request.reader)
       const revoked = denyChecks(session.lifetime, error.scope)
       session.denied?.(error.scope)
       await revoked
+      if (
+        error.scope.number !== undefined &&
+        reader?.notification?.restricted &&
+        reader.authorized(session)
+      )
+        return { kind: 'error', reason: 'access' }
       return denied
     }
     const status = error instanceof GitHubFailure ? error.status : 0
@@ -561,6 +617,7 @@ export async function runChecks(
       (status === 401 ||
         ((status === 403 || status === 404) &&
           (request.kind === 'overview' ||
+            request.kind === 'notification' ||
             request.kind === 'history' ||
             request.kind === 'revision')))
     ) {

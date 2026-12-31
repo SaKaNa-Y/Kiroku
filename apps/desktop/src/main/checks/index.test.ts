@@ -536,6 +536,40 @@ it('resolves a standalone notification to its explicit attempt without granting 
   expect(stream).not.toHaveBeenCalled()
 })
 
+it('retains only independently verified runs on PR denial, then retires them on repository denial', async () => {
+  const { call, request, read, metadata, session, stream, write, graphql, jobs, list, envelope } =
+    await noticeFixture('/actions/runs/428/attempts/2')
+  read.mockResolvedValueOnce({
+    ...metadata,
+    pull_requests: [{ number: 86, url: 'https://api.github.com/repos/' + repo + '/pulls/86' }],
+  })
+  expect(await call(request)).toMatchObject({ pull: 86 })
+  await list()
+  await call(history)
+  read.mockResolvedValueOnce({
+    total_count: 1,
+    workflow_runs: [{ ...metadata, id: 600, url: undefined }],
+  })
+  await call({ kind: 'runs', reader, sha })
+  await jobs()
+  await call(open)
+  await call({ kind: 'advance', reader, view })
+  session.denied = vi.fn()
+  graphql.mockResolvedValueOnce(envelope({ pullRequest: null }))
+  expect(await list()).toMatchObject({ kind: 'error', reason: 'access' })
+  expect(session.denied).toHaveBeenCalledWith({ repo, number: 86 })
+  const first = { kind: 'rows', reader, view, start: 1, count: 1 } as const
+  expect(await call(first)).toMatchObject({ rows: [{ text: 'reading' }] })
+  expect(await call(history)).toMatchObject({ kind: 'error' })
+  expect(await call({ kind: 'revision', reader, sha: previous })).toMatchObject({ kind: 'error' })
+  expect(await call({ kind: 'browser', ...run, run: 600 })).toMatchObject({ kind: 'error' })
+  expect(await jobs()).toMatchObject({ kind: 'attempt', state: 'failed' })
+  expect(stream).toHaveBeenCalledTimes(1)
+  expect(write).not.toHaveBeenCalled()
+  await denyChecks(session.lifetime, { repo })
+  expect(await call(first)).toMatchObject({ kind: 'error', reason: 'account' })
+})
+
 it('rejects an unconfirmed attempt and a same-second notification replacement', async () => {
   const { call, request, read, metadata, refresh, item, jobs, write, stream } = await noticeFixture(
     '/actions/runs/428/attempts/2',
