@@ -51,13 +51,17 @@ const metadata = z.object({
 // Accept exact package names and the all-packages wildcard. Unknown
 // selectors cannot prove that the signed group covers every change.
 const selectors = z.array(z.string().check(z.regex(/^(?:\*|[@a-z0-9._/-]+)$/)))
-const config = z.object({
+const config = z.strictObject({
   version: z.literal(2),
   updates: z.array(
-    z.object({
+    // Unsupported update filters (including allow and ignore) may
+    // exclude a member even when it matches the named group.
+    z.strictObject({
       'package-ecosystem': z.string(),
       directory: z.string(),
-      'target-branch': z.optional(z.string()),
+      schedule: z.optional(z.unknown()),
+      labels: z.optional(z.array(z.string())),
+      'commit-message': z.optional(z.unknown()),
       groups: z.optional(
         z.record(
           z.string(),
@@ -126,17 +130,24 @@ function purpose(message: string, policy: unknown, changes: Map<string, string>)
   const policies = config
     .parse(parse(blob.parse(policy).text, { maxAliasCount: 0 }))
     .updates.filter((row) => row['package-ecosystem'] === 'npm')
-  if (policies.length !== 1 || policies[0].directory !== '/' || policies[0]['target-branch']) return
+  if (policies.length !== 1 || policies[0].directory !== '/') return
   const groups = policies[0].groups
   if (!groups || !Object.hasOwn(groups, group)) return
-  const rule = groups[group]
+  const intent = groups[group]['applies-to'] ?? 'version-updates'
   for (const [name, kind] of changes) {
     const matches = (values: string[]) => values.includes('*') || values.includes(name)
-    if (rule.patterns && !matches(rule.patterns)) return
-    if (matches(rule['exclude-patterns'] ?? [])) return
-    if (rule['update-types'] && !rule['update-types'].some((type) => type === kind)) return
+    // Require a unique matching group for each member. Never infer
+    // priority from the enumeration order of parsed YAML keys.
+    const eligible = Object.entries(groups).filter(
+      ([, rule]) =>
+        (rule['applies-to'] ?? 'version-updates') === intent &&
+        (!rule.patterns || matches(rule.patterns)) &&
+        !matches(rule['exclude-patterns'] ?? []) &&
+        (!rule['update-types'] || rule['update-types'].some((type) => type === kind)),
+    )
+    if (eligible.length !== 1 || eligible[0][0] !== group) return
   }
-  return rule['applies-to'] === 'security-updates' ? 'security' : 'routine'
+  return intent === 'security-updates' ? 'security' : 'routine'
 }
 
 export async function inspectDependency(

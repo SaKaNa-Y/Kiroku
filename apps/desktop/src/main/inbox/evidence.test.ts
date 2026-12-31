@@ -379,6 +379,8 @@ function dependency() {
     empty: false,
     metadata: true,
     clockStep: 'patch',
+    limits: '',
+    preceding: '',
     setPolicy(value: string) {
       policy = value
     },
@@ -410,7 +412,9 @@ function dependency() {
 updates:
   - package-ecosystem: npm
     directory: /
+    ${info.limits}
     groups:
+      ${info.preceding}
       dates:
         applies-to: ${policy}
 `,
@@ -445,6 +449,23 @@ updated-dependencies:
   })
   return { ...fixture, current, previous, info }
 }
+
+it('rejects unsupported update filters and competing policy groups', async () => {
+  const { inspect, info } = dependency()
+  for (const limits of [
+    'ignore: [{dependency-name: dates}]',
+    'allow: [{dependency-name: clock}]',
+    'unknown-scope: dates',
+  ]) {
+    info.limits = limits
+    expect((await inspect()).blocked, limits).toBe('uncertain')
+  }
+  info.limits = 'schedule: { interval: weekly }'
+  info.preceding = 'earlier: {patterns: [dates]}'
+  expect((await inspect()).blocked).toBe('uncertain')
+  info.preceding = 'earlier: {patterns: [other]}'
+  expect((await inspect()).winner?.id).toBe('dependency')
+})
 
 it('keeps a dependency group visible when its restrictions conflict or are unsupported', async () => {
   const { inspect, info } = dependency()
