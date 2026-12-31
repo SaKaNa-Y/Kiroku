@@ -68,6 +68,9 @@ const payload = z.strictObject({
     field.extend({ role: optional, ownership: optional, target: link.optional() }),
   ),
   nextActions: z.array(field.extend({ when: optional, build: reference })),
+  reuseEvidence: optional,
+  archiveEvidence: optional,
+  revisionComparison: optional,
   reuses: z.array(
     field.extend({
       inline: z.boolean(),

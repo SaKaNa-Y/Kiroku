@@ -7,7 +7,7 @@ import { decodeFacts } from './cached-facts'
 import { parseRecord } from '@kiroku/records'
 
 // Bump when a parser change affects the facts for an unchanged primary file.
-const parserVersion = 1
+const parserVersion = 2
 const schema = `CREATE TABLE record_parse_cache (
   project_id TEXT NOT NULL,
   record_path TEXT NOT NULL,

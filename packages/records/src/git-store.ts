@@ -39,6 +39,8 @@ export interface GitHost {
     changes: readonly SnapshotChange[],
     branch: string,
     verified: ReadonlyMap<string, Observation>,
+    /** Exact committed inputs of the validated write, including archived references. */
+    inventory?: SnapshotState['inventory'],
   ): Promise<void>
   complete(
     changes: readonly SnapshotChange[],
@@ -165,7 +167,14 @@ export function gitSnapshotStore(host: GitHost): SnapshotStore {
         }))
         await verify(false)
         host.caller?.throwIfAborted()
-        await host.apply(base.head, commit, outputs, base.branch, verified)
+        await host.apply(
+          base.head,
+          commit,
+          outputs,
+          base.branch,
+          verified,
+          data.collection.inventory,
+        )
       }
       await host.beforeWrite?.()
       const commit = await commitSnapshots({

@@ -5,6 +5,7 @@ import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { readCollection, type CollectionSource } from '#src/collection'
 import { validProjectPath } from '#src/declaration'
+import { archiveLink, archivedUses, archiveUses } from '#src/archive-evidence'
 import { evaluateRecord, type EligibilityEvidence } from '#src/eligibility'
 import type { RecordKind } from '#src/facts'
 import { isDay } from '#src/fields'
@@ -222,10 +223,12 @@ export async function planArchive(input: ArchiveInput): Promise<ArchivePlan> {
     throw new Error('Resolve collection diagnostics before archiving.')
   const records = collection.inventory.projects.flatMap((p) => p.records)
   const moves: Move[] = []
+  const saved = new Map<string, string>()
   const summaries = new Map<string, string>()
   for (const { uuid, digest, reason, evidence } of requests) {
     const record = records.find((r) => r.uuid === uuid)
-    if (!record || record.directory === 'archive' || !evaluateRecord(record, evidence).eligible)
+    const assessment = record && evaluateRecord(record, evidence)
+    if (!record || record.directory === 'archive' || !assessment?.eligible)
       throw new Error('Record is not eligible for archiving.')
     const file = collection.files.get(record.recordRef)!
     if (
@@ -247,9 +250,18 @@ export async function planArchive(input: ArchiveInput): Promise<ArchivePlan> {
     const text = files.get(file.path)!
     const at = record.assessment!.at.end
     const line = '- **Archive** `' + kind + '` `resolved` `on=' + on + '` ' + reason
+    const eol = text.includes('\r\n') ? '\r\n' : '\n'
+    const uses = archiveUses(record, assessment.cases, evidence)
+    const json = uses && JSON.stringify(uses, null, 2)
+    if (json) saved.set(uuid, json)
+    const appendix = json
+      ? ['', '', '## Archive evidence', '', '```json', json, '```', '']
+          .join('\n')
+          .replaceAll('\n', eol)
+      : ''
     summaries.set(
       file.path,
-      text.slice(0, at) + (text.includes('\r\n') ? '\r\n' : '\n') + line + text.slice(at),
+      text.slice(0, at) + eol + line + (json ? ' ' + archiveLink : '') + text.slice(at) + appendix,
     )
   }
   // A committed tree loses the category directory when its last item moves.
@@ -281,13 +293,16 @@ export async function planArchive(input: ArchiveInput): Promise<ArchivePlan> {
   for (const move of moves) {
     const record = archived.find((r) => r.uuid === move.uuid)
     const archive = record?.archive
+    const evidence = saved.get(move.uuid)
     if (
       !record ||
       reopened.files.get(record.recordRef)?.path !== move.to + '/record.md' ||
       archive?.kind !== move.kind ||
       archive.on !== on ||
       archive.outcome !== move.outcome ||
-      archive.description !== move.reason
+      archive.description !== move.reason + (evidence ? ' Archive evidence' : '') ||
+      (evidence &&
+        (record.archiveEvidence?.replaceAll('\r\n', '\n') !== evidence || !archivedUses(record)))
     )
       throw new Error('Archive metadata validation failed.')
   }

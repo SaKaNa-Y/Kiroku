@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import { readCollection } from '#src/collection'
 import { planArchive, type ArchiveInput, type ArchivePlan } from '#src/archive-plan'
-import { evaluateRecord } from '#src/eligibility'
+import { integratedReuse } from '#src/archive-evidence'
+import { evaluateRecord, type EligibilityEvidence } from '#src/eligibility'
 import { readBlobs } from '#src/git-blobs'
 import { gitSource } from '#src/git-source'
 import { commitSnapshots, recordsGit, repository, SyncBaseChanged } from '#src/git-transaction'
@@ -19,6 +20,7 @@ export interface ArchiveHost {
   branch: string
   observed: ReadonlyMap<string, SnapshotEntry>
   unverified: ReadonlySet<string>
+  sameTree?(url: string, tested: string, merged: string): Promise<boolean>
   on: string
   skipped(path: string, reason: 'revision' | 'cases' | 'snapshot', cases?: string[]): void
   authorize(): Promise<void>
@@ -30,8 +32,8 @@ function digest(bytes: Buffer | string) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-// Only a single public fix with a check pinned to its exact integrated commit
-// has an unambiguous automatic target. Other records stay active for review.
+// A single verified public fix identifies the integrated target. Only an explicit
+// case mapping with a pinned pass can request a read-only tree comparison.
 export async function archiveVerified(host: ArchiveHost) {
   for (let attempt = 1; ; attempt++) {
     host.caller?.throwIfAborted()
@@ -77,7 +79,7 @@ async function archiveAttempt(host: ArchiveHost, skipped: ArchiveHost['skipped']
         fixes.length !== 1 ||
         !fixes[0].target ||
         record.decisionPending ||
-        record.reuses.length ||
+        (record.reuses.length && (!record.reuseEvidence || !host.sameTree)) ||
         record.checks.some((check) => check.results.some((result) => result.dispositions.length))
       )
         continue
@@ -99,8 +101,21 @@ async function archiveAttempt(host: ArchiveHost, skipped: ArchiveHost['skipped']
         ref.repo.name.toLowerCase() +
         '@' +
         status.mergeCommit
-      const evidence = { verified: host.observed, target: { build, phase: 'integrated' as const } }
-      const assessment = evaluateRecord(record, evidence)
+      const evidence: EligibilityEvidence = {
+        verified: host.observed,
+        target: { build, phase: 'integrated' },
+      }
+      const direct = evaluateRecord(record, evidence)
+      const reuse =
+        record.reuses.length && host.sameTree
+          ? integratedReuse(record, direct, url, build, status.mergeCommit)
+          : undefined
+      if (record.reuses.length && !reuse) continue
+      if (reuse) {
+        evidence.reuseBasis = reuse.reuseBasis
+        evidence.requirements = reuse.requirements
+      }
+      const assessment = reuse ? evaluateRecord(record, evidence) : direct
       if (!assessment.eligible) {
         if (
           assessment.blockers.some((reason) =>
@@ -108,7 +123,7 @@ async function archiveAttempt(host: ArchiveHost, skipped: ArchiveHost['skipped']
           )
         ) {
           const missing = assessment.cases
-            .filter((c) => c.status !== 'passed')
+            .filter((c) => c.status !== 'passed' && c.status !== 'reused')
             .map((c) => c.decisionId + '/' + c.caseId)
           skipped(input.path, 'cases', missing)
         }
@@ -128,11 +143,35 @@ async function archiveAttempt(host: ArchiveHost, skipped: ArchiveHost['skipped']
         skipped(input.path, 'snapshot')
         continue
       }
+      if (reuse) {
+        // Local passes cannot stand in for the integrated commit. Require the
+        // precise reuse selected by the evaluator before accessing the provider.
+        if (assessment.cases.filter((c) => c.reuse).length !== reuse.reuseBasis.size) continue
+        let confirmed = true
+        for (const tested of reuse.commits) {
+          await host.authorize()
+          if (!(await host.sameTree!(url, tested, status.mergeCommit))) {
+            confirmed = false
+            break
+          }
+        }
+        await host.authorize()
+        if (!confirmed) {
+          skipped(
+            input.path,
+            'cases',
+            reuse.requirements.map((r) => r.decisionId + '/' + r.caseId),
+          )
+          continue
+        }
+      }
       requests.push({
         uuid: record.uuid,
         digest: collection.files.get(record.recordRef)!.digest,
         evidence,
-        reason: 'All selected cases passed on the merged revision.',
+        reason: reuse
+          ? 'The selected cases passed or qualified for reuse on the merged revision.'
+          : 'All selected cases passed on the merged revision.',
       })
     }
   }

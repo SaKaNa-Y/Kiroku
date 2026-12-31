@@ -1,9 +1,11 @@
+import type { ArchiveCorrection } from '../../../shared/sync'
 import type { useFeed } from './useFeed'
 import type { ReactNode } from 'react'
 import type { Account } from '../../../shared/accounts'
 import { reminderTime, type InboxSnapshot, type InboxThread } from '../../../shared/inbox'
 
 export interface RecordNotice {
+  correction?: ArchiveCorrection
   id: string
   title: string
   group?: string
@@ -34,6 +36,9 @@ export type LocalAction =
   | 'clear'
 
 export interface RecordInbox {
+  viewId?: string
+  corrections?: ArchiveCorrection[]
+  compare?: (id: string) => Promise<boolean>
   summary?: {
     total: number
     decisionPending: number

@@ -54,8 +54,9 @@ export function InboxScope({
   const { t } = useTranslation()
   const client = useFeed(offline ? undefined : owner, paused)
   const { feed, asleep, revision } = client
-  const records = useRecordInbox(collection, (recordRef, line, displayed, evidence) => {
-    if (collection) read({ viewId: collection.viewId, recordRef, line, displayed, evidence })
+  const records = useRecordInbox(collection, (recordRef, line, displayed, evidence, correction) => {
+    if (collection)
+      read({ viewId: collection.viewId, recordRef, line, displayed, evidence, correction })
   })
   useEffect(() => {
     const check = () => tick(Date.now())

@@ -1,5 +1,5 @@
 import type { CollectionView, RecordLink } from '../../../../shared/bridge'
-import type { SyncState } from '../../../../shared/sync'
+import type { ArchiveCorrection, SyncState } from '../../../../shared/sync'
 import { reasons, type HomeItem, type Project } from '../../homeItems'
 
 export function baseline(items: HomeItem[]) {
@@ -13,9 +13,10 @@ export function baseline(items: HomeItem[]) {
   return result
 }
 
-type Kind = 'decision' | 'hold' | 'conflict' | 'ready' | 'closed'
+type Kind = 'correction' | 'decision' | 'hold' | 'conflict' | 'ready' | 'closed'
 interface Fact {
   kind: Kind
+  correction?: ArchiveCorrection
   state?: 'active' | 'inactive' | 'open' | 'merged' | 'closed'
   line?: number
   evidence?: number[]
@@ -104,7 +105,7 @@ const location = (uuid: string, line: number) => uuid + '/' + line
 export function collect(
   view: CollectionView,
   items: HomeItem[],
-  sync?: Pick<SyncState, 'waits' | 'reminders'>,
+  sync?: Pick<SyncState, 'waits' | 'reminders' | 'corrections'>,
 ) {
   const { repos } = scopes(view)
   const byId = new Map<string, Destination>()
@@ -133,6 +134,20 @@ export function collect(
       facts: new Map(),
     }
     byId.set(uuid, target)
+    if (record.lifecycle === 'archived') {
+      for (const change of sync?.corrections ?? []) {
+        if (change.uuid !== uuid || change.gap || !change.cases.length) continue
+        target.facts.set('correction/' + change.id, {
+          kind: 'correction',
+          correction: change,
+          state: 'active',
+          requiresSync: true,
+          observed: true,
+          line: change.cases[0].line,
+          evidence: [change.cases[0].resultLine],
+        })
+      }
+    }
     attention(target)
     // Next actions have no v1 ID. Resolve only a unique instruction.
     // Reordering a list cannot give a different step an old notification.

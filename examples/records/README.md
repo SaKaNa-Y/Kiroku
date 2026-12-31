@@ -32,3 +32,5 @@ To write your own record, follow the [reminder example](records/calendar/finding
 Try the [portable project details](projects/README.md) in separate collections. Test an empty collection, two projects with the same name, a shared repository, older IDs and invalid optional fields.
 
 Compare the [expected results](expectations.md) with what a tool preserves, accepts or displays. The [invalid examples](invalid/README.md) live outside the starter collection so each error can be checked separately.
+
+The [archive example](archive-reuse.md) shows how a record links a reused result to a verified merge.

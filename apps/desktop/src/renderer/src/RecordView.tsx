@@ -1,3 +1,5 @@
+import { InboxNavigation } from './inbox/button'
+import { ArchiveReview } from './inbox/records/ArchiveReview'
 import { useVisitState, useVisitPosition } from './VisitState'
 import type { BlockLocation } from './search'
 import { usePassage } from './usePassage'
@@ -145,6 +147,8 @@ export default function RecordView({
   const { assessment, nextActions } = detail.reading
   const { priority, risk } = detail.outline
   const archived = record.lifecycle === 'archived'
+  const inbox = useContext(InboxNavigation)?.local
+  const corrections = inbox?.viewId === viewId ? inbox.corrections : undefined
   const now = nextActions.find((item) => item.when === 'now')
   const waiting = nextActions.find((item) => item.when === 'after-merge')
   const summary = archived
@@ -298,6 +302,10 @@ export default function RecordView({
           })}
         </div>
       ))}
+      {archived &&
+        corrections
+          ?.filter((c) => c.uuid === record.uuid)
+          .map((change) => <ArchiveReview key={change.id} change={change} source={source} />)}
       {summary.map(
         (text, index) =>
           text && (

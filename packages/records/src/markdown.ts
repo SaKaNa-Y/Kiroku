@@ -154,5 +154,27 @@ export function readMarkdown(text: string, includeImages = false) {
       blocks.push({ type: 'paragraph', ...item(node) })
     }
   }
-  return { blocks, links }
+  // Only a JSON block immediately below a unique, top-level section is evidence.
+  function sectionData(title: string) {
+    const slug = title.toLowerCase().replaceAll(' ', '-')
+    const headings = root.children.filter(
+      (node) =>
+        node.type === 'heading' &&
+        toString(node)
+          .toLowerCase()
+          .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+          .replaceAll(' ', '-') === slug,
+    )
+    const [heading] = headings
+    if (
+      headings.length !== 1 ||
+      heading.type !== 'heading' ||
+      heading.depth !== 2 ||
+      toString(heading) !== title
+    )
+      return
+    const block = root.children[root.children.indexOf(heading) + 1]
+    if (block?.type === 'code' && block.lang === 'json') return block.value
+  }
+  return { blocks, links, sectionData }
 }

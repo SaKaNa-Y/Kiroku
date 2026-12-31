@@ -29,7 +29,7 @@ const fieldLabels = new Set([...summaryFields, ...events, 'Shared result', 'Case
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function parseRecord({ text, recordRef, directory, number }: RecordInput): RecordFacts {
-  const { blocks, links } = readMarkdown(text)
+  const { blocks, links, sectionData } = readMarkdown(text)
   const facts: RecordFacts = {
     recordRef,
     directory,
@@ -146,6 +146,16 @@ export function parseRecord({ text, recordRef, directory, number }: RecordInput)
     } else if (label === 'Archive' && directory !== 'archive') {
       problem(issues, field, label, 'unexpected-archive')
     } else Object.assign(facts, readSummary(issues, label, field))
+  }
+  if (facts.reuses.length) {
+    const basis = sectionData('Reuse evidence')
+    if (basis) facts.reuseEvidence = basis
+  }
+  if (directory === 'archive') {
+    const evidence = sectionData('Archive evidence')
+    const comparison = sectionData('Revision comparison')
+    if (evidence) facts.archiveEvidence = evidence
+    if (comparison) facts.revisionComparison = comparison
   }
   return facts
 }

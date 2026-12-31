@@ -23,6 +23,12 @@ import type { Accounts } from './accounts'
 import { verifyRoot } from './source'
 import { applySyncFiles, checkSyncFiles } from './sync-files'
 import { archiveAfterSave, checkArchive } from './archive'
+import {
+  comparePair,
+  compareTrees,
+  presentCorrections,
+  stageCorrections,
+} from './archive-corrections'
 import { mergeReminders } from './merge-reminders'
 import { reconcile } from './sync-recovery'
 import { SyncQueue, type SavedSession } from './sync-queue'
@@ -150,7 +156,8 @@ export class RecordsSync {
     private readonly accounts: Pick<
       Accounts,
       'run' | 'readBatch' | 'backgroundAt' | 'destination' | 'onPaused' | 'onRotated'
-    >,
+    > &
+      Partial<Pick<Accounts, 'session'>>,
   ) {
     this.queue = new SyncQueue(profile)
     // Background checks can reject a credential without an account IPC request.
@@ -583,6 +590,22 @@ export class RecordsSync {
       if (result) return this.present(active, session, false)
       await this.schedule(session)
       if (!current() || this.sessions.get(id) !== session) throw new Error('access-changed')
+    } else if (input.action === 'compare') {
+      const event = session.corrections?.find((c) => c.id === input.correction)
+      if (
+        !event ||
+        session.running ||
+        state.stage !== 'idle' ||
+        !presentCorrections(active, session).some((c) => c.id === event.id && !c.gap)
+      )
+        throw new Error('access-changed')
+      const generation = session.generation
+      session.running = this.compare(session, [event], current).finally(() =>
+        this.finish(session!, generation),
+      )
+      await session.running
+      if (!current() || generation !== session.generation || this.sessions.get(id) !== session)
+        throw new Error('access-changed')
     } else if (input.action === 'archive') {
       if (!canArchive(session)) throw new Error('access-changed')
       const targets = Object.entries(session.observations)
@@ -648,7 +671,7 @@ export class RecordsSync {
       if (!preview) throw new Error('access-changed')
       return { ...this.present(active, session, true), preview }
     }
-    return this.present(active, session, input.action === 'status')
+    return this.present(active, session, input.action === 'status' || input.action === 'compare')
   }
   private async configure(
     session: Session,
@@ -780,6 +803,8 @@ export class RecordsSync {
     const followUp = status && state.stage === 'idle' ? mergeReminders(active, session) : undefined
     const snapshot = this.scheduler.getSnapshot(session.connection)!
     const result = { ...snapshot, retryAt, retryScheduled, dismissible, ...followUp }
+    if (status && session.corrections?.length)
+      result.corrections = presentCorrections(active, session)
     if (manualRetry) {
       result.stage = 'waiting'
       result.pending = 1
@@ -792,6 +817,55 @@ export class RecordsSync {
     if (state.exposure !== undefined && !result.problems?.some((p) => p.reason === 'exposure'))
       result.problems = [{ reason: 'exposure' }, ...(result.problems ?? [])]
     return result
+  }
+  private async sameTree(
+    session: Session,
+    generation: string,
+    url: string,
+    tested: string,
+    merged: string,
+  ) {
+    const live = () =>
+      !this.closing &&
+      this.sessions.get(session.connection) === session &&
+      session.generation === generation &&
+      !!session.state.grants.archive &&
+      session.state.grants.read
+    if (!live() || this.providerDeadline(session) > Date.now()) return false
+    const github = await this.accounts.session?.(session.account, AbortSignal.timeout(20_000), live)
+    return (
+      !!github && (await comparePair(github, url, 'public', tested, merged)) === 'same' && live()
+    )
+  }
+  private async compare(
+    session: Session,
+    events: NonNullable<SavedSession['corrections']>,
+    current = () => true,
+  ) {
+    if (!events.some((event) => event.tested.length) || !this.accounts.session) return
+    const { generation } = session
+    const live = () =>
+      current() &&
+      !this.closing &&
+      this.sessions.get(session.connection) === session &&
+      session.generation === generation &&
+      session.state.grants.read
+    try {
+      if (!live() || this.providerDeadline(session) > Date.now()) return
+      await this.authorized(session, generation)
+      await this.checkKey(session, generation)
+      const github = await this.accounts.session(session.account, AbortSignal.timeout(20_000), live)
+      if (github && live()) await compareTrees(session, events, github)
+    } catch {
+      // A comparison cannot roll back a verified status write. Missing facts remain retryable.
+    }
+  }
+  private async publishCorrections(session: Session, events?: SavedSession['corrections']) {
+    if (!events?.length) return
+    session.corrections = [...events, ...(session.corrections ?? [])]
+    // Make the verified event durable before doing any further network work.
+    this.save(session)
+    await this.compare(session, events)
   }
   private resumeArchive(session: Session, targets?: string[]) {
     const { state, generation } = session
@@ -825,6 +899,7 @@ export class RecordsSync {
           due.targets,
           authorize,
           () => this.save(session),
+          (url, tested, merged) => this.sameTree(session, generation, url, tested, merged),
         )
         saved = result?.commit
       }
@@ -861,7 +936,7 @@ export class RecordsSync {
       await this.checkKey(session, generation)
       await this.authorized(session, generation)
     })
-      .then((result) => {
+      .then(async (result) => {
         if (session.generation !== generation || this.sessions.get(session.connection) !== session)
           return
         if (result === 'blocked') {
@@ -910,6 +985,8 @@ export class RecordsSync {
         state.pending = 0
         if (!session.manual || !state.retryAt) session.next = period(session)
         if (state.retryAt) this.waitForRetry(session)
+        await this.publishCorrections(session, pending.corrections)
+        if (session.generation !== generation) return
         this.save(session)
         if (session.archiveDue) {
           this.resumeArchive(session)
@@ -1136,6 +1213,7 @@ export class RecordsSync {
         due.targets,
         checkDestination,
         () => this.save(session),
+        (url, tested, merged) => this.sameTree(session, generation, url, tested, merged),
       )
       session.archivePlan = undefined
       session.archiveDue = undefined
@@ -1161,6 +1239,8 @@ export class RecordsSync {
     let commit: string | undefined
     let changed = 0
     const publicResults: SavedSession['observations'] = {}
+    // Keep the verified starting facts available for replans of this round only.
+    const baseline = { ...session.observations }
     const host: GitHost = {
       root: session.path,
       sourceId: session.sourceId,
@@ -1183,7 +1263,7 @@ export class RecordsSync {
           privateSources: new Set(grants.privateSources.map((item) => item.toLowerCase())),
           firstSave: !session.confirmed,
           verified(projectId, url, entry) {
-            const saved = session.observations[url]
+            const saved = baseline[url]
             if (!saved) return
             if (isDeepStrictEqual(saved.entry, entry)) return saved.visibility
             const retained = saved.retained?.find(([id]) => id === projectId)
@@ -1199,7 +1279,7 @@ export class RecordsSync {
           await this.validateRemote(session, generation)
         await checkDestination()
       },
-      apply: async (head, expected, changes, branch, verified) => {
+      apply: async (head, expected, changes, branch, verified, inventory) => {
         await checkDestination()
         state.stage = 'saving'
         for (const url of changes.flatMap((change) => change.targets)) {
@@ -1213,6 +1293,7 @@ export class RecordsSync {
           branch,
           commit: expected,
           changes,
+          corrections: stageCorrections(session.corrections, changes, verified, inventory),
           publicResults:
             state.grants.archive && Object.keys(publicResults).length ? publicResults : undefined,
         }
@@ -1326,14 +1407,17 @@ export class RecordsSync {
     }
     if ('retryAt' in result) state.retryAt = result.retryAt
     if (session.manual && result.status !== 'cancelled') state.latestManual = summary
-    if (result.status === 'saved') {
-      session.confirmed = true
-      session.pending = undefined
-      state.latestChange = summary
-    }
     state.pending = 0
     state.stage = 'idle'
     state.problems = [...result.problems]
+    if (result.status === 'saved') {
+      session.confirmed = true
+      const corrections = session.pending?.corrections
+      session.pending = undefined
+      state.latestChange = summary
+      await this.publishCorrections(session, corrections)
+      if (generation !== session.generation) return
+    }
     if (archiveWaiting) {
       blocked(state, 'archive-blocked')
       return

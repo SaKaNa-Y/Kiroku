@@ -1,3 +1,6 @@
+import { useContext } from 'react'
+import { InboxNavigation } from './button'
+import { ArchiveReview } from './records/ArchiveReview'
 import { useTranslation } from 'react-i18next'
 import { reminderTime, type InboxThread } from '../../../shared/inbox'
 import { eligible, plan, type Command } from './actions'
@@ -84,6 +87,7 @@ function Destination({
 }) {
   const { t, i18n } = useTranslation()
   const labels = useLabels()
+  const corrections = useContext(InboxNavigation)?.local?.corrections
   const { item, source } = entry
   const time = reminderTime(item)
   function control(action: Command, label: string = labels[action]) {
@@ -106,6 +110,10 @@ function Destination({
           {entry.item.unknown && ' · ' + t('triage.unknown')}
         </p>
       )}
+      {entry.source === 'records' &&
+        corrections
+          ?.filter((change) => change.id === entry.item.correction?.id)
+          .map((change) => <ArchiveReview key={change.id} change={change} />)}
       {item.done && <p>{source === 'github' ? t('triage.done') : t('triage.dismissed')}</p>}
       {time && (
         <p>
