@@ -13,7 +13,7 @@ Run commands from the repository root. Use the Node.js version in [`.node-versio
 | Translations    | `pnpm check:i18n`                                                                                                             | Check both catalogs and their message uses.                 |
 | CI selection    | `node --test .github/scripts/desktop-scope.test.mjs`                                                                          | Check portable paths, native changes and missing history.   |
 
-To run a whole library, use `pnpm --filter @kiroku/records test` or `pnpm --filter @kiroku/github-sync test`. On Ubuntu or macOS, `pnpm test:portable` runs both libraries and the portable desktop project. On macOS, `pnpm test:macos` builds the native reader and runs the suites listed in [`nativeTests`](vite.config.ts).
+To run a whole library, use `pnpm --filter @kiroku/records test`, `pnpm --filter @kiroku/github-sync test` or `pnpm --filter @kiroku/notification-rules test`. On Ubuntu or macOS, `pnpm test:portable` runs all three libraries and the portable desktop project. On macOS, `pnpm test:macos` builds the native reader and runs the suites listed in [`nativeTests`](vite.config.ts).
 
 ## Check the running app
 
