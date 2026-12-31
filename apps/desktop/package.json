@@ -47,7 +47,7 @@
     "electron": "catalog:desktop",
     "electron-vite": "catalog:desktop",
     "node-addon-api": "catalog:desktop",
-    "playwright-core": "catalog:testing",
+    "playwright": "catalog:testing",
     "typescript": "catalog:types",
     "unocss": "catalog:frontend",
     "vite": "catalog:desktop"
