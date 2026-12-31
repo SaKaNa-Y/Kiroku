@@ -2,6 +2,8 @@ import type { WorkItem } from '@kiroku/github-sync/work'
 import type { CollectionView, RecordDetail } from '../../../shared/bridge'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { actionGroups } from '../../../shared/records/outline'
+import { FieldMessage } from '../FieldWarnings'
 import { Source } from './Source'
 import { Decisions } from './Decisions'
 import { Verification } from './Verification'
@@ -85,6 +87,7 @@ function Record({
   }, [viewId, recordRef])
   const label = link.project + ' · ' + link.number
   const source = detail && { viewId, label, detail }
+  const { now, waiting } = actionGroups(detail?.reading.nextActions ?? [], link.archived)
   return (
     <div className="recap-record">
       <div className="recap-controls">
@@ -111,7 +114,18 @@ function Record({
               <Source {...source} line={source.detail.reading.assessment.line} />
             </p>
           )}
-          {source.detail.reading.nextActions.map((a) => {
+          {link.archived && source.detail.outline.archiveReason && (
+            <p>{source.detail.outline.archiveReason}</p>
+          )}
+          {!link.archived &&
+            source.detail.diagnostics
+              .filter((issue) => issue.field === 'Next action')
+              .map((issue, index) => (
+                <p className="hold" key={index}>
+                  <FieldMessage issue={issue} /> <Source {...source} line={issue.line} />
+                </p>
+              ))}
+          {[...now, ...waiting].map((a) => {
             const required = dependencies(view.recordLinks ?? [], link, a.line)
             const unresolved = view.unresolvedTargets?.find(
               (row) => row.recordRef === recordRef && row.line === a.line,

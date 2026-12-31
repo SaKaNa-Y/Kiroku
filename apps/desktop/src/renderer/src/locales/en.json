@@ -20,7 +20,6 @@
     "compareOptions": "Compare options",
     "alternative": "Alternative",
     "before": "Replaced decision",
-    "missing": "The earlier decision is unclear.",
     "options": "Recorded options",
     "noCases": "No agreed cases",
     "unknownTarget": "Target unknown",
@@ -49,7 +48,8 @@
     "pair": "Compare two",
     "open": "Read with context",
     "lost": "This reply is missing from the latest preview.",
-    "openWork": "Open in Kiroku"
+    "openWork": "Open in Kiroku",
+    "noCurrent": "No confirmed decision for this scope"
   },
   "workState": {
     "mine": "My turn",
@@ -670,7 +670,13 @@
     "invalid-coverage": "The coverage is invalid. This result does not count toward any case.",
     "invalid-errors": "Kiroku ignored the invalid error count. Valid case coverage still counts.",
     "invalid-value": "Check the value of {{field}}. Kiroku cannot use it.",
-    "other": "Check the format and references for {{field}}. This entry needs review."
+    "other": "Check the format and references for {{field}}. This entry needs review.",
+    "competing-decisions": "Several decisions compete in this scope. The current decision is unclear.",
+    "competing-replacements": "Several decisions replace the same choice. The current decision is unclear.",
+    "duplicate-decision": "Several decisions share this ID. Kiroku cannot tell them apart.",
+    "replacement-cycle": "These decisions replace each other in a loop.",
+    "invalid-replacement": "This decision cannot replace the earlier choice.",
+    "missing-predecessor": "A decision to resume must identify the pause it replaces."
   },
   "conflictCount": "Conflicts · {{total}}",
   "comparisonUnknown": "Check the build, phase and conditions before comparing these attempts.",

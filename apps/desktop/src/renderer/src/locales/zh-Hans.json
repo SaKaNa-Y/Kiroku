@@ -20,7 +20,6 @@
     "compareOptions": "方案对照",
     "alternative": "备选方案",
     "before": "被替代的决策",
-    "missing": "无法确认之前的决策。",
     "options": "记录的方案",
     "noCases": "没有已约定的用例",
     "unknownTarget": "验证目标未知",
@@ -49,7 +48,8 @@
     "pair": "双记录对照",
     "open": "查看回复与上下文",
     "lost": "最新预览中没有这条回复。",
-    "openWork": "在 Kiroku 中打开"
+    "openWork": "在 Kiroku 中打开",
+    "noCurrent": "此范围内没有已确认生效的决策"
   },
   "workState": {
     "mine": "我来处理",
@@ -670,7 +670,13 @@
     "invalid-coverage": "覆盖声明无效，此结果不计入任何用例。",
     "invalid-errors": "已忽略无效的错误数量。有效的用例覆盖仍然计入。",
     "invalid-value": "请检查 {{field}} 的值。Kiroku 无法使用此值。",
-    "other": "请检查 {{field}} 的格式及引用，此条目需要复核。"
+    "other": "请检查 {{field}} 的格式及引用，此条目需要复核。",
+    "competing-decisions": "同一范围内有多条决策，无法确认哪条生效。",
+    "competing-replacements": "多条决策替代了同一条旧决策，无法确认哪条生效。",
+    "duplicate-decision": "多条决策使用了同一 ID，无法区分。",
+    "replacement-cycle": "这些决策相互替代，形成了循环。",
+    "invalid-replacement": "这条决策无法替代先前的决定。",
+    "missing-predecessor": "恢复执行时必须指明要替代的暂停决定。"
   },
   "conflictCount": "冲突 · {{total}}",
   "comparisonUnknown": "比较前请确认构建、阶段和验证条件。",
