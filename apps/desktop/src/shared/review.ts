@@ -125,6 +125,7 @@ interface PendingReview {
 }
 export interface ReviewRemote extends Revision {
   baseName: string
+  canComment: boolean
   write: boolean
   mine: boolean
   open: boolean
@@ -144,6 +145,8 @@ export interface ReviewState {
   uncertain?: ReviewAction
 }
 export interface ReviewData extends ReviewRemote, ReviewState {
+  unsaved?: boolean
+  conflictingEdit?: ReviewLocal
   snapshot: string
   files: ReviewFile[]
   interval?: Interval
