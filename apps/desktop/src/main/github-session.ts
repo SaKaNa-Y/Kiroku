@@ -1,5 +1,6 @@
 import { isWorkThrottled, type verifyCliAccount } from '@kiroku/github-sync'
 import type { TokenStorage } from './token-storage'
+import type { InboxThread } from '../shared/inbox'
 import type { WorkScope } from '../shared/bridge'
 import type { Account } from '../shared/accounts'
 
@@ -9,18 +10,25 @@ export interface GitHubSession {
   /** Request order assigned by this frame's main process, never supplied by the renderer. */
   readOrder?: number
   denied?(scope: WorkScope): void
+  foreground?(): boolean
+  hasDraft?(thread: InboxThread): Promise<boolean | undefined>
   account: Account
   /** Cancellation for the active request. */
   signal: AbortSignal
   /** Aborted when the frame or credential changes, including CLI rotation. */
   lifetime: AbortSignal
   current(): boolean
-  read(path: string): Promise<unknown>
-  graphql(query: string, variables: Record<string, unknown>): Promise<unknown>
+  read(path: string, permitted?: () => boolean): Promise<unknown>
+  graphql(
+    query: string,
+    variables: Record<string, unknown>,
+    permitted?: () => boolean,
+  ): Promise<unknown>
   storage?: TokenStorage
   poll?(
     path: string,
     etag?: string,
+    permitted?: () => boolean,
   ): Promise<{ data?: unknown; etag?: string; interval?: number; unchanged?: boolean }>
   verifyLog(path: string): Promise<void>
   stream(path: string, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>>
@@ -212,20 +220,27 @@ export function githubSession(options: SessionOptions): GitHubSession {
     signal,
     lifetime,
     current,
-    read: async (path) => (await json({ path, method: 'GET', mutation: false })).data,
-    graphql: async (query, variables) =>
+    read: async (path, permitted) =>
+      (await json({ path, method: 'GET', mutation: false }, permitted)).data,
+    graphql: async (query, variables, permitted) =>
       (
-        await json({
-          path: '/graphql',
-          method: 'POST',
-          body: { query, variables },
-          mutation: false,
-        })
+        await json(
+          {
+            path: '/graphql',
+            method: 'POST',
+            body: { query, variables },
+            mutation: false,
+          },
+          permitted,
+        )
       ).data,
     write: async (method, path, body, permitted) =>
       (await json({ method, path, body, mutation: true }, permitted)).data,
-    async poll(path, etag) {
-      const { response, data } = await json({ path, method: 'GET', etag, mutation: false })
+    async poll(path, etag, permitted) {
+      const { response, data } = await json(
+        { path, method: 'GET', etag, mutation: false },
+        permitted,
+      )
       const interval = Number(response.headers.get('x-poll-interval'))
       const next = response.headers.get('etag')
       return {

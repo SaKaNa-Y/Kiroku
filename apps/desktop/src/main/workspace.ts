@@ -1,6 +1,6 @@
 import { savedStatus } from './saved-status'
 import type { ParseCache } from './parse-cache'
-import type { Connections, ExampleCopy } from './connections'
+import { inboxScope, type Connections, type ExampleCopy } from './connections'
 import type { ImportApi, ResumeRequest } from '../shared/bridge'
 import { workSummary } from '../shared/records/work'
 import { projectOutline } from '../shared/records/outline'
@@ -241,6 +241,7 @@ export class Workspace {
           { root: source.view.report.root, ignored: [], diagnostics: [] },
           { code: 'SOURCE_CHANGED', file: 'records.json', field: 'id' },
         )
+      candidate.view.inboxScope = inboxScope(root.identity, candidate.view.collection.sourceId)
       if (typeof source === 'function' && this.connections) {
         // Once the durable replacement starts, a stop is too late.
         task.scanning = false
@@ -383,7 +384,12 @@ export class Workspace {
     const project = active.inventory.projects.find((project) => project.projectId === projectId)
     if (!project) return invalid
     const rows = project.records.map((record) =>
-      work ? { ...summary(record), work: workSummary(record) } : summary(record),
+      work
+        ? {
+            ...summary(record),
+            work: workSummary(record, (text) => createHash('sha256').update(text).digest('hex')),
+          }
+        : summary(record),
     )
     return { status: 'ok', data: rows.sort((a, b) => byNumber.compare(b.number, a.number)) }
   }

@@ -1,11 +1,16 @@
 import type { WorkRequest, WorkResult } from '@kiroku/github-sync/work'
 import * as z from 'zod/mini'
 
-export type WorkInput = { version: string; request: WorkRequest | { kind: 'browser'; url: string } }
+export type WorkInput = {
+  version: string
+  started?: number
+  request: WorkRequest | { kind: 'browser'; url: string }
+}
 export type WorkOutput = WorkResult | { kind: 'opened' }
 
 export const workInput: z.ZodMiniType<WorkInput> = z.strictObject({
   version: z.uuidv4(),
+  started: z.optional(z.int().check(z.positive())),
   request: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('overview') }),
     z.strictObject({

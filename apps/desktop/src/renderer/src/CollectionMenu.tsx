@@ -12,13 +12,14 @@ interface Props {
   connections: ConnectionList
   busy: boolean
   open: (id?: string, locate?: boolean) => void
-  disconnect: (id: string) => void
+  disconnect: (id: string, clearSource?: string) => void
 }
 
 export function CollectionMenu({ view, connections, busy, open, disconnect }: Props) {
   const { t } = useTranslation()
   const [visible, setVisible] = useState(false)
   const [manage, setManage] = useState(false)
+  const [clear, setClear] = useState(false)
   const [target, setTarget] = useState<Connection>()
   function close() {
     setTarget(undefined)
@@ -50,6 +51,15 @@ export function CollectionMenu({ view, connections, busy, open, disconnect }: Pr
           <h2>{t('confirmDisconnect')}</h2>
           <p>{target.path}</p>
           <p>{t('keepFiles')}</p>
+          <label className="clear-inbox">
+            <input
+              type="checkbox"
+              checked={clear}
+              disabled={busy}
+              onChange={(event) => setClear(event.target.checked)}
+            />
+            {t('recordInbox.clear', { name: target.label })}
+          </label>
           <button disabled={busy} onClick={() => setTarget(undefined)}>
             {t('cancel')}
           </button>
@@ -57,7 +67,7 @@ export function CollectionMenu({ view, connections, busy, open, disconnect }: Pr
             disabled={busy}
             onClick={() => {
               close()
-              disconnect(target.id)
+              disconnect(target.id, clear ? target.inboxScope : undefined)
             }}
           >
             {t('disconnect')}
@@ -91,7 +101,10 @@ export function CollectionMenu({ view, connections, busy, open, disconnect }: Pr
                       <button
                         disabled={busy}
                         aria-label={t('disconnect') + ' · ' + row.path}
-                        onClick={() => setTarget(row)}
+                        onClick={() => {
+                          setClear(false)
+                          setTarget(row)
+                        }}
                       >
                         {t('disconnect')}
                       </button>

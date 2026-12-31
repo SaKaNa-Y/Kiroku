@@ -401,6 +401,9 @@ importers:
       '@kiroku/github-sync':
         specifier: workspace:*
         version: link:../../packages/github-sync
+      '@kiroku/notification-rules':
+        specifier: workspace:*
+        version: link:../../packages/notification-rules
       '@kiroku/records':
         specifier: workspace:*
         version: link:../../packages/records

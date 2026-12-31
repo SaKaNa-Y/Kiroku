@@ -1,6 +1,6 @@
 import { targetResolver, targetUrl } from '@kiroku/github-sync'
 import type { RecordFacts, Result } from '#src/facts'
-import { commitIdentity } from '#src/fields'
+import { commitIdentity, stopsActions } from '#src/fields'
 import { validEntry, type SnapshotEntry } from '#src/snapshot'
 import { collectTargets } from '#src/targets'
 
@@ -307,11 +307,7 @@ export function evaluateRecord(record: RecordFacts, evidence: EligibilityEvidenc
       )
     })
   if (held) blockers.add('hold')
-  // A stage disposition or a scoped decision can block archival without stopping an
-  // independent retest. Only an unscoped pause or stop applies to every instruction.
-  const stopped = effective.some(
-    (d) => !d.scope && (d.choice === 'paused' || d.choice === 'stopped'),
-  )
+  const stopped = effective.some(stopsActions)
   const { actions, outstanding } = deliveryPlan(record, evidence, stopped || !!evidence.held)
   if (outstanding) blockers.add('delivery')
   if (actions.some((a) => a.status !== 'complete')) blockers.add('action')

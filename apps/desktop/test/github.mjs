@@ -1,3 +1,4 @@
+import { registerInbox } from './github-inbox.mjs'
 import { registerRelated } from './github-related.mjs'
 import { registerRelatedAccess } from './github-related-access.mjs'
 import { testRelatedRecovery } from './github-related-recovery.mjs'
@@ -59,6 +60,7 @@ async function fixture(t) {
 export function registerGitHub() {
   registerWork(fixture)
   registerRelated(fixture)
+  registerInbox(fixture)
   registerRelatedAccess(fixture)
   testRelatedRecovery(fixture)
   registerReview(fixture)
@@ -210,8 +212,8 @@ esac
   for (const occupied of [false, true])
     test(
       occupied
-        ? 'remembers a skipped Calendar folder prompt after sign-out'
-        : 'opens Calendar once from launch and keeps the reader on the same finding',
+        ? 'opens Inbox before an occupied Calendar folder and after sign-out'
+        : 'opens Inbox after sign-in and starts Calendar only on request',
       { timeout: 30000 },
       async (t) => {
         const { app, token, home } = await fixture(t)
@@ -232,14 +234,28 @@ esac
           await click('.token-form input[type=checkbox]')
           await click('.token-verify')
           await click('.gh-confirm')
+          await page.locator('.inbox-window').waitFor()
+          await page.keyboard.press('Escape')
+          await page.locator('.inbox-window').waitFor({ state: 'hidden' })
         }
         const path = join(home, 'Kiroku', 'examples')
         if (occupied) await mkdir(path, { recursive: true })
         await connect()
+        assert.equal(existsSync(path), occupied)
+        await click('.first .example')
         if (occupied) {
           await click('.example-dialog .close')
         } else {
           await page.locator('.gh-tip').waitFor()
+          await page.locator('.inbox-baseline').waitFor()
+          // Calendar 002 has a hold, but the original retry lacks structured comparison facts.
+          assert.deepEqual((await page.locator('.inbox-baseline').innerText()).match(/\d+/g), [
+            '2',
+            '1',
+            '1',
+            '0',
+          ])
+          await click('.inbox-baseline button:last-child')
           const selected = page.locator('.rows [aria-current=true]').first()
           await selected.waitFor()
           assert.match(await selected.innerText(), /001/)

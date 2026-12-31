@@ -4,7 +4,13 @@ import { readFile, lstat, readdir, unlink } from 'node:fs/promises'
 import type { Account } from '../../shared/accounts'
 import writeFileAtomic from 'write-file-atomic'
 import * as z from 'zod/mini'
-import { localReview, reviewAction, type ReviewState, type ReviewTarget } from '../../shared/review'
+import {
+  localReview,
+  reviewAction,
+  type ReviewLocal,
+  type ReviewState,
+  type ReviewTarget,
+} from '../../shared/review'
 import type { GitHubSession } from '../github-session'
 import { protect, unlock } from '../token-storage'
 import { checkSession, ReviewError } from './read'
@@ -17,6 +23,24 @@ const data = z.strictObject({
 })
 const limit = 4 * 1024 * 1024
 const queues = new Map<string, Promise<void>>()
+
+// Only failed edits survive closing an editor. Never put them on disk without
+// encryption or reuse them in another frame or credential lifetime.
+type Edit = { generation?: string; local: ReviewLocal }
+const failedEdits = new WeakMap<AbortSignal, Map<string, Edit>>()
+
+export function editsFor(session: GitHubSession) {
+  let edits = failedEdits.get(session.lifetime)
+  if (!edits) {
+    edits = new Map()
+    failedEdits.set(session.lifetime, edits)
+  }
+  return edits
+}
+
+function hasDraft(local: ReviewLocal) {
+  return !!(local.lines.length || local.replies.length || local.comment || local.summary)
+}
 
 type Owner = Pick<Account, 'host' | 'id'>
 const hash = (...values: (string | number)[]) =>
@@ -49,14 +73,16 @@ export async function hasReviewDraft(
 ): Promise<boolean | undefined> {
   try {
     checkSession(session)
-    for (const key of await keys(session.directory, prefixFor(session.account, repo, number))) {
+    const prefix = prefixFor(session.account, repo, number)
+    for (const key of await keys(session.directory, prefix)) {
       const state = await serialized(key, () => loadState(session, key))
       if (!state) return undefined
-      const { local, uncertain } = state
-      if (uncertain || local.lines.length || local.replies.length || local.comment || local.summary)
-        return true
+      if (state.uncertain || hasDraft(state.local)) return true
     }
     checkSession(session)
+    // A failed first save leaves no file for keys() to discover.
+    for (const [key, edit] of failedEdits.get(session.lifetime) ?? [])
+      if (key.startsWith(prefix) && hasDraft(edit.local)) return true
     return false
   } catch {
     return undefined

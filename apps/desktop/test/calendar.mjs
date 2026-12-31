@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { launchNative as launchApp } from './launch.mjs'
+import { launchNative as launchApp, openAndRecheck } from './launch.mjs'
 
 test(
   'Calendar starts only on request and reconnects without overwriting edits',
@@ -33,14 +33,11 @@ test(
       const { page } = first
       await page.locator('.inlinePrefs .language').waitFor()
       await assert.rejects(access(root), { code: 'ENOENT' })
-      await page.evaluate(() => {
-        window.kiroku.onCollectionChanged(() => {
-          window.reconciled = true
-        })
-      })
-      await page.locator('.example').click()
+      await openAndRecheck(page.locator('.example'))
       await page.locator('.rows [aria-current=true]').filter({ hasText: '001' }).waitFor()
       await page.locator('.collection-switch').filter({ hasText: 'Calendar Example' }).waitFor()
+      // Reconciliation replaces the first view without dismissing the summary.
+      await page.locator('.inbox-baseline').waitFor()
       const overview = page
         .locator('.home-navigation')
         .getByRole('button', { name: /^(Overview|概览)$/ })
@@ -58,8 +55,9 @@ test(
         .locator('article header [data-number]')
         .filter({ hasText: /^004\b/ })
         .waitFor()
-      await page.waitForFunction(() => window.reconciled)
-      await page.locator('.refresh-controls button:enabled').first().waitFor()
+      await page.locator('.collection-switch').click()
+      await openAndRecheck(page.locator('.connection > button[aria-current=true]'))
+      assert.equal(await page.locator('.inbox-baseline').count(), 0)
       await page.locator('.collection-switch').click()
       await page.getByRole('button', { name: /Manage collections|管理集合/ }).click()
       await page.getByRole('button', { name: /(Disconnect|断开连接).*examples/ }).click()
@@ -89,6 +87,7 @@ test(
       await page.locator('.example-summary').waitFor()
       await page.locator('.example-dialog .primary').click()
       await page.locator('.rows').getByText('Edited heading').waitFor()
+      assert.equal(await page.locator('.inbox-baseline').count(), 0)
       assert.equal(await readFile(record, 'utf8'), text)
       await assert.rejects(access(root + '-3'), { code: 'ENOENT' })
     } finally {

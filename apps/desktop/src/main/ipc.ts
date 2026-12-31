@@ -3,7 +3,9 @@ import { syncRequest } from '../shared/sync'
 import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
 import { denyChecks, runChecks } from './checks'
-import { denyReview, runReview } from './review'
+import { denyReview, hasReviewDraft, runReview } from './review'
+import { inboxInput } from '../shared/inbox'
+import { denyInbox, runInbox } from './inbox'
 import { relatedInput } from '../shared/related'
 import { runRelated } from './related'
 import { reviewInput } from '../shared/review'
@@ -41,6 +43,7 @@ export function registerImports(
   accounts?: Accounts,
   openExternal?: (url: string) => Promise<void>,
   sync?: RecordsSync,
+  foreground: () => boolean = () => false,
 ) {
   function handle<K extends keyof Requests>(
     name: K,
@@ -153,6 +156,7 @@ export function registerImports(
     result.readOrder = order
     result.denied = (scope) => {
       const linkOrder = started === undefined ? undefined : order
+      denyInbox(result.lifetime, scope)
       denyReview(result.lifetime, scope, linkOrder)
       void denyChecks(result.lifetime, scope, linkOrder)
       if (result.current()) frame.send(channels.githubAccessDenied, version, scope, started)
@@ -185,6 +189,23 @@ export function registerImports(
     const data = await runChecks(active, request, openExternal)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
+  handle('githubInbox', inboxInput, async ({ version, request }, frame) => {
+    const gesture =
+      !['status', 'more', 'refresh', 'inspect', 'unavailable'].includes(request.kind) &&
+      !(request.kind === 'action' && (request.action === 'displayed' || request.action === 'check'))
+    const requiresActivation =
+      gesture &&
+      !('ticket' in request && request.ticket) &&
+      request.kind !== 'snooze' &&
+      !(request.kind === 'action' && ['save', 'unsave', 'clear'].includes(request.action))
+    const active = await session(frame, version, requiresActivation)
+    if (!active) return fail('ACCESS_DENIED')
+    active.foreground = foreground
+    active.hasDraft = (thread) =>
+      thread.number ? hasReviewDraft(active, thread.repo, thread.number) : Promise.resolve(false)
+    const data = await runInbox(active, request)
+    return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+  })
   handle('githubReview', reviewInput, async ({ version, request }, frame) => {
     const active = await session(
       frame,
@@ -202,7 +223,7 @@ export function registerImports(
     const data = await runRelated(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
-  handle('githubWork', workInput, async ({ version, request }, frame) => {
+  handle('githubWork', workInput, async ({ version, request, started }, frame) => {
     const order = ++readOrder
     const current = () =>
       !contents.isDestroyed() &&
@@ -228,6 +249,9 @@ export function registerImports(
       data.denied &&
       githubFrame?.version === version
     ) {
+      denyInbox(githubFrame.controller.signal, data.denied)
+      // Other readers drop old summaries without superseding a newer read.
+      if (current()) frame.send(channels.githubAccessDenied, version, data.denied, started)
       denyReview(githubFrame.controller.signal, data.denied, order)
       await denyChecks(githubFrame.controller.signal, data.denied, order)
     }
@@ -235,6 +259,13 @@ export function registerImports(
   })
   handle('githubAccounts', accountRequest, async (request, frame) => {
     if (!accounts) return fail('INTERNAL')
+    if (
+      request.action === 'remove' &&
+      request.cleanup &&
+      Object.values(request.cleanup).some(Boolean) &&
+      !(await activated())
+    )
+      return fail('ACCESS_DENIED')
     if (request.action === 'open-profile') {
       if (!openExternal || !(await activated())) return fail('ACCESS_DENIED')
       const result = await accounts.run({ action: 'list' })

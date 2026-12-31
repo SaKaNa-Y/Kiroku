@@ -131,6 +131,8 @@ function createWindow() {
     const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
     return result.canceled ? undefined : result.filePaths[0]
   }
+  let locked = false
+  let suspended = false
   registerImports(
     contents,
     entry.href,
@@ -158,6 +160,7 @@ function createWindow() {
     accounts,
     (url) => shell.openExternal(url),
     sync,
+    () => !locked && !suspended && !contents.isDestroyed() && contents.isFocused(),
   )
   workspace.watch = new CollectionWatch((viewId, failed) => {
     diagnostics.observeWatch(failed)
@@ -167,8 +170,6 @@ function createWindow() {
     if (failed === undefined) frame.send(channels.changed, { viewId })
     else frame.send(channels.watchStatus, { viewId, failed })
   })
-  let locked = false
-  let suspended = false
   function notifyPower() {
     if (contents.isDestroyed()) return
     const frame = contents.mainFrame

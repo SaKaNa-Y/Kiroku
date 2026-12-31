@@ -34,6 +34,12 @@
   overflow-wrap: anywhere;
 }
 .collection-switch .icon,
+.clear-inbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block: 12px;
+}
 .collections .icon {
   width: 15px;
   height: 15px;

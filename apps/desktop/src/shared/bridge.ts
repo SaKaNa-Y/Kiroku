@@ -8,6 +8,7 @@ import type {
 import type { AccountRequest, AccountResult } from './accounts'
 import type { ChecksInput, ChecksOutput } from './checks'
 import type { ReviewInput, ReviewOutput } from './review'
+import type { InboxInput, InboxOutput } from './inbox'
 import type { RelatedInput, RelatedOutput } from './related'
 import type { WorkInput, WorkOutput } from './github-work'
 import type { DiagnosticsBridge } from './diagnostics'
@@ -41,6 +42,7 @@ export interface GitHubApi {
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>
   githubReview(input: ReviewInput): Promise<Result<ReviewOutput, CommonError>>
+  githubInbox(input: InboxInput): Promise<Result<InboxOutput, CommonError>>
   githubRelated(input: RelatedInput): Promise<Result<RelatedOutput, CommonError>>
   githubWork(input: WorkInput): Promise<Result<WorkOutput, CommonError>>
   onGitHubSessionEnded(listener: (version: string) => void): () => void
@@ -70,7 +72,7 @@ export type ExampleResult = OpenResult | { status: 'prompt'; data: ExamplePrompt
 
 export interface ConnectionList {
   firstUse?: boolean
-  items: { id: string; label: string; path: string }[]
+  items: { id: string; label: string; path: string; inboxScope: string }[]
   last?: string
   cleanupPending: boolean
 }
@@ -101,6 +103,7 @@ export interface CollectionView {
   example?: true
   initialRecord?: RecordSummary
   connectionId?: string
+  inboxScope?: string
   viewId: string
   collection: { sourceId: string; label: string }
   projects: (ProjectDeclaration & {
@@ -125,6 +128,7 @@ export const channels = {
   githubAccounts: 'kiroku:github-accounts',
   githubChecks: 'kiroku:github-checks',
   githubReview: 'kiroku:github-review',
+  githubInbox: 'kiroku:github-inbox',
   githubRelated: 'kiroku:github-related',
   githubWork: 'kiroku:github-work',
   githubAccessDenied: 'kiroku:github-access-denied',
@@ -176,6 +180,7 @@ export interface Requests extends ReaderApi {
   githubAccounts: GitHubApi['githubAccounts']
   githubChecks: GitHubApi['githubChecks']
   githubReview: GitHubApi['githubReview']
+  githubInbox: GitHubApi['githubInbox']
   githubRelated: GitHubApi['githubRelated']
   githubWork: GitHubApi['githubWork']
   openTokenForm: GitHubApi['openTokenForm']

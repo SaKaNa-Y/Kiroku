@@ -13,7 +13,7 @@ import {
 import { compare, loadFiles, validAnchor } from './files'
 import { checkRevision, checkSession, readRemote, ReviewError, VisibilityError } from './read'
 import { publish, validate, type ReviewSource } from './publish'
-import { keyFor, loadState, persist, serialized } from './store'
+import { editsFor, keyFor, loadState, persist, serialized } from './store'
 export { hasReviewDraft, clearReviewDrafts } from './store'
 
 interface View extends ReviewSource {
@@ -28,19 +28,6 @@ interface View extends ReviewSource {
 
 // A handle only works in the frame and credential lifetime that read this PR.
 const views = new WeakMap<AbortSignal, Map<string, View>>()
-// Only failed edits survive closing an editor. Never put them on disk without
-// encryption or reuse them in another frame or credential lifetime.
-type Edit = { generation?: string; local: ReviewLocal }
-const failedEdits = new WeakMap<AbortSignal, Map<string, Edit>>()
-
-function editsFor(session: GitHubSession) {
-  let edits = failedEdits.get(session.lifetime)
-  if (!edits) {
-    edits = new Map()
-    failedEdits.set(session.lifetime, edits)
-  }
-  return edits
-}
 
 function empty(): ReviewState {
   return { generation: randomUUID(), local: { lines: [], replies: [], viewed: [] } }

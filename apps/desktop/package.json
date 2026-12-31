@@ -37,6 +37,7 @@
   "devDependencies": {
     "@iconify-json/lucide": "catalog:frontend",
     "@kiroku/github-sync": "workspace:*",
+    "@kiroku/notification-rules": "workspace:*",
     "@kiroku/records": "workspace:*",
     "@types/mdast": "catalog:types",
     "@types/node": "catalog:types",

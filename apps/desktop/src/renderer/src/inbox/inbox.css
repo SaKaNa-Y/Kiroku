@@ -1,0 +1,486 @@
+.triage-host {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  container: inbox / inline-size;
+}
+.triage-embedded {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.triage {
+  color: var(--fg);
+  background: var(--base);
+  font-size: 13px;
+  line-height: 1.5;
+  display: grid;
+  grid-template-columns: clamp(180px, 18%, 225px) minmax(300px, 32%) minmax(0, 1fr);
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+@scope (.triage) to (.triage-embedded) {
+  :scope :is(h2, h3, p, fieldset) {
+    padding: 0;
+    margin: 0;
+  }
+  :scope fieldset {
+    min-width: 0;
+    border: 0;
+  }
+  :scope .icon {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+  :scope button {
+    color: var(--fg);
+    font-size: 13px;
+    line-height: 1.4;
+    border-radius: 6px;
+    font-weight: 500;
+    text-align: start;
+    padding: 6px 9px;
+  }
+  :scope button:enabled:hover,
+  :scope button[aria-pressed='true'] {
+    background: var(--plate);
+  }
+  :scope button[aria-pressed='true'] {
+    font-weight: 600;
+  }
+  :scope :is(button, summary, select, input):focus-visible {
+    outline: 2px solid var(--fg);
+    outline-offset: -2px;
+  }
+  :scope :is(small, kbd) {
+    color: var(--sub);
+    font: inherit;
+    font-size: 12px;
+  }
+  :scope :is(input:not([type='checkbox']), select) {
+    background: var(--base);
+    color: var(--fg);
+    font: inherit;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    height: 32px;
+    padding: 0 8px;
+    flex: 1;
+  }
+  :scope input[type='checkbox'] {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    appearance: auto;
+    margin: 2px 0;
+    accent-color: var(--fg);
+  }
+}
+.triage-nav,
+.triage-list,
+.triage-reader,
+.triage-panel,
+.triage-bulk {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.triage-nav {
+  border-inline-end: 1px solid var(--line);
+  background: var(--soft);
+  padding: 6px 11px;
+}
+.triage-nav section {
+  display: grid;
+  gap: 3px;
+  padding: 14px 0;
+}
+.triage-nav section + section {
+  border-top: 1px solid var(--line);
+}
+.triage-nav h3 {
+  font-size: 12px;
+  color: var(--sub);
+  padding: 0 8px 6px;
+}
+.triage-nav button {
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px;
+}
+.triage-nav button span:not(.icon) {
+  color: var(--sub);
+  font-size: 12px;
+  margin-inline-start: auto;
+}
+.triage-nav :is(label, strong, p, small) {
+  padding: 0 8px;
+}
+.triage-nav label {
+  display: flex;
+  cursor: pointer;
+  gap: 8px;
+  padding-top: 8px;
+}
+.triage-nav small {
+  margin-top: 3px;
+}
+.triage-queue {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-inline-end: 1px solid var(--line);
+}
+.triage-line,
+.triage-row,
+.triage-heading,
+.triage-reader-bar,
+.triage-actions,
+.triage-tags {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.triage-tools,
+.triage-bulk,
+.triage-panel {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 14px;
+}
+.triage-tools {
+  display: grid;
+  gap: 8px;
+}
+.triage-line select {
+  width: 0;
+}
+.triage-line select + select {
+  flex: 0.7;
+}
+.triage-line :is(button, small) {
+  margin-inline-start: auto;
+}
+.triage-list {
+  flex: 1;
+}
+.triage-row,
+.triage-heading {
+  padding: 0 12px 0 14px;
+}
+.triage-heading {
+  background: var(--soft);
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+.triage-heading button {
+  font-size: 12px;
+  color: var(--sub);
+  padding: 7px 0;
+  flex: 1;
+  justify-content: start;
+}
+.triage-heading .icon {
+  margin-inline-start: auto;
+}
+.triage-row:has(.triage-retry) {
+  flex-wrap: wrap;
+}
+.triage-row .triage-retry {
+  flex-basis: 100%;
+  padding-inline-start: 24px;
+}
+.triage-row {
+  border-bottom: 1px solid var(--line);
+}
+.triage-row[data-selected='true'] {
+  box-shadow: inset 3px 0 var(--fg);
+  background: var(--plate);
+}
+.triage-row:has(.triage-open:hover) {
+  background: var(--soft);
+}
+.triage button.triage-open {
+  flex: 1;
+  display: grid;
+  gap: 5px;
+  justify-content: stretch;
+  min-width: 0;
+  text-align: start;
+  padding: 12px 2px;
+  scroll-margin-block: 40px;
+}
+.triage button.triage-open:hover {
+  background: transparent;
+}
+.triage-open strong {
+  font-size: 14px;
+  font-weight: 540;
+}
+.triage-tags,
+.triage-actions {
+  flex-wrap: wrap;
+}
+.triage-tags small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.triage-tags .icon {
+  width: 12px;
+  height: 12px;
+}
+.triage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: light-dark(#1661cb, #78b2ff);
+}
+.triage-panel,
+.triage-bulk {
+  max-height: 58%;
+  flex: none;
+  background: var(--soft);
+}
+.triage-panel :is(p, form, label, ul),
+.triage-actions,
+.triage-bulk details {
+  margin-block: 7px;
+}
+.triage-panel :is(input, label) {
+  display: block;
+  width: 100%;
+}
+.triage-panel ul {
+  padding-inline-start: 20px;
+}
+.triage-panel h3 {
+  font-size: 14px;
+}
+.triage-bulk summary {
+  cursor: pointer;
+}
+.triage-actions button,
+.triage-times button {
+  border: 1px solid var(--line);
+  background: var(--base);
+}
+.triage-times button {
+  width: 100%;
+  margin-block: 4px;
+  justify-content: space-between;
+}
+.triage .triage-link {
+  text-decoration: underline;
+}
+.triage .triage-load {
+  margin: 12px;
+  border: 1px solid var(--line);
+}
+.triage .triage-primary,
+.triage .triage-primary:enabled:hover {
+  background: var(--fg);
+  color: var(--base);
+}
+.triage .triage-primary kbd {
+  color: inherit;
+  opacity: 0.8;
+}
+.triage .triage-hint,
+.triage .triage-empty {
+  color: var(--sub);
+  font-size: 13px;
+  padding: 10px 14px;
+}
+.triage .triage-empty {
+  padding-block: 42px;
+  text-align: center;
+}
+.triage-idle {
+  align-self: center;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 18px;
+}
+.triage-idle .icon {
+  width: 32px;
+  height: 32px;
+  color: var(--sub);
+}
+.triage-reader {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.triage-reader-bar {
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.triage-reader-bar button:first-child {
+  margin-inline-end: auto;
+}
+.triage-conversation,
+.triage-detail {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.triage-detail {
+  padding: 24px;
+}
+.triage-detail h2 {
+  font-size: 22px;
+  line-height: 1.3;
+  margin: 6px 0 20px;
+}
+.triage-separate {
+  margin: 7px 12px;
+}
+.triage-destination {
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+}
+.triage-destination p {
+  margin-block: 10px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+@container inbox (width < 1000px) {
+  .triage {
+    grid-template-columns: 172px minmax(274px, 34%) minmax(0, 1fr);
+  }
+  .triage kbd {
+    display: none;
+  }
+}
+@container inbox (width < 820px) {
+  .triage {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+  .triage-idle,
+  .triage[data-selected='true'] .triage-queue {
+    display: none;
+  }
+}
+@container inbox (width < 540px) {
+  .triage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(120px, 30%) minmax(0, 1fr);
+  }
+  .triage-nav {
+    border-inline-end: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .triage-nav section {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .triage-nav button {
+    width: auto;
+  }
+}
+.triage-commands {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.triage-commands summary {
+  color: var(--sub);
+  cursor: pointer;
+}
+.triage-conversation {
+  display: flex;
+  flex-direction: column;
+}
+.triage-conversation > :not(.triage-commands) {
+  flex: 1;
+  min-height: 0;
+}
+.triage-commands[open] {
+  max-height: 60%;
+  flex: none;
+  overflow: auto;
+}
+@container inbox (width < 820px) {
+  .triage[data-selected='false'] .triage-reader {
+    display: none;
+  }
+}
+
+.triage .triage-reduced {
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--soft);
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  justify-content: start;
+  gap: 7px;
+}
+.triage-rules p {
+  color: var(--sub);
+  margin: 9px 0;
+}
+.triage-rules h3,
+.triage-rules details {
+  margin-top: 16px;
+}
+.triage-rules label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 8px;
+}
+.triage-rules summary {
+  font-weight: 550;
+  cursor: pointer;
+}
+.triage-rules h3 {
+  font-size: 15px;
+  padding-block: 8px;
+}
+.triage-rule-result,
+.triage-rules h3 {
+  border-top: 1px solid var(--line);
+}
+.triage-rule-result {
+  padding-block: 12px;
+  display: grid;
+  gap: 4px;
+}
+.triage-grant {
+  background: var(--soft);
+  padding: 12px;
+  margin-block: 10px;
+  border-radius: 8px;
+}
+.triage-grant h3 {
+  border: none;
+  margin: 0;
+}
+.triage-conditions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.triage-conditions label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.triage-conditions :is(input, select) {
+  width: 100%;
+}

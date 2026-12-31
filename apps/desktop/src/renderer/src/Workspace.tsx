@@ -1,5 +1,7 @@
 import { markTutorial, tutorialStatus, lastPage, rememberPage, type WorkPage } from './workPage'
 import { GitHubShortcut, SettingsScope } from './GitHubSettings'
+import { InboxButton, InboxNavigation } from './inbox/button'
+import { storageKey } from './inbox/records/history'
 import { GitHubWorkButton } from './GitHubWorkspace'
 import { GitHubSignIn } from './GitHubSignIn'
 import { useGitHub } from './GitHubProvider'
@@ -16,7 +18,7 @@ import type {
   RefreshResult,
 } from '../../shared/bridge'
 import { isReferenceReason } from '../../shared/bridge'
-import { useEffectEvent, useEffect, useRef, useState, useLayoutEffect } from 'react'
+import { useContext, useEffectEvent, useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { Dialog } from '@base-ui/react/dialog'
@@ -136,6 +138,8 @@ export function Workspace({
   const { t, i18n } = useTranslation()
   const layout = useReaderLayout()
   const { account, setAccount, ready } = useGitHub()
+  const inbox = useContext(InboxNavigation)
+  const [clearFailed, setClearFailed] = useState(false)
   const [signIn, showSignIn] = useState(false)
   const [tutorial, showTutorial] = useState(false)
   const [tip, showTip] = useState(false)
@@ -267,7 +271,7 @@ export function Workspace({
     window.addEventListener('keydown', shortcut)
     return () => window.removeEventListener('keydown', shortcut)
   })
-  async function disconnect(id: string) {
+  async function disconnect(id: string, clearSource?: string) {
     if (busy) return
     setBusy(true)
     setError(undefined)
@@ -275,6 +279,15 @@ export function Workspace({
     if (result.status === 'error' && result.error.code === 'IMPORT_BUSY') {
       setError(result.error)
     } else {
+      if (result.status === 'ok' && clearSource) {
+        try {
+          localStorage.removeItem(storageKey(clearSource))
+          if (inbox?.local?.collection === clearSource) inbox.local.forget?.()
+          setClearFailed(false)
+        } catch {
+          setClearFailed(true)
+        }
+      }
       if (view?.connectionId === id) {
         if (tutorial) markTutorial('finished')
         rememberPage()
@@ -318,6 +331,7 @@ export function Workspace({
     )
       await loadConnections()
     if (result.status === 'ok') {
+      inbox?.local?.dismissSummary?.()
       setDestination(page)
       if (!page) rememberPage(result.data.connectionId)
       const id = result.data.connectionId
@@ -362,7 +376,13 @@ export function Workspace({
       disconnect={disconnect}
     />
   )
-  const connectionProblem = unsaved ? (
+  const summary = view?.inboxScope === inbox?.local?.collection ? inbox?.local?.summary : undefined
+  const connectionProblem = clearFailed ? (
+    <div className="connection-problem" role="alert">
+      {t('recordInbox.clearFailed')}{' '}
+      <button onClick={() => setClearFailed(false)}>{t('gh.dismiss')}</button>
+    </div>
+  ) : unsaved ? (
     <div className="connection-problem" role="alert">
       {uncertain ? t('disconnectUnknown') : t('disconnectFailed')}{' '}
       <button disabled={busy} onClick={() => disconnect(unsaved)}>
@@ -443,13 +463,7 @@ export function Workspace({
           done={(next) => {
             setAccount(next)
             showSignIn(false)
-            if (
-              connections.firstUse &&
-              !unreadable &&
-              tutorialStatus() === null &&
-              markTutorial('started')
-            )
-              void open(undefined, false, 'open')
+            inbox?.open('inbox')
           }}
         />
       </section>
@@ -480,6 +494,12 @@ export function Workspace({
             (account ? (
               <>
                 <GitHubWorkButton
+                  launch
+                  onVisit={() => {
+                    touched.current = true
+                  }}
+                />
+                <InboxButton
                   launch
                   onVisit={() => {
                     touched.current = true
@@ -573,6 +593,7 @@ export function Workspace({
           </Dialog.Portal>
         </Dialog.Root>
         <div className="reader-tools" ref={layout.setBeforeRefresh} />
+        {!unavailable && <InboxButton />}
         <GitHubWorkButton />
         {!unavailable && (
           <Sync
@@ -609,6 +630,33 @@ export function Workspace({
       </header>
       {connectionProblem}
       {failure}
+      {summary && (
+        <aside className="inbox-baseline" role="status">
+          <span>
+            <strong>{t('recordInbox.baseline', { count: summary.total })}</strong>
+            {t('recordInbox.reasons', {
+              pending: summary.decisionPending,
+              holds: summary.reviewHold,
+              conflicts: summary.conflict,
+            })}
+          </span>
+          {view.connectionId && (
+            <button
+              onClick={() => {
+                if (!view.connectionId) return
+                inbox?.local?.dismissSummary?.()
+                setDestination({ connection: view.connectionId, dashboard: 'home' })
+                setSession((s) => s + 1)
+              }}
+            >
+              {t('recordInbox.onHome')}
+            </button>
+          )}
+          <button onClick={inbox?.local?.dismissSummary} aria-label={t('gh.dismiss')}>
+            <span className="icon i-lucide-x" aria-hidden />
+          </button>
+        </aside>
+      )}
       {tutorial && tip && (
         <aside className="gh-tip">
           <span>{t('gh.tutorial')}</span>

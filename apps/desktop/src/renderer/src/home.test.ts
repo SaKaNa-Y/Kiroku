@@ -28,6 +28,7 @@ function item(id: string, level: string, date: string, chosen = true): HomeItem 
         delivery: '',
         deliveryLinks: [],
         attention: [],
+        stepIds: {},
         lines: { actions: [3, 4, 5], attention: [], waiting: [6] },
         priority: level ? { level, chosen } : undefined,
       },
