@@ -77,6 +77,16 @@ export async function prepareChecks(context) {
       const auth = new Headers(init?.headers).get('authorization')
       if (address === location) {
         globalThis.checks.push(auth ? 'leak' : 'download')
+        if (globalThis.interrupt) {
+          globalThis.interrupt = false
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                controller.error(new Error('Interrupted before the first line'))
+              },
+            }),
+          )
+        }
         if (globalThis.tailOnly)
           return new Response(
             [
@@ -113,6 +123,7 @@ export async function prepareChecks(context) {
       if (!auth?.endsWith(' github_pat_example')) throw new Error('Wrong account')
       globalThis.checks.push(query ? query.split('(')[0] : address.slice(api.length))
       if (query) {
+        if (globalThis.httpDenial) return new Response(null, { status: 403 })
         if (globalThis.denyCheckRead)
           return Response.json({
             data: {
@@ -158,26 +169,46 @@ export async function prepareChecks(context) {
           data: { viewer: { databaseId: 42 }, repository: { nameWithOwner: repo, ...data } },
         })
       }
-      switch (address.slice(api.length)) {
+      const route = address.slice(api.length)
+      const attempt = route.startsWith('/runs/428/attempts/1') ? 1 : 2
+      if (globalThis.extraSteps && job.steps.length === 1)
+        for (const number of [4, 5, 6, 7])
+          job.steps.push({ ...job.steps[0], number, name: 'Report ' + number })
+      const jobs = (attempt) => {
+        const mac = { ...job, id: attempt === 2 ? 902 : 882, run_attempt: attempt }
+        return globalThis.matrix
+          ? [{ ...mac, id: mac.id - 1, labels: ['ubuntu-latest'] }, mac]
+          : [mac]
+      }
+      switch (route) {
+        case '/runs/428/attempts/1':
         case '/runs/428/attempts/2':
           return Response.json({
             id: 428,
             repository: { full_name: repo },
             head_sha: sha,
             run_number: 94,
-            run_attempt: 2,
+            run_attempt: attempt,
             status: 'completed',
             conclusion: 'failure',
           })
+        case '/runs/428/attempts/1/jobs?per_page=100&page=1':
         case '/runs/428/attempts/2/jobs?per_page=100&page=1':
-          return Response.json({ total_count: 1, jobs: [job] })
-        case '/jobs/902':
-          return Response.json(job)
-        case '/jobs/902/steps/3/logs':
-          return new Response(null, { status: 302, headers: { location } })
-        default:
-          throw new Error('Unexpected operation')
+          return Response.json({ total_count: jobs(attempt).length, jobs: jobs(attempt) })
       }
+      for (const item of [...jobs(2), ...jobs(1)]) {
+        if (route === '/jobs/' + item.id) {
+          if (globalThis.jobStatus) return new Response(null, { status: globalThis.jobStatus })
+          return Response.json(item)
+        }
+        if (
+          item.steps.some(
+            (step) => route === '/jobs/' + item.id + '/steps/' + step.number + '/logs',
+          )
+        )
+          return new Response(null, { status: 302, headers: { location } })
+      }
+      throw new Error('Unexpected operation')
     }
   })
   await page.locator('.work-entry').click()
@@ -267,6 +298,11 @@ export function registerChecks(fixture) {
     await exit.waitFor({ state: 'hidden' })
     assert.deepEqual(await visible(), [21, 22, 23, 24, 25])
     assert.equal(await atEnd.count(), 0)
+    await button('Close log').click()
+    await page.locator('.ci-log').waitFor({ state: 'detached' })
+    await button('Checks and logs').click()
+    await page.locator('.ci-content').waitFor({ state: 'detached' })
+    await page.getByText('Please include a case across midnight.').waitFor()
   })
 
   test(
@@ -340,15 +376,216 @@ export function registerChecks(fixture) {
     },
   )
 
-  test('can collapse a log without leaving the conversation', async (t) => {
-    const page = await prepareChecks(await fixture(t))
+  test('withdraws ready status when the PR head and check commit disagree', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    const link = page.locator('.work-link input')
+    await link.fill('demo/trips#73')
+    await link.press('Enter')
+    await page.locator('.work-details [data-status="ready"]').waitFor()
+    await context.app.evaluate(() => {
+      const previous = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        const { query } = init?.body ? JSON.parse(init.body) : {}
+        if (!query?.startsWith('query PullChecks')) return previous(url, init)
+        const pullRequest = globalThis.workNodes.find((node) => node.number === 73)
+        return Response.json({
+          data: {
+            viewer: { databaseId: 42 },
+            repository: {
+              nameWithOwner: 'demo/trips',
+              pullRequest: { ...pullRequest, headRefOid: 'b'.repeat(40) },
+            },
+          },
+        })
+      }
+    })
+    await page.getByRole('button', { name: 'Checks and logs' }).click()
+    await page.locator('.ci-head code[title="' + 'b'.repeat(40) + '"]').waitFor()
+    await page.locator('.work-facts [data-checks="UNKNOWN"]').waitFor()
+    await page.locator('.work-details [data-status="unknown"]').waitFor()
+  })
+
+  test('rechecks a hidden log before redisplay without downloading it again', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    await context.app.evaluate(() => {
+      globalThis.extraSteps = true
+    })
     const button = (name) => page.getByRole('button', { name, exact: true })
     await button('Checks and logs').click()
     await button('Jobs and steps').click()
+    const active = page.locator('.ci-log:visible')
+    const output = active.getByRole('region', { name: 'Step output' })
+    await button('View log').first().click()
+    await output.waitFor()
+    await active.getByRole('searchbox').fill('Received 5 minutes')
+    await button('Find').click()
+    await active.getByText('Matching lines · 1').waitFor()
+    await button('View log').nth(1).click()
+    await active.getByText(/4\. Report 4/).waitFor()
+    await output.waitFor()
+    await context.app.evaluate(() => {
+      globalThis.jobStatus = 502
+    })
+    const tab = (step) => button('Transfer tests · macos-latest · #902 · #94.2 · ' + step)
+    await tab(3).click()
+    await active.getByText('This result is unavailable. Try again later.').waitFor()
+    assert.equal(await output.count(), 0)
+    assert.equal(await active.getByRole('searchbox').count(), 0)
+    await context.app.evaluate(() => {
+      globalThis.jobStatus = undefined
+    })
+    await active.getByRole('button', { name: 'Try again' }).click()
+    await active.getByText('Matching lines · 1').waitFor()
+    assert.equal(
+      await context.app.evaluate(
+        () => globalThis.checks.filter((entry) => entry === 'download').length,
+      ),
+      2,
+    )
+    await context.app.evaluate(() => {
+      globalThis.jobStatus = 403
+    })
+    await tab(4).click()
+    await page.getByText(/GitHub could not confirm access to this result/).waitFor()
+    assert.equal(await page.locator('.ci-log').count(), 0)
+    await page.getByText('Please include a case across midnight.').waitFor()
+  })
+
+  test(
+    'a late step denial clears the log even after another wake confirmed access',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareChecks(context)
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      await button('Checks and logs').click()
+      await button('Jobs and steps').click()
+      await button('View log').click()
+      const output = page.getByRole('region', { name: 'Step output' })
+      await output.waitFor()
+      await context.app.evaluate(() => {
+        const previous = globalThis.fetch
+        globalThis.probe = Promise.withResolvers()
+        globalThis.fetch = async (url, init) => {
+          if (String(url).endsWith('/steps/3/logs') && !globalThis.refuse) {
+            return new Promise((resolve) => {
+              globalThis.refuse = () => resolve(new Response(null, { status: 404 }))
+              globalThis.probe.resolve()
+            })
+          }
+          return previous(url, init)
+        }
+      })
+      const sleep = (asleep) =>
+        context.app.evaluate(({ BrowserWindow }, value) => {
+          BrowserWindow.getAllWindows()[0].webContents.send('kiroku:github-power', value)
+        }, asleep)
+      await sleep(true)
+      await output.waitFor({ state: 'hidden' })
+      await sleep(false)
+      await page.getByText('Opening the step log…').waitFor()
+      await context.app.evaluate(() => globalThis.probe.promise)
+      assert.equal(await output.count(), 0)
+      await sleep(true)
+      await page.locator('.ci-log').waitFor({ state: 'hidden' })
+      await sleep(false)
+      await output.waitFor()
+      await context.app.evaluate(() => globalThis.refuse())
+      await page.locator('.ci-log').waitFor({ state: 'detached' })
+      await page.getByText(/GitHub could not confirm access to this result/).waitFor()
+      await button('View log').waitFor()
+    },
+  )
+
+  test('retries an unopened step and restores the default tail after an empty transfer', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Checks and logs').click()
+    await button('Jobs and steps').click()
+    await context.app.evaluate(() => {
+      globalThis.jobStatus = 502
+    })
+    await button('View log').click()
+    await page
+      .locator('.ci-log')
+      .getByText(/This result is unavailable/)
+      .waitFor()
+    await context.app.evaluate(() => {
+      globalThis.jobStatus = undefined
+      globalThis.interrupt = true
+      globalThis.tailOnly = true
+    })
+    await button('View log').click()
+    await page.getByText('0 B read · 0 lines available').waitFor()
+    await button('Retry in place').click()
+    await page.locator('.ci-log [data-line="32"]').waitFor()
+    assert.equal(await page.locator('.ci-log [data-line]').first().getAttribute('data-line'), '23')
+    assert.equal(await page.locator('.ci-log').count(), 1)
+    await page.locator('.work-row').filter({ hasText: '#32' }).waitFor()
+    await context.app.evaluate(() => {
+      globalThis.httpDenial = true
+    })
+    await button('Refresh checks').click()
+    await page.getByText('Please include a case across midnight.').waitFor({ state: 'detached' })
+    assert.equal(await page.locator('.ci-log').count(), 0)
+    assert.equal(
+      await page
+        .locator('.work-row')
+        .filter({ hasText: /#32|#81/ })
+        .count(),
+      0,
+    )
+    await page.locator('.work-row').filter({ hasText: '#104' }).waitFor()
+  })
+
+  test('matches same-name jobs by runner across attempts with different job IDs', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    await context.app.evaluate(() => {
+      globalThis.matrix = true
+    })
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('Checks and logs').click()
+    await button('Jobs and steps').click()
+    const job = page.getByRole('combobox', { name: 'Job', exact: true })
+    assert.equal(await job.inputValue(), '902')
+    await page.getByRole('combobox', { name: 'Attempt', exact: true }).selectOption('1')
+    await job.locator('option[value="882"]').waitFor({ state: 'attached' })
+    assert.equal(await job.inputValue(), '882')
+    assert.match(await job.innerText(), /ubuntu-latest · #881/)
     await button('View log').click()
     await page.getByText('End of step confirmed', { exact: true }).waitFor()
-    await button('Close log').click()
+    assert.deepEqual(
+      await context.app.evaluate(() => globalThis.checks.filter((path) => path.endsWith('/logs'))),
+      ['/jobs/882/steps/3/logs'],
+    )
+  })
+
+  test('reopens a fifth step after the reader releases a buffer', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareChecks(context)
+    await context.app.evaluate(() => {
+      globalThis.extraSteps = true
+    })
+    const button = (name) => page.getByRole('button', { name, exact: true })
     await button('Checks and logs').click()
-    await page.getByText('Please include a case across midnight.').waitFor()
+    await button('Jobs and steps').click()
+    const active = page.locator('.ci-log:visible')
+    for (let index = 0; index < 4; index++) {
+      await button('View log').nth(index).click()
+      await active.getByText('End of step confirmed', { exact: true }).waitFor()
+    }
+    await button('View log').nth(4).click()
+    await active.getByText('Close another log before opening this step.').waitFor()
+    await button('Transfer tests · macos-latest · #902 · #94.2 · 4').click()
+    await active.getByText('End of step confirmed', { exact: true }).waitFor()
+    await button('Close log').click()
+    await button('View log').nth(4).click()
+    await active.getByText(/7\. Report 7/).waitFor()
+    await active.getByText('End of step confirmed', { exact: true }).waitFor()
+    assert.equal(await page.locator('.ci-log').count(), 4)
   })
 }
