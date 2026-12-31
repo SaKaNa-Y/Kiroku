@@ -331,6 +331,7 @@ export function Workspace({
     )
       await loadConnections()
     if (result.status === 'ok') {
+      inbox?.local?.dismissSummary?.()
       setDestination(page)
       if (!page) rememberPage(result.data.connectionId)
       const id = result.data.connectionId
@@ -643,7 +644,7 @@ export function Workspace({
             <button
               onClick={() => {
                 if (!view.connectionId) return
-                summary.dismiss()
+                inbox?.local?.dismissSummary?.()
                 setDestination({ connection: view.connectionId, dashboard: 'home' })
                 setSession((s) => s + 1)
               }}
@@ -651,7 +652,7 @@ export function Workspace({
               {t('recordInbox.onHome')}
             </button>
           )}
-          <button onClick={summary.dismiss} aria-label={t('gh.dismiss')}>
+          <button onClick={inbox?.local?.dismissSummary} aria-label={t('gh.dismiss')}>
             <span className="icon i-lucide-x" aria-hidden />
           </button>
         </aside>

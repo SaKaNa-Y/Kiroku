@@ -38,14 +38,27 @@ export function useRecordInbox(
   const version = account?.state === 'connected' ? account.version : undefined
   const work = useWork(view?.viewId ?? '', view?.projects ?? empty)
   const filters = useMemo(() => view && scopes(view), [view])
-  const [summary, show] = useState<{ view: CollectionView; counts: ReturnType<typeof baseline> }>()
+  const [summary, show] = useState<{
+    scope: string
+    connection?: string
+    counts: ReturnType<typeof baseline>
+  }>()
+  // Watcher readiness replaces the first view. Keep the import summary
+  // through that refresh, but never carry it into another connection.
+  if (
+    summary &&
+    (summary.scope !== view?.inboxScope || summary.connection !== view?.connectionId)
+  ) {
+    show(undefined)
+  }
   const forgotten = useRef<CollectionView>(undefined)
   const live = useRef<Snapshot>(undefined)
   const [snapshot, set] = useState<Snapshot>()
 
   useLayoutEffect(() => {
     if (!view?.inboxScope || !work || work.failed || forgotten.current === view) return
-    const key = storageKey(view.inboxScope)
+    const scope = view.inboxScope
+    const key = storageKey(scope)
     const saved = readHistory(key)
     if (saved === undefined) return
     let active = true
@@ -63,7 +76,7 @@ export function useRecordInbox(
         writeHistory(key, history) &&
         before === null
       ) {
-        show({ view, counts: baseline(work.items) })
+        show({ scope, connection: view.connectionId, counts: baseline(work.items) })
       }
       live.current = { view, account: version, history, targets }
       set(live.current)
@@ -170,8 +183,9 @@ export function useRecordInbox(
   return {
     collection,
     notices,
-    summary:
-      summary?.view === view ? { ...summary.counts, dismiss: () => show(undefined) } : undefined,
+    summary: summary?.counts,
+    // The first scan can finish while a folder picker is open.
+    dismissSummary: () => show(undefined),
     forget() {
       forgotten.current = view
       live.current = undefined

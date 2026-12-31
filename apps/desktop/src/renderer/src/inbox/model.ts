@@ -39,8 +39,8 @@ export interface RecordInbox {
     decisionPending: number
     reviewHold: number
     conflict: number
-    dismiss(): void
   }
+  dismissSummary?: () => void
   forget?: () => void
   collection: string
   notices: RecordNotice[]
