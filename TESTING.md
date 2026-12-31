@@ -31,6 +31,13 @@ Open the **Desktop checks** summary on the [CI run](https://github.com/SaKaNa-Y/
 - If Ubuntu failed, open the first failed step in `portable`. macOS depends on the bundle that Ubuntu builds.
 - An intentional macOS skip is valid only when Ubuntu passes and the [selector](.github/scripts/desktop-scope.mjs) reports `macos=false`. A missing base or unreadable test list requests macOS.
 - If macOS reports a failed test stage, run the matching command above. A failed window or collection test runs as part of `pnpm test:e2e`.
-- If macOS was required but returned no results, inspect the job annotations. If GitHub could not assign a runner, use **Re-run failed jobs** on the same revision. A missing result cannot satisfy a required run.
+- If macOS was required but returned no results, inspect the job annotations. A missing result cannot satisfy a required run. If GitHub did not assign a runner, send the run link to a maintainer.
 
 The [Security workflow](.github/workflows/security.yml) checks the lockfile and workflow files separately. Run `pnpm audit` to reproduce the dependency check.
+
+### How maintainers retry a macOS job
+
+Maintainers need [write access to the repository](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) to retry the same revision. The `portable` job uploads `desktop-bundle` for macOS and keeps it for seven days.
+
+- If `desktop-bundle` is still available, select **Re-run failed jobs**.
+- If the bundle expired or is missing, select **Re-run all jobs** so that `portable` rebuilds it.
