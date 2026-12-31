@@ -128,7 +128,7 @@ jobs:
             echo "| Ubuntu | $PORTABLE |"
             echo "| macOS | $NATIVE |"
             if [ "$REQUIRED" = true ]; then
-              echo "| macOS unit tests | ${UNIT:-no result} |"
+              echo "| Native build and macOS unit tests | ${UNIT:-no result} |"
               echo "| Window and collection tests | ${LAUNCH:-no result} |"
               echo "| Native interaction tests | ${INTERACTION:-no result} |"
             fi
