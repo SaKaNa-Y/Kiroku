@@ -1,3 +1,7 @@
+import type { CollectionView } from '../../shared/bridge'
+import type { Level } from './recap/context'
+import { Recap } from './recap/Recap'
+import { ReplyAnchor } from './recap/Source'
 import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -13,6 +17,18 @@ import './github-work.css'
 const handle = Dialog.createHandle()
 const roles: WorkRole[] = ['authored', 'reviews', 'assigned']
 type Session = ReturnType<typeof useGitHubWork>
+
+export function OpenGitHubWork({ target }: { target: string }) {
+  const { account, offline } = useGitHub()
+  const { t } = useTranslation()
+  if (account?.state !== 'connected' || offline) return null
+  return (
+    <Dialog.Trigger handle={handle} className="open-work-item" data-target={target}>
+      <span className="icon i-lucide-github" aria-hidden />
+      {t('recap.openWork')}
+    </Dialog.Trigger>
+  )
+}
 
 export function GitHubWorkButton({
   launch = false,
@@ -40,10 +56,10 @@ export function GitHubWorkButton({
   )
 }
 
-export function GitHubWorkspace() {
+export function GitHubWorkspace({ collection }: { collection?: CollectionView }) {
   const { account } = useGitHub()
   return account?.state === 'connected' ? (
-    <Workspace key={account.version} account={account} />
+    <Workspace key={account.version} account={account} collection={collection} />
   ) : null
 }
 
@@ -270,19 +286,29 @@ function Overview({ session }: { session: Session }) {
   )
 }
 
-function Reader({ session }: { session: Session }) {
+function Reader({ session, collection }: { session: Session; collection?: CollectionView }) {
+  const [selected, selectReply] = useState<{ id: string; level?: Level }>()
+  const reply = selected?.id
+  const anchor = useRef<HTMLButtonElement>(null)
   const { t, i18n } = useTranslation()
   const title = useRef<HTMLHeadingElement>(null)
   const { thread } = session
   useEffect(() => {
-    if (thread) title.current?.focus({ preventScroll: true })
-  }, [thread])
+    title.current?.focus({ preventScroll: true })
+  }, [thread?.item.id])
   if (!thread) return null
   const row = session.list?.rows.find((row) => row.item.id === thread.item.id) ?? {
     item: session.recent.find((entry) => entry.id === thread.item.id) ?? thread.item,
     roles: [],
   }
   const { item } = row
+  const linked = collection?.recordLinks?.some(
+    (link) =>
+      link.repo.toLowerCase() === item.repo.toLowerCase() &&
+      link.target === item.number &&
+      link.pull === !!item.pull,
+  )
+  const missing = reply && !thread.comments.some((c) => c.id === reply)
   const stale =
     item.updatedAt !== thread.item.updatedAt || item.pull?.head !== thread.item.pull?.head
   const stamp = (when: string) =>
@@ -293,6 +319,12 @@ function Reader({ session }: { session: Session }) {
         <button onClick={session.closeReader}>
           <span className="icon i-lucide-arrow-left" aria-hidden />
           {t('work.overview')}
+        </button>
+        <button
+          disabled={!!session.pending}
+          onClick={() => void session.load({ kind: 'read', target: item.url })}
+        >
+          {t('workState.refresh')}
         </button>
         <button onClick={() => void session.browser(item.url)}>
           {t('work.browser')}
@@ -318,24 +350,53 @@ function Reader({ session }: { session: Session }) {
         {stale ? (
           <div className="work-action">
             <small role="status">{t('workState.stale')}</small>
-            <button
-              disabled={!!session.pending}
-              onClick={() => void session.load({ kind: 'read', target: item.url })}
-            >
-              {t('workState.refresh')}
-            </button>
           </div>
         ) : (
           <>
             <p>{thread.body || t('work.noBody')}</p>
+            {missing && <small role="status">{t('recap.lost')}</small>}
+            {collection && linked && (!reply || missing) && (
+              <Recap key="direct" item={item} view={collection} />
+            )}
+
             <h3>{t('work.comments')}</h3>
             {thread.partial && <small>{t('work.preview')}</small>}
             {!thread.partial && !thread.comments.length && <p>{t('work.noComments')}</p>}
             {thread.comments.map((comment, index) => (
-              <section key={index}>
+              <section key={comment.id ?? index}>
                 <strong>{comment.author ? '@' + comment.author : t('work.unknownAuthor')}</strong>{' '}
                 <small>{stamp(comment.createdAt)}</small>
                 <p>{comment.body}</p>
+                {linked && comment.id && (
+                  <button
+                    ref={reply === comment.id ? anchor : undefined}
+                    className="recap-anchor"
+                    aria-pressed={reply === comment.id}
+                    onClick={() =>
+                      selectReply(
+                        !comment.id || reply === comment.id ? undefined : { id: comment.id },
+                      )
+                    }
+                  >
+                    {t('recap.open')}
+                  </button>
+                )}
+                {linked && collection && comment.id && reply === comment.id && (
+                  <ReplyAnchor.Provider value={anchor}>
+                    <Recap
+                      key={comment.id}
+                      reply={comment.id}
+                      item={item}
+                      view={collection}
+                      choice={selected?.level}
+                      chooseLevel={(level) =>
+                        selectReply((current) =>
+                          current?.id === comment.id && current ? { ...current, level } : current,
+                        )
+                      }
+                    />
+                  </ReplyAnchor.Provider>
+                )}
               </section>
             ))}
           </>
@@ -345,7 +406,7 @@ function Reader({ session }: { session: Session }) {
   )
 }
 
-function Workspace({ account }: { account: Account }) {
+function Workspace({ account, collection }: { account: Account; collection?: CollectionView }) {
   const { t } = useTranslation()
   const session = useGitHubWork(account)
   const { error, pending, destination, thread, load, offline } = session
@@ -362,7 +423,13 @@ function Workspace({ account }: { account: Account }) {
             ? t('work.inaccessible')
             : t('work.unavailable')
   return (
-    <Dialog.Root handle={handle} open={session.open} onOpenChange={session.toggle}>
+    <Dialog.Root
+      handle={handle}
+      open={session.open}
+      onOpenChange={(open, details) =>
+        session.toggle(open, details.trigger?.getAttribute('data-target') ?? undefined)
+      }
+    >
       <Dialog.Portal>
         <Dialog.Popup
           className="github-work"
@@ -408,7 +475,7 @@ function Workspace({ account }: { account: Account }) {
           ) : (
             <div className="work-body" data-reading={!!thread} data-list={!!session.list}>
               <Overview session={session} />
-              <Reader session={session} />
+              <Reader key={thread?.item.id} session={session} collection={collection} />
             </div>
           )}
         </Dialog.Popup>

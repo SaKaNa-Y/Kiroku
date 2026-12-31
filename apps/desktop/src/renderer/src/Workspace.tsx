@@ -16,7 +16,7 @@ import type {
   RefreshResult,
 } from '../../shared/bridge'
 import { isReferenceReason } from '../../shared/bridge'
-import { useEffectEvent, useEffect, useRef, useState } from 'react'
+import { useEffectEvent, useEffect, useRef, useState, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@base-ui/react/button'
 import { Dialog } from '@base-ui/react/dialog'
@@ -127,7 +127,9 @@ function Report({ view }: { view: CollectionView }) {
 export function Workspace({
   children,
   firstUseControls,
+  onCollection,
 }: {
+  onCollection: (view?: CollectionView) => void
   children: ReactNode
   firstUseControls?: ReactNode
 }) {
@@ -214,6 +216,9 @@ export function Workspace({
       warning.report.diagnostics.some(
         (d) => d.code === 'ROOT_UNAVAILABLE' || (d.code === 'SOURCE_CHANGED' && d.field === 'id'),
       ))
+  useLayoutEffect(() => {
+    onCollection(unavailable ? undefined : view)
+  }, [view, unavailable, onCollection])
   const [automatic, setAutomatic] = useState(false)
   useEffect(() => window.kiroku.onWatchStatus(setWatch), [])
   useEffect(() =>

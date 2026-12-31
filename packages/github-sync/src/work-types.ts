@@ -47,6 +47,8 @@ export interface WorkPage {
 }
 
 export interface WorkComment {
+  id?: string
+  url?: string
   author: string | null
   body: string
   createdAt: string

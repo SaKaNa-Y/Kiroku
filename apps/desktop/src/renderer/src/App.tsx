@@ -8,7 +8,8 @@ import { Settings } from './Settings'
 import { Radio } from '@base-ui/react/radio'
 import { RadioGroup } from '@base-ui/react/radio-group'
 import { Select } from '@base-ui/react/select'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import type { CollectionView } from '../../shared/bridge'
 import { useTranslation } from 'react-i18next'
 import { Workspace } from './Workspace'
 
@@ -23,6 +24,7 @@ export function App({
   initial: PreferenceState
 }) {
   const { t, i18n } = useTranslation()
+  const [collection, setCollection] = useState<CollectionView>()
   const { state, pending, change } = usePreferences(initial, systemLanguage)
   const { language: mode, appearance } = pending
   const blocked = state.problem && state.problem !== 'write'
@@ -100,9 +102,9 @@ export function App({
   return (
     <main className="shell">
       <GitHubProvider>
-        <GitHubWorkspace />
+        <GitHubWorkspace collection={collection} />
         <SettingsScope>
-          <Workspace firstUseControls={controls('first-')}>
+          <Workspace onCollection={setCollection} firstUseControls={controls('first-')}>
             <Settings
               state={state}
               retry={() => change(state.retry ?? { kind: 'read' })}

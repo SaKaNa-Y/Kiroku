@@ -23,7 +23,7 @@ function fields(detail = '') {
 }
 
 const detail = `bodyText comments(last: 10) {
-  nodes { author { login } createdAt bodyText }
+  nodes { id url author { login } createdAt bodyText }
   pageInfo { hasPreviousPage }
 }`
 

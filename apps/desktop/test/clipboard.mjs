@@ -236,7 +236,10 @@ export function registerSettingsCopy(launchApp, systemClipboard) {
       const gear = page.locator('.gear.has-warning')
       await gear.click()
       const dialog = page.locator('.preferences')
-      assert.equal(await dialog.getByRole('combobox').isDisabled(), true)
+      assert.equal(
+        await dialog.getByRole('combobox', { name: /^(Language|语言)$/ }).isDisabled(),
+        true,
+      )
       await dialog.locator('.retry').click()
       await dialog.locator('.again').waitFor()
       await page.keyboard.press('Escape')

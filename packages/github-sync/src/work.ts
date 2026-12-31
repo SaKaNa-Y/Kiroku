@@ -187,7 +187,18 @@ function thread(
         partial = true
         continue
       }
+      const id =
+        typeof entry.id === 'string' && /^[\w+/=-]{1,256}$/.test(entry.id) ? entry.id : undefined
+      const prefix = value.url + '#issuecomment-'
+      const url =
+        typeof entry.url === 'string' &&
+        entry.url.startsWith(prefix) &&
+        /^\d+$/.test(entry.url.slice(prefix.length))
+          ? entry.url
+          : undefined
       comments.push({
+        ...(id && { id }),
+        ...(url && { url }),
         author: author(entry.author),
         body: entry.bodyText,
         createdAt: created.toISOString(),

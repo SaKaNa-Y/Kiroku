@@ -66,7 +66,27 @@ export interface ConnectionList {
 
 export type ResumeRequest = { connectionId: string; locate: boolean; language: Language }
 
+export interface RecordLink {
+  uuid?: string
+  projectId: string
+  recordRef: string
+  number: string
+  title?: string
+  archived: boolean
+  repo: string
+  target: number
+  url: string
+  pull: boolean
+  roles: { role: string; line: number }[]
+}
+
 export interface CollectionView {
+  recordLinks?: RecordLink[]
+  unresolvedTargets?: {
+    recordRef: string
+    line: number
+    reason: 'missing-fix' | 'ambiguous-fixes' | 'unavailable-target'
+  }[]
   example?: true
   initialRecord?: RecordSummary
   connectionId?: string
@@ -222,6 +242,7 @@ export interface Reading {
   implementation: (ReadingText & { role?: string; ownership?: string })[]
   cases: VerificationCase[]
   builds: Build[]
+  previous?: { cases: VerificationCase[]; builds: Build[] }
   currentBuild?: string
 }
 
