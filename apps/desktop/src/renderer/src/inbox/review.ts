@@ -20,6 +20,15 @@ export function decision(
   return classify(item, settings, now)
 }
 
+export function explainable(match: ReturnType<typeof decision>) {
+  return !!(
+    match.winner ||
+    match.caution ||
+    match.reasons.includes('major') ||
+    match.reasons.includes('security')
+  )
+}
+
 export function layout(
   items: Entry[],
   filter: Filter,
@@ -41,8 +50,8 @@ export function layout(
           if (entry.source !== 'github') continue
           const item = entry.item
           const match = decision(item, settings, now, hasDraft)
+          if (explainable(match)) labels.set(item.id, match)
           if (!match.winner) continue
-          labels.set(item.id, match)
           if (match.blocked || match.winner.effect !== 'fold') continue
           folded.add(item.id)
           if (item.unread) unread++

@@ -53,11 +53,32 @@ const customRule = z
     ),
   )
 
+const nodeId = z.string().check(z.regex(/^[a-zA-Z0-9_+=/-]{1,256}$/))
+export const sender = z.strictObject({
+  repo: z.string().check(z.regex(/^[\w-]+\/[\w.-]+$/), z.maxLength(200)),
+  repositoryId: nodeId,
+  actorId: nodeId,
+  login: z.string().check(z.regex(/^[a-zA-Z0-9_-]{1,100}(?:\[bot\])?$/)),
+  type: z.enum(['User', 'Bot']),
+  role: z.enum(['updater', 'reporter']),
+})
+export type Sender = z.infer<typeof sender>
+export function sameSender(a: Sender, b: Sender) {
+  return (
+    a.repositoryId === b.repositoryId &&
+    a.actorId === b.actorId &&
+    a.type === b.type &&
+    a.role === b.role
+  )
+}
+
 export const ruleSettings = z.strictObject({
   enabled: z.boolean(),
   preset: z.enum(['recommended', 'maintainer']),
   disabled: z.array(category).check(z.maxLength(maintainer.length)),
   protect: z.array(z.enum(safeguards)).check(z.maxLength(safeguards.length)),
+  inspectReports: z.optional(z.boolean()),
+  senders: z.optional(z.array(sender).check(z.maxLength(100))),
   custom: z.array(customRule).check(
     z.maxLength(100),
     z.refine((rules) => new Set(rules.map((r) => r.id)).size === rules.length),
@@ -86,8 +107,9 @@ export const inboxInput = z.strictObject({
     }),
     z.strictObject({ kind: z.literal('bookmarks'), id: z.optional(item.id) }),
     z.strictObject({ kind: z.literal('rules'), settings: ruleSettings }),
-    z.strictObject({ kind: z.literal('inspect') }),
     z.strictObject({ kind: z.literal('dismissReturn') }),
+    z.strictObject({ kind: z.literal('inspect'), id: z.optional(item.id) }),
+    z.strictObject({ kind: z.literal('previewSender'), ...item, sender }),
     z.strictObject({ kind: z.literal('preview'), id: ruleId }),
     z.strictObject({
       kind: z.literal('authorize'),
@@ -144,6 +166,15 @@ export interface Signals {
   review?: boolean
   assigned?: boolean
   ownReply?: boolean
+  identities?: Sender[]
+  evidenceId?: string
+  caution?:
+    | 'dependencyUnknown'
+    | 'activityUnknown'
+    | 'reportUnknown'
+    | 'reportChanged'
+    | 'mixed'
+    | 'missingRead'
   uncertain?: boolean
 }
 export interface InboxThread {
@@ -160,6 +191,8 @@ export interface InboxThread {
   number?: number
   target?: string
   commentUrl?: string
+  otherComment?: string
+  lastReadAt?: string
   saved?: boolean
   remindAt?: number
   morning?: string
@@ -213,6 +246,7 @@ export type InboxOutcome =
   | 'storage'
   | 'unavailable'
 export interface InboxOutput {
+  senderPreview?: Signals
   history?: {
     comments: { id: string; author?: string; createdAt: string; body: string }[]
     cursor?: string
@@ -233,11 +267,7 @@ type Enabled = Rule & { effect: CustomRule['effect']; custom: boolean }
 // Only categories with independently verifiable provider evidence may be
 // authorized. A future integration must ask again when it adds new evidence.
 export function supportsAutomatic(rule: Pick<Enabled, 'category' | 'effect'>) {
-  return (
-    rule.effect === 'fold' &&
-    !!rule.category &&
-    !['dependency', 'push', 'report'].includes(rule.category)
-  )
+  return rule.effect === 'fold' && !!rule.category && maintainer.includes(rule.category)
 }
 
 export function enabledRules(settings: RuleSettings): Enabled[] {
@@ -257,35 +287,34 @@ export type Protection =
   | 'draft'
   | 'exception'
 
-function protection(
-  item: InboxThread,
-  settings: RuleSettings,
-  now: number,
-): Protection | undefined {
-  if (item.exception) return 'exception'
-  if (item.remindAt) return 'reminder'
+function protections(item: InboxThread, settings: RuleSettings, now: number): Protection[] {
+  const reasons: Protection[] = []
+  if (item.exception) reasons.push('exception')
+  if (item.remindAt) reasons.push('reminder')
   const { signals, reason } = item
-  if (signals?.hasDraft) return 'draft'
+  if (signals?.hasDraft) reasons.push('draft')
   const on = (id: (typeof safeguards)[number]) => settings.protect.includes(id)
-  if (on('bookmark') && item.saved) return 'bookmark'
-  if (on('mention') && (reason === 'mention' || reason === 'team_mention')) return 'mention'
-  if (on('review') && (reason === 'review_requested' || signals?.review)) return 'review'
-  if (on('assignment') && (reason === 'assign' || signals?.assigned)) return 'assignment'
-  if (on('reply') && signals?.ownReply) return 'reply'
+  if (on('bookmark') && item.saved) reasons.push('bookmark')
+  if (on('mention') && (reason === 'mention' || reason === 'team_mention')) reasons.push('mention')
+  if (on('review') && (reason === 'review_requested' || signals?.review)) reasons.push('review')
+  if (on('assignment') && (reason === 'assign' || signals?.assigned)) reasons.push('assignment')
+  if (on('reply') && signals?.ownReply) reasons.push('reply')
   if (
     on('security') &&
     (reason.includes('security') ||
       reason === 'security_alert' ||
+      signals?.facts.securityUpdate ||
       signals?.facts.dependency === 'security')
   )
-    return 'security'
-  if (on('major') && signals?.facts.dependency === 'major') return 'major'
+    reasons.push('security')
+  if (on('major') && (signals?.facts.majorUpgrade || signals?.facts.dependency === 'major'))
+    reasons.push('major')
   const result = signals?.facts.conclusion
   if (
     on('failure') &&
     (reason === 'deployment' || (result && result !== 'success' && result !== 'cancelled'))
   )
-    return 'failure'
+    reasons.push('failure')
   if (
     item.unknown ||
     (item.ruleAction && item.ruleAction.outcome !== 'ok') ||
@@ -295,7 +324,8 @@ function protection(
     signals.at > now ||
     now - signals.at > 300_000
   )
-    return 'uncertain'
+    reasons.push('uncertain')
+  return reasons
 }
 
 export function classify(item: InboxThread, settings: RuleSettings, now: number) {
@@ -320,6 +350,14 @@ export function classify(item: InboxThread, settings: RuleSettings, now: number)
   )[0]
   const incomplete = evaluations.some(({ result }) => result === 'insufficient')
   const uncertain = evaluations.some(({ rule, result }) => rule.custom && result === 'insufficient')
-  const blocked = protection(item, settings, now) ?? (uncertain ? 'uncertain' : undefined)
-  return { matches, incomplete, blocked, winner: winner?.rule }
+  const reasons = protections(item, settings, now)
+  if (uncertain && !reasons.includes('uncertain')) reasons.push('uncertain')
+  return {
+    matches,
+    incomplete,
+    blocked: reasons[0],
+    reasons,
+    caution: item.signals?.caution,
+    winner: winner?.rule,
+  }
 }

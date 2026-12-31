@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   reminderTime,
+  sameSender,
   type InboxInput,
   type InboxOutcome,
   type InboxOutput,
@@ -10,6 +11,8 @@ import {
 } from '../../shared/inbox'
 import type { WorkScope } from '../../shared/bridge'
 import { GitHubFailure, type GitHubSession } from '../github-session'
+import { confirmedPoint } from './activity'
+import { inspectThread } from './evidence'
 import { EarlierComments } from './history'
 import { RuleAccess, sameActivity } from './rules'
 import { disabled, load, noGrants, save, serial, type Local } from './store'
@@ -17,7 +20,7 @@ import { emptyPage, page, parseThread, restoreBookmark } from './notifications'
 export { inboxSignOut } from './store'
 
 type Request = InboxInput['request']
-type Command = Exclude<Request, { kind: 'history' }>
+type Command = Exclude<Request, { kind: 'history' | 'previewSender' }>
 type Action = Extract<Command, { updatedAt: string }>
 
 function current(session: GitHubSession) {
@@ -37,6 +40,7 @@ function failure(error: unknown, writing = false): InboxOutcome {
 class Inbox {
   private rules = new RuleAccess()
   private history = new EarlierComments()
+  private acknowledged = new WeakSet<InboxThread>()
   private items = new Map<string, InboxThread>()
   private active = emptyPage()
   private done = emptyPage()
@@ -149,6 +153,38 @@ class Inbox {
       if (!this.persistent && (this.local.permissions.read || request.kind === 'permission'))
         this.persistent = !!(await storage?.isAsyncEncryptionAvailable())
       if (!current(session)) return { outcome: 'stale' }
+      if (request.kind === 'previewSender') {
+        const item = this.items.get(request.id)
+        if (
+          !this.local.permissions.read ||
+          !session.foreground?.() ||
+          !item ||
+          !item.activity ||
+          request.activity !== item.activity ||
+          request.updatedAt !== item.updatedAt ||
+          item.done ||
+          !this.active.ids.has(item.id) ||
+          this.unavailable.has(item.id) ||
+          !item.signals?.identities?.some((entry) => sameSender(request.sender, entry))
+        )
+          return { outcome: 'stale' }
+        // Preview the mapping in isolation. Do not replace live evidence,
+        // inspect a new sender's text, save the rule or advance a read point.
+        const rules = this.local.rules
+        const senderPreview = await inspectThread(
+          session,
+          item,
+          { ...rules, senders: [...(rules.senders ?? []), request.sender], inspectReports: false },
+          this.local.readPoints?.find((point) => point.id === item.id),
+        )
+        if (
+          !current(session) ||
+          this.hidden(item) ||
+          !senderPreview.identities?.some((entry) => sameSender(request.sender, entry))
+        )
+          return { outcome: 'stale' }
+        return { outcome: 'ok', senderPreview }
+      }
       if (request.kind === 'history') {
         if (!this.local.permissions.read) return { outcome: 'denied' }
         const item = this.items.get(request.id)
@@ -167,6 +203,34 @@ class Inbox {
         )
       }
       outcome = await this.execute(session, request, this.local, ticket)
+      if (
+        outcome === 'ok' &&
+        current(session) &&
+        this.local.rules.enabled &&
+        (request.kind === 'refresh' || request.kind === 'inspect' || request.kind === 'action')
+      ) {
+        const points = this.local.readPoints ?? []
+        const additions: typeof points = []
+        for (const item of this.items.values()) {
+          const localWrite = this.acknowledged.delete(item)
+          if (this.unavailable.has(item.id) || this.hidden(item)) continue
+          const point = confirmedPoint(item, localWrite)
+          if (
+            point &&
+            !points.some((previous) => previous.id === item.id && previous.time >= point.time)
+          )
+            additions.push(point)
+        }
+        if (additions.length) {
+          const readPoints = [
+            ...additions,
+            ...points.filter((point) => !additions.some((next) => next.id === point.id)),
+          ].slice(0, 128)
+          // Losing the optional baseline keeps later activity visible. Never
+          // report failure of an already confirmed GitHub action.
+          await this.update(session, { ...this.local, readPoints }).catch(() => {})
+        }
+      }
     } catch {
       return { outcome: 'storage' }
     }
@@ -316,6 +380,22 @@ class Inbox {
       return 'ok'
     }
     if (request.kind === 'rules') {
+      const known = [
+        ...(local.rules.senders ?? []),
+        ...[...this.items.values()].flatMap((item) => item.signals?.identities ?? []),
+      ]
+      if (
+        request.settings.senders?.some(
+          (entry) =>
+            !known.some(
+              (identity) =>
+                sameSender(entry, identity) &&
+                identity.login === entry.login &&
+                identity.repo === entry.repo,
+            ),
+        )
+      )
+        return 'denied'
       local.automation = noGrants(local.automation.paused)
       this.rules.clear()
       await this.update(session, { ...local, rules: request.settings }, true)
@@ -343,6 +423,17 @@ class Inbox {
           await this.update(session, next, stopping)
         }
         return result
+      }
+      if (request.id) {
+        const item = active.find((row) => row.id === request.id && row.kind === 'PullRequest')
+        if (!item || !session.foreground?.()) return 'denied'
+        item.signals = await inspectThread(
+          session,
+          item,
+          { ...local.rules, inspectReports: false },
+          local.readPoints?.find((point) => point.id === item.id),
+        )
+        return item.signals.identities?.length ? 'ok' : 'unavailable'
       }
       if (!local.rules.enabled) return 'denied'
       await this.rules.inspect(session, active, local, ticket)
@@ -440,7 +531,16 @@ class Inbox {
           )
         await this.rules.inspect(
           session,
-          active.filter((item) => !item.signals),
+          [
+            ...active.filter((item) => !item.signals),
+            ...[...this.items.values()].filter(
+              (item) =>
+                item.kind === 'PullRequest' &&
+                this.active.ids.has(item.id) &&
+                !this.unavailable.has(item.id) &&
+                !active.includes(item),
+            ),
+          ],
           local,
           ticket,
           returning ? Math.max(0, 12 - active.filter((item) => item.signals).length) : 8,
@@ -548,6 +648,7 @@ class Inbox {
       old.title === incoming.title &&
       old.reason === incoming.reason &&
       old.commentUrl === incoming.commentUrl &&
+      old.otherComment === incoming.otherComment &&
       old.subject?.kind === incoming.subject?.kind &&
       old.subject?.id === incoming.subject?.id &&
       old.updatedAt === incoming.updatedAt
@@ -745,6 +846,7 @@ class Inbox {
       if (outcome === 'unknown') item.unknown = action
       return outcome
     }
+    if (action !== 'unsubscribe') this.acknowledged.add(item)
     if (action === 'read') item.unread = false
     else if (action === 'unsubscribe') item.unsubscribed = true
     else {

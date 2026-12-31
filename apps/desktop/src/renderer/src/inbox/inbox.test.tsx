@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { I18nextProvider } from 'react-i18next'
+import { Rules } from './Rules'
 import { Details } from './Details'
 import { Result } from './Controls'
 import { layout } from './review'
@@ -385,4 +386,75 @@ it('honors thread exceptions, reminders, configurable protections and custom lab
   expect(match().winner.id).toBe('b')
   options.custom.pop()
   expect(match().winner.id).toBe('a')
+})
+
+it('shows the original updater, each protection and an unchecked report consent in both languages', async () => {
+  const thread: InboxThread = {
+    ...one,
+    reason: 'subscribed',
+    signals: {
+      at: now,
+      hasDraft: false,
+      uncertain: true,
+      caution: 'dependencyUnknown',
+      facts: { author: 'calendar-app', majorUpgrade: true, securityUpdate: true },
+      identities: [
+        {
+          actorId: 'U2',
+          type: 'User',
+          login: 'calendar-app',
+          role: 'updater',
+          repo: one.repo,
+          repositoryId: 'R1',
+        },
+      ],
+    },
+  }
+  const feed = {
+    threads: [thread],
+    settings,
+    permissions: { read: true, manual: false, automatic: false },
+    receivedAt: now,
+    persistent: true,
+    more: { active: false, done: false },
+    partial: false,
+    donePartial: false,
+  }
+  for (const language of ['en', 'zh-Hans'] as const) {
+    const i18n = await createTranslations(language)
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <Rules feed={feed} now={now} send={vi.fn()} close={vi.fn()} suggested={thread} />
+      </I18nextProvider>,
+    )
+    expect(html).toContain('value="calendar-app"')
+    expect(html).toContain(i18n.t('triage.role_updater'))
+    expect(html).toContain(i18n.t('triage.dependencyUnknown'))
+    const confirmed = {
+      ...thread,
+      signals: { ...thread.signals!, uncertain: false, caution: undefined },
+    }
+    const { labels, folded } = layout(
+      [{ source: 'github', item: confirmed }],
+      filter,
+      now,
+      undefined,
+      settings,
+    )
+    expect(folded).toBe(0)
+    expect(labels.get(thread.id)?.reasons).toEqual(['security', 'major'])
+    const preview = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <Rules feed={{ ...feed, threads: [confirmed] }} now={now} send={vi.fn()} close={vi.fn()} />
+      </I18nextProvider>,
+    )
+    expect(preview).toContain(
+      i18n.t('triage.protect_security') + ' · ' + i18n.t('triage.protect_major'),
+    )
+    expect(html).toContain(
+      i18n.t('triage.protect_security') + ' · ' + i18n.t('triage.protect_major'),
+    )
+    expect(html).toContain('<input type="checkbox"/>' + i18n.t('triage.inspectReports'))
+    expect(html).not.toContain('triage.')
+  }
 })

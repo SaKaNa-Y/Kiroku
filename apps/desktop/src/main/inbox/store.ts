@@ -1,3 +1,4 @@
+import { readPoint } from './activity'
 import { join } from 'node:path'
 import { lstat, readFile } from 'node:fs/promises'
 import writeFileAtomic from 'write-file-atomic'
@@ -21,7 +22,7 @@ const grant = z.strictObject({
 })
 
 // A change to rule semantics must never silently expand a remembered grant.
-const ruleRevision = 1
+const ruleRevision = 2
 const automation = z.strictObject({
   revision: z.int(),
   paused: z.boolean(),
@@ -38,6 +39,7 @@ const file = z.strictObject({
   accountId: z.int().check(z.positive()),
   version: z.uuidv4(),
   permissions: controls,
+  readPoints: z.optional(z.array(readPoint).check(z.maxLength(128))),
   rules: z._default(ruleSettings, defaults),
   exceptions: z._default(z.array(threadId), []),
   bookmarks: z.array(
@@ -144,8 +146,10 @@ export async function load(
   if (changed) {
     local.version = version
     local.permissions = disabled
+    delete local.readPoints
   } else if (account.method === 'cli') {
     // A CLI token can rotate without changing the account's public version.
+    delete local.readPoints
     local.permissions = { ...disabled, read: local.permissions.read }
   }
   return local
@@ -216,6 +220,7 @@ export function inboxSignOut(
         data.automation.paused ||
         data.automation.review.length ||
         data.automation.grants.length ||
+        data.readPoints?.length ||
         data.exceptions.length ||
         JSON.stringify(data.rules) !== JSON.stringify(defaults))
     ) {
@@ -224,6 +229,7 @@ export function inboxSignOut(
         version: account.version,
         automation: noGrants(),
         permissions: disabled,
+        readPoints: undefined,
         rules: defaults,
         exceptions: [],
         bookmarks: remove.bookmarks

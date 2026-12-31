@@ -185,12 +185,18 @@ catalogs:
     node-addon-api:
       specifier: 8.9.2
       version: 8.9.2
+    semver:
+      specifier: 7.8.6
+      version: 7.8.6
     vite:
       specifier: 8.4.5
       version: 8.4.5
     write-file-atomic:
       specifier: 8.0.0
       version: 8.0.0
+    yaml:
+      specifier: 2.9.1
+      version: 2.9.1
     zod:
       specifier: 4.6.7
       version: 4.6.7
@@ -382,6 +388,9 @@ importers:
       remark-parse:
         specifier: catalog:records
         version: 11.0.0
+      semver:
+        specifier: catalog:desktop
+        version: 7.8.6
       shiki:
         specifier: catalog:frontend
         version: 4.8.2
@@ -391,6 +400,9 @@ importers:
       write-file-atomic:
         specifier: catalog:desktop
         version: 8.0.0
+      yaml:
+        specifier: catalog:desktop
+        version: 2.9.1
       zod:
         specifier: catalog:desktop
         version: 4.6.7

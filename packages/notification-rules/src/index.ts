@@ -38,6 +38,11 @@ export interface Facts {
   superseded?: boolean
   closed?: boolean
   activityAfterClose?: boolean
+  /** A repository and actor ID match for this role. Login filters remain independent. */
+  mappedUpdater?: boolean
+  mappedReporter?: boolean
+  securityUpdate?: boolean
+  majorUpgrade?: boolean
   dependency?: 'routine' | 'security' | 'major' | 'other'
   pushWithoutComment?: boolean
   olderRelease?: boolean
@@ -123,8 +128,15 @@ export function evaluate(rule: Rule, facts: Facts, now: number): Match {
       break
     case 'dependency':
       check('type', (type) => type === 'PullRequest')
-      check('author', (login) => ['dependabot[bot]', 'renovate[bot]'].includes(login.toLowerCase()))
-      check('bot', (value) => value === true)
+      if (facts.mappedUpdater) {
+        check('mappedUpdater', (value) => value === true)
+        check('author', Boolean)
+      } else {
+        check('author', (login) => /^(dependabot|renovate)(?:\[bot\])?$/i.test(login))
+        check('bot', (value) => value === true)
+      }
+      if (facts.majorUpgrade) check('majorUpgrade', (major) => !major)
+      if (facts.securityUpdate) check('securityUpdate', (security) => !security)
       check('dependency', (update) => update === 'routine')
       break
     case 'push':
@@ -137,7 +149,11 @@ export function evaluate(rule: Rule, facts: Facts, now: number): Match {
       break
     case 'report':
       // A new sender or report kind needs its own explicit preset decision.
-      check('reportSender', (login) => login.toLowerCase() === 'codecov[bot]')
+      check('type', (type) => type === 'PullRequest')
+      if (facts.mappedReporter) {
+        check('mappedReporter', (value) => value === true)
+        check('reportSender', Boolean)
+      } else check('reportSender', (login) => /^codecov(?:\[bot\])?$/i.test(login))
       check('reportType', (type) => type === 'coverage-summary')
       check('routineReport', (value) => value === true)
       break

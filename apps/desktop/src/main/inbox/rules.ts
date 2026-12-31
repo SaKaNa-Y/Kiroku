@@ -36,6 +36,8 @@ export function sameActivity(item: InboxThread, other: InboxThread) {
     item.title === other.title &&
     item.target === other.target &&
     item.commentUrl === other.commentUrl &&
+    item.otherComment === other.otherComment &&
+    item.lastReadAt === other.lastReadAt &&
     item.unread === other.unread &&
     item.subject?.kind === other.subject?.kind &&
     item.subject?.id === other.subject?.id
@@ -211,6 +213,7 @@ export class RuleAccess {
         const { winner, blocked } = decision(item, local)
         return !blocked && winner?.id === rule.id
       }).length
+      if (!count && ['dependency', 'push', 'report'].includes(rule.category ?? '')) return 'denied'
       this.pending = { id: rule.id, token: randomUUID(), count, expires: Date.now() + 60_000 }
       return 'ok'
     }
@@ -251,8 +254,17 @@ export class RuleAccess {
       .sort((a, b) => (a.signals?.at ?? 0) - (b.signals?.at ?? 0))
     for (const item of candidates.slice(0, limit)) {
       if (!this.current(session, ticket)) break
-      item.signals = await inspectThread(session, item, local.rules)
+      item.signals = await this.check(session, item, local, ticket)
     }
+  }
+
+  private check(session: GitHubSession, item: InboxThread, local: Local, ticket: number) {
+    return inspectThread(
+      { ...session, current: () => this.current(session, ticket) },
+      item,
+      local.rules,
+      local.readPoints?.find((point) => point.id === item.id),
+    )
   }
 
   private current(session: GitHubSession, ticket: number) {
@@ -306,7 +318,7 @@ export class RuleAccess {
     let writes = 0
     for (const item of candidates.slice(0, returning ? 12 : 4)) {
       if (!allowed() || writes >= 4) return
-      item.signals = await inspectThread(session, item, local.rules)
+      item.signals = await this.check(session, item, local, ticket)
       const { winner, blocked, matches } = decision(item, local)
       if (!winner || blocked || !eligible(winner.id, item)) continue
       // When two rules have equal priority, a local fold takes precedence
@@ -322,6 +334,16 @@ export class RuleAccess {
       if (!latest || !sameActivity(item, latest) || ('is_done' in raw && raw.is_done !== false)) {
         item.signals.uncertain = true
         continue
+      }
+      if (item.kind === 'PullRequest') {
+        const previous = item.signals.evidenceId
+        const signals = await this.check(session, item, local, ticket)
+        if (!allowed()) return
+        item.signals = signals
+        if (!previous || signals.evidenceId !== previous) {
+          signals.uncertain = true
+          continue
+        }
       }
       if ((await session.hasDraft?.(item).catch(() => undefined)) !== false || !allowed()) return
       const verified = decision(item, local)
