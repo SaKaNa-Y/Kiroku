@@ -17,6 +17,7 @@ import { keyFor, loadState, persist, serialized } from './store'
 export { hasReviewDraft, clearReviewDrafts } from './store'
 
 interface View extends ReviewSource {
+  openedAt: number
   generation: string
   stored: boolean
   rewritten: boolean
@@ -64,6 +65,7 @@ async function open(
   while (active.size >= 4) active.delete(active.keys().next().value!)
   const snapshot = randomUUID()
   active.set(snapshot, {
+    openedAt: session.readOrder ?? 0,
     key,
     target,
     snapshot,
@@ -108,11 +110,16 @@ function validateLocal(view: View, state: ReviewState, local: ReviewLocal) {
     throw new ReviewError('invalid')
 }
 
-export function denyReview(lifetime: AbortSignal, scope: { repo: string; number?: number }) {
-  revokeWork(lifetime, scope)
+export function denyReview(
+  lifetime: AbortSignal,
+  scope: { repo: string; number?: number },
+  order?: number,
+) {
+  revokeWork(lifetime, scope, order)
   const active = views.get(lifetime)
   for (const [id, view] of active ?? []) {
     if (
+      (order === undefined || view.openedAt <= order) &&
       view.target.repo.toLowerCase() === scope.repo.toLowerCase() &&
       (scope.number === undefined || view.target.number === scope.number)
     )
@@ -132,71 +139,78 @@ export async function runReview(
       const { id, repo, number } = request
       const target = { id, repo, number }
       const key = keyFor(session, target)
-      return await withAccess(session, target, (scoped) =>
-        serialized(key, () => open(scoped, target, key, active)),
+      return await withAccess(
+        session,
+        target,
+        (scoped) => serialized(key, () => open(scoped, target, key, active)),
+        { order: session.readOrder ?? 0 },
       )
     }
     const view = active.get(request.snapshot)
     if (!view || view.key !== keyFor(session, view.target)) throw new ReviewError('stale')
     const { key, target, remote } = view
-    return await withAccess(session, target, (session) =>
-      serialized(key, async (): Promise<ReviewOutput> => {
-        checkSession(session)
-        if (active.get(request.snapshot) !== view) throw new ReviewError('stale')
-        const ticket = view.ticket
-        view.ticket = undefined
-        if (request.kind === 'compare') {
-          if (
-            request.from !== remote.last &&
-            !remote.commits.some((commit) => commit.oid === request.from)
-          )
-            throw new ReviewError('invalid')
-          const interval =
-            request.from === remote.last && view.rewritten
-              ? { kind: 'fallback' as const, reason: 'history' as const }
-              : await compare(session, target, remote, request.from)
-          await checkRevision(session, target, remote)
-          return { kind: 'compared', interval }
-        }
-        if (!view.storage) throw new ReviewError('storage')
-        const stored = await loadState(session, key)
-        if (view.stored && !stored) throw new ReviewError('stale')
-        const state = stored ?? { ...empty(), generation: view.generation }
-        if (
-          state.generation !== view.generation ||
-          ('generation' in request && request.generation !== view.generation)
-        )
-          throw new ReviewError('stale')
-        checkSession(session)
-        if (request.kind === 'checked') {
-          if (!state.uncertain || remote.partial) throw new ReviewError('invalid')
-          // A fresh, complete read is required to acknowledge an uncertain result.
-          const latest = await readRemote(session, target)
-          if (latest.remote.partial || JSON.stringify(latest.remote) !== JSON.stringify(remote))
-            throw new ReviewError('stale')
-          state.uncertain = undefined
-        } else if (state.uncertain) throw new ReviewError('uncertain')
-        if (request.kind === 'save' || request.kind === 'checked') {
-          if (request.kind === 'save') {
-            validateLocal(view, state, request.local)
-            state.local = request.local
+    return await withAccess(
+      session,
+      target,
+      (session) =>
+        serialized(key, async (): Promise<ReviewOutput> => {
+          checkSession(session)
+          if (active.get(request.snapshot) !== view) throw new ReviewError('stale')
+          const ticket = view.ticket
+          view.ticket = undefined
+          if (request.kind === 'compare') {
+            if (
+              request.from !== remote.last &&
+              !remote.commits.some((commit) => commit.oid === request.from)
+            )
+              throw new ReviewError('invalid')
+            const interval =
+              request.from === remote.last && view.rewritten
+                ? { kind: 'fallback' as const, reason: 'history' as const }
+                : await compare(session, target, remote, request.from)
+            await checkRevision(session, target, remote)
+            return { kind: 'compared', interval }
           }
-          const saved = await persist(session, key, state)
-          view.stored = true
-          view.generation = saved.generation
-          return { kind: 'saved', generation: saved.generation }
-        }
-        if (request.kind === 'preview') {
-          validate(view, state.local, request.action)
-          const id = randomUUID()
-          view.ticket = { id, action: request.action, expires: Date.now() + 120_000 }
-          return { kind: 'preview', ticket: id }
-        }
-        if (!ticket || ticket.id !== request.ticket || ticket.expires < Date.now())
-          throw new ReviewError('stale')
-        active.delete(request.snapshot)
-        return await publish(session, view, state, ticket.action)
-      }),
+          if (!view.storage) throw new ReviewError('storage')
+          const stored = await loadState(session, key)
+          if (view.stored && !stored) throw new ReviewError('stale')
+          const state = stored ?? { ...empty(), generation: view.generation }
+          if (
+            state.generation !== view.generation ||
+            ('generation' in request && request.generation !== view.generation)
+          )
+            throw new ReviewError('stale')
+          checkSession(session)
+          if (request.kind === 'checked') {
+            if (!state.uncertain || remote.partial) throw new ReviewError('invalid')
+            // A fresh, complete read is required to acknowledge an uncertain result.
+            const latest = await readRemote(session, target)
+            if (latest.remote.partial || JSON.stringify(latest.remote) !== JSON.stringify(remote))
+              throw new ReviewError('stale')
+            state.uncertain = undefined
+          } else if (state.uncertain) throw new ReviewError('uncertain')
+          if (request.kind === 'save' || request.kind === 'checked') {
+            if (request.kind === 'save') {
+              validateLocal(view, state, request.local)
+              state.local = request.local
+            }
+            const saved = await persist(session, key, state)
+            view.stored = true
+            view.generation = saved.generation
+            return { kind: 'saved', generation: saved.generation }
+          }
+          if (request.kind === 'preview') {
+            validate(view, state.local, request.action)
+            const id = randomUUID()
+            view.ticket = { id, action: request.action, expires: Date.now() + 120_000 }
+            return { kind: 'preview', ticket: id }
+          }
+          if (!ticket || ticket.id !== request.ticket || ticket.expires < Date.now())
+            throw new ReviewError('stale')
+          active.delete(request.snapshot)
+          return await publish(session, view, state, ticket.action)
+        }),
+      request.kind === 'compare' ? { order: view.openedAt } : undefined,
     )
   } catch (error) {
     if (error instanceof VisibilityError) {

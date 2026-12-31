@@ -234,12 +234,10 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
 export async function runRelated(session: GitHubSession, target: Target): Promise<RelatedOutput> {
   try {
     const revoked: WorkScope[] = []
-    const data = await withAccess(
-      session,
-      target,
-      (scoped) => load(scoped, target),
-      (scope) => revoked.push(scope),
-    )
+    const data = await withAccess(session, target, (scoped) => load(scoped, target), {
+      order: session.readOrder ?? 0,
+      observe: (scope) => revoked.push(scope),
+    })
     return data.kind === 'links' ? revoked.reduce(omitDenied, data) : data
   } catch (error) {
     if (error instanceof AccessDenied) {

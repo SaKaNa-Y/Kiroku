@@ -135,7 +135,10 @@ export function registerImports(
     githubFrame?.controller.abort()
     githubFrame = undefined
   }
+  // Never rely on the renderer's correlation token for main-process ordering.
+  let readOrder = 0
   async function session(frame: WebFrameMain, version: string, gesture = false, started?: number) {
+    const order = ++readOrder
     const current = () =>
       !contents.isDestroyed() &&
       !frame.detached &&
@@ -146,12 +149,14 @@ export function registerImports(
     const active = (githubFrame ??= { frame, version, controller: new AbortController() })
     const result = await accounts.session(version, active.controller.signal, current)
     if (!result && githubFrame === active) endSession()
-    if (result)
-      result.denied = (scope) => {
-        denyReview(result.lifetime, scope)
-        void denyChecks(result.lifetime, scope)
-        if (result.current()) frame.send(channels.githubAccessDenied, version, scope, started)
-      }
+    if (!result) return
+    result.readOrder = order
+    result.denied = (scope) => {
+      const linkOrder = started === undefined ? undefined : order
+      denyReview(result.lifetime, scope, linkOrder)
+      void denyChecks(result.lifetime, scope, linkOrder)
+      if (result.current()) frame.send(channels.githubAccessDenied, version, scope, started)
+    }
     return result
   }
   if (accounts) {
@@ -198,6 +203,7 @@ export function registerImports(
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
   handle('githubWork', workInput, async ({ version, request }, frame) => {
+    const order = ++readOrder
     const current = () =>
       !contents.isDestroyed() &&
       !frame.detached &&
@@ -222,8 +228,8 @@ export function registerImports(
       data.denied &&
       githubFrame?.version === version
     ) {
-      denyReview(githubFrame.controller.signal, data.denied)
-      await denyChecks(githubFrame.controller.signal, data.denied)
+      denyReview(githubFrame.controller.signal, data.denied, order)
+      await denyChecks(githubFrame.controller.signal, data.denied, order)
     }
     return current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })

@@ -58,12 +58,16 @@ export function checkAccess(
 }
 
 type Target = { repo: string; number: number }
-type Operation = { target: Target; revoked: boolean; observe?: (scope: WorkScope) => void }
+type Read = { order: number; observe?: (scope: WorkScope) => void }
+type Operation = { target: Target; revoked: boolean; read?: Read }
 const operations = new WeakMap<AbortSignal, Set<Operation>>()
 
-export function revokeWork(lifetime: AbortSignal, scope: { repo: string; number?: number }) {
+export function revokeWork(lifetime: AbortSignal, scope: WorkScope, order?: number) {
   for (const operation of operations.get(lifetime) ?? []) {
-    operation.observe?.(scope)
+    // Only newer read-only requests can confirm access again. Pending
+    // writes and operations without a known order always stop on a denial.
+    if (operation.read && order !== undefined && operation.read.order > order) continue
+    operation.read?.observe?.(scope)
     const { repo, number } = operation.target
     if (
       repo.toLowerCase() === scope.repo.toLowerCase() &&
@@ -79,11 +83,11 @@ export async function withAccess<T>(
   session: GitHubSession,
   target: Target,
   run: (scoped: GitHubSession) => Promise<T>,
-  observe?: Operation['observe'],
+  read?: Read,
 ) {
   const active = operations.get(session.lifetime) ?? new Set<Operation>()
   operations.set(session.lifetime, active)
-  const op = { target, revoked: false, observe }
+  const op = { target, revoked: false, read }
   active.add(op)
   const current = () => !op.revoked && session.current()
   try {

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { checksInput, type ChecksRequest } from '../../shared/checks'
 import { GitHubFailure, type GitHubSession } from '../github-session'
-import { runChecks, verifiedRun } from './index'
+import { runChecks, verifiedRun, denyChecks } from './index'
 import { validPath } from './metadata'
 
 const repo = 'demo/transit'
@@ -35,6 +35,19 @@ const open = { kind: 'open', ...run, view, job: 902, step: 3 } as const
 const resources: (() => Promise<void>)[] = []
 afterEach(async () => {
   await Promise.all(resources.splice(0).map((release) => release()))
+})
+
+it('keeps a newer check reader after a late link denial and closes it on a new denial', async () => {
+  const { session, list, call } = await fixture()
+  session.readOrder = 4
+  expect(await list()).toMatchObject({ kind: 'overview' })
+  await denyChecks(session.lifetime, target, 2)
+  expect(await call({ kind: 'history', reader })).toMatchObject({ kind: 'history' })
+  await denyChecks(session.lifetime, target, 5)
+  expect(await call({ kind: 'history', reader })).toMatchObject({
+    kind: 'error',
+    reason: 'account',
+  })
 })
 
 async function fixture() {

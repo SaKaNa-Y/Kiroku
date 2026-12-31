@@ -89,6 +89,53 @@ export async function prepareRelated(context) {
 
 export function registerRelated(fixture) {
   test(
+    'hides a denied conversation and restores only its visit positions after a later refresh succeeds',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const { app } = context
+      const page = await prepareRelated(context)
+      const reader = page.locator('.work-reader')
+      const button = (name) => reader.getByRole('button', { name, exact: true })
+      await button('Related work from this comment').click()
+      await button('Toward top #86').waitFor()
+      await app.evaluate(() => {
+        const fetch = globalThis.fetch
+        const links = Promise.withResolvers(),
+          refresh = Promise.withResolvers()
+        globalThis.links = links.promise
+        globalThis.refresh = refresh.promise
+        globalThis.fetch = async (url, init) => {
+          const { query, variables } = JSON.parse(init.body)
+          if (variables.number === 86) {
+            if (query.includes('KirokuRelated')) {
+              links.resolve()
+              return new Promise((resolve) => {
+                globalThis.release = () => resolve(new Response(null, { status: 403 }))
+              })
+            }
+            refresh.resolve()
+            await new Promise((resolve) => {
+              globalThis.unblock = resolve
+            })
+            globalThis.fetch = fetch
+          }
+          return fetch(url, init)
+        }
+      })
+      await button('Toward top #86').click()
+      await app.evaluate(() => globalThis.links)
+      await button('Refresh conversation').click()
+      await app.evaluate(() => globalThis.refresh)
+      await app.evaluate(() => globalThis.release())
+      await reader.locator('h2').waitFor({ state: 'detached' })
+      await app.evaluate(() => globalThis.unblock())
+      await reader.locator('h2').filter({ hasText: 'Cover transfers' }).waitFor()
+      await button('Original comment').click()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+    },
+  )
+  test(
     'a delayed related query cannot cancel a later refresh or a new selection',
     { timeout: 30000 },
     async (t) => {

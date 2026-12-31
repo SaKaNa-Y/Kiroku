@@ -203,7 +203,9 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
         list?.deferred.find(({ item }) => item.id === data.item.id)
       const visit = { item: latestItem(known?.item, data.item), confirmed: ticket }
       setDestination(undefined)
-      setVisits((previous) => arrive(previous, data.item.id, move))
+      // The old body may have been revoked while this request was in flight.
+      // Restore only navigation positions after the latest request confirms the item.
+      setVisits((previous) => arrive(previous.items.length ? previous : visits, data.item.id, move))
       setThread({ ...data, confirmed: ticket })
       setResults((old) =>
         applyPermissions(

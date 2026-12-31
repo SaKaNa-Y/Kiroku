@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { relatedInput } from '../../shared/related'
 import { GitHubFailure, type GitHubSession } from '../github-session'
-import { revokeWork } from '../work-access'
+import { revokeWork, withAccess } from '../work-access'
 import { runRelated } from './index'
 import { references } from './references'
 
@@ -81,6 +81,27 @@ function fixture() {
   }
   return { session, pullRequest, viewer, data, nodes }
 }
+it('an older denial cannot cancel a new read, but still interrupts a pending write', async () => {
+  const { session } = fixture()
+  const dispatch = vi.fn()
+  const write = withAccess(session, target, async (scoped) => {
+    await Promise.resolve()
+    if (scoped.current()) dispatch()
+  })
+  const later = runRelated({ ...session, readOrder: 4 }, target)
+  revokeWork(session.lifetime, target, 2)
+  await write
+  expect(dispatch).not.toHaveBeenCalled()
+  expect(await later).toMatchObject({
+    kind: 'links',
+    links: [{ number: 27 }, { number: 92 }, { number: 8 }],
+  })
+  session.graphql = fixture().session.graphql
+  const earlier = runRelated({ ...session, readOrder: 5 }, target)
+  revokeWork(session.lifetime, target, 6)
+  expect(await earlier).toMatchObject({ kind: 'error' })
+})
+
 it('omits concurrently denied links and incomplete stacks while keeping other verified links', async () => {
   const { session } = fixture()
   const response = runRelated(session, target)
