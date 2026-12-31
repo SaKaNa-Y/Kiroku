@@ -21,6 +21,7 @@ export {
   verifyTokenAccount,
 } from '#src/gh'
 export { repositoryVisibility } from '#src/visibility'
+export { validBranchName } from '#src/work-transport'
 export { readGitHubWork, isWorkThrottled } from '#src/work'
 export { createGitHubSync } from '#src/client'
 

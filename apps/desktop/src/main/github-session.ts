@@ -193,6 +193,8 @@ export function githubSession(options: SessionOptions): GitHubSession {
     const data = await decode(response).catch(() => {
       throw new GitHubFailure(0, true)
     })
+    if (request.mutation && request.path.endsWith('/rerun-failed-jobs') && response.status !== 201)
+      throw new GitHubFailure(0, true)
     if (request.mutation && request.path.startsWith('/notifications/threads/')) {
       const expected = request.method === 'PATCH' ? 205 : 204
       if (response.status !== expected || data !== null) throw new GitHubFailure(0, true)

@@ -242,10 +242,14 @@ export function registerWork(fixture) {
       await row(104).click()
       await details.getByText('Ready to merge', { exact: true }).waitFor()
       assert.equal(await details.locator('code').innerText(), 'bbbbbbb')
-      assert.match(await details.innerText(), /Confirm the final merge conditions on GitHub/)
+      assert.match(
+        await details.innerText(),
+        /GitHub checks the merge conditions again when you merge/,
+      )
       assert.equal(await work.getByRole('button', { name: 'Merge', exact: true }).count(), 0)
       await page.evaluate(() => window.kiroku.preferences({ kind: 'set', language: 'zh-Hans' }))
       await details.getByText('可以合并', { exact: true }).waitFor()
+      assert.match(await details.innerText(), /GitHub 会再次检查合并条件/)
       await button('待我审查').click()
       assert.deepEqual(await groups(), ['我来处理 1'])
       assert.match(await row(81).innerText(), /待我审查/)

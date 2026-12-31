@@ -18,6 +18,7 @@ const failures: Record<
     | 'githubReview'
     | 'githubRelated'
     | 'githubInbox'
+    | 'githubActions'
     | 'sync'
   >,
   SessionCode
@@ -98,6 +99,7 @@ export class Diagnostics {
       operation === 'githubAccounts' ||
       operation === 'githubRelated' ||
       operation === 'githubInbox' ||
+      operation === 'githubActions' ||
       operation === 'githubReview' ||
       operation === 'githubChecks' ||
       operation === 'githubWork' ||
