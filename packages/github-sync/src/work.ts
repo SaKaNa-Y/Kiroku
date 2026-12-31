@@ -279,6 +279,16 @@ function isThrottled(error: unknown) {
   )
 }
 
+// ResumeThread asks for one node by ID. A request-level rejection can
+// omit data entirely. Denials on individual fields still allow siblings.
+function deniesResume(error: unknown) {
+  if (!object(error) || isThrottled(error)) return false
+  const { path, type, extensions } = error
+  if (Array.isArray(path) && path.length && (path.length !== 1 || path[0] !== 'node')) return false
+  const code = type ?? (object(extensions) && extensions.code)
+  return ['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES', 'UNAUTHORIZED'].includes(String(code))
+}
+
 // A CLI credential check can outlive this caller and still serve other requests.
 function waitForWork<T>(request: Promise<T>, signal: AbortSignal) {
   let listener: Disposable
@@ -352,8 +362,11 @@ export async function readGitHubWork(
     if (response.status === 401) return account
     if (response.status === 403 || response.status === 404)
       return throttled ? failure : inaccessible(query)
-    if (response.status !== 200 || !object(data)) return failure
-    if (!object(data.viewer) || data.viewer.databaseId !== viewerId) return account
+    if (response.status !== 200) return failure
+    if (object(data) && (!object(data.viewer) || data.viewer.databaseId !== viewerId))
+      return account
+    if ('id' in query && errors.some(deniesResume)) return inaccessible(query)
+    if (!object(data)) return failure
 
     const roots = query.kind === 'overview' ? query.roles : ['id' in query ? 'node' : 'repository']
     const readable = { ...data }

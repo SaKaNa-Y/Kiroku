@@ -316,6 +316,7 @@ function Reader({
         )
       : reader.current?.querySelector<HTMLElement>('[data-description]')
     if (!node) {
+      title.current?.focus()
       miss(true)
       return
     }
@@ -413,6 +414,7 @@ function Reader({
           </div>
         ) : (
           <>
+            {unavailable && <p role="status">{t('workLinks.missing')}</p>}
             {visits.missingRecord && <p role="status">{t('workLinks.recordMissing')}</p>}
             <small>
               {item.author && '@' + item.author + ' · '}
@@ -541,7 +543,6 @@ function Reader({
                     source={focusSource}
                   />
                 )}
-                {unavailable && <small role="status">{t('workLinks.missing')}</small>}
               </>
             )}
           </>

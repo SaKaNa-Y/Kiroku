@@ -426,6 +426,26 @@ test('isolates a failed author or comment within a conversation, including after
   }
 })
 
+test('separates rejected resume requests from temporary failures and partial reads', async () => {
+  const request = { kind: 'resume', id: thread.id } as const
+  const read = (...errors: unknown[]) =>
+    readGitHubWork(
+      { request: async () => ({ status: 200, headers: new Headers(), data: { errors } }) },
+      56,
+      request,
+      { signal: new AbortController().signal },
+    )
+  const denied = { kind: 'error', reason: 'inaccessible' }
+  const limited = { type: 'RATE_LIMITED', path: ['rateLimit'] }
+  assert.deepEqual(await read({ type: 'NOT_FOUND' }), denied)
+  assert.deepEqual(await read(limited, { type: 'FORBIDDEN', path: ['node'] }), denied)
+  assert.deepEqual(await read({ extensions: { code: 'INSUFFICIENT_SCOPES' } }), denied)
+  assert.deepEqual(await read(limited), { kind: 'error', reason: 'limited' })
+  assert.deepEqual(await read({ type: 'INTERNAL' }), { kind: 'error', reason: 'unavailable' })
+  const partial = setup({ node: thread }, [{ type: 'FORBIDDEN', path: ['node', 'comments'] }])
+  assert.equal((await partial.read(request)).kind, 'thread')
+})
+
 test('reports a budget limit without hiding a separate access denial', async () => {
   const budget = { type: 'RATE_LIMITED', path: ['rateLimit', 'cost'] }
   for (const request of [

@@ -205,6 +205,9 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     if (!data || data.kind === 'error') {
       const reason = data?.reason ?? 'unavailable'
       setError(reason)
+      // A failed visit to a different node leaves the current conversation
+      // and its return path intact. Retry still has to read the destination.
+      if (data && reason === 'unavailable' && move && request.kind === 'resume') return
       if (reason === 'account' || reason === 'unavailable') {
         setResults({ recent: [] })
         setThread(undefined)
