@@ -514,12 +514,12 @@ it('preserves the parent and clears an explicitly denied alias even without Grap
   expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo: 'sample/guide', number: 8 })
 })
 
-it('keeps a resolved comment as the source, skips oversized prose and ignores remote fragments', () => {
+it('keeps a resolved comment as the source, skips oversized prose and ignores local and remote fragments', () => {
   const { found, partial } = references(target, '[#17](#19) [#20](https://example.org/#18) #42', [
     { id: 'C1', body: '[#3][ref]\n\n[ref]: https://github.com/demo/transit/pull/42/changes' },
     { id: 'C2', body: '#100 ' + 'a'.repeat(65536) },
   ])
   expect(partial).toBe(true)
-  expect([...found.keys()]).toEqual(['demo/transit#42', 'demo/transit#19'])
+  expect([...found.keys()]).toEqual(['demo/transit#42'])
   expect(found.get('demo/transit#42')?.comment).toBe('C1')
 })

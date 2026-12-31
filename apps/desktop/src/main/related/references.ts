@@ -7,7 +7,7 @@ import type { RelatedInput } from '../../shared/related'
 const parser = unified().use(markdown)
 const resolve = targetResolver()
 const refs =
-  /(?:^|[\s([>{])(?:(https:\/\/github\.com\/[^\s<>\])}]+)|(?:([\w-]+\/[\w.-]+))?#([1-9]\d{0,9})(?=$|[\s.,:;!?\])}#>]))/gi
+  /(?:^|[\s([>{])(?:(https:\/\/github\.com\/[^\s<>\])}]+)|(?:(?:([\w-]+\/[\w.-]+))?#|GH-)([1-9]\d{0,9})(?=$|[\s.,:;!?\])}#>]))/gi
 
 export type Citation = { repo: string; number: number; comment?: string }
 export function keyFor({ repo, number }: Citation) {
@@ -42,13 +42,11 @@ export function references(
   }
   function link(url: string | undefined, comment?: string) {
     if (!url) return
-    const short = /^(?:([\w-]+\/[\w.-]+))?#([1-9]\d{0,9})$/.exec(url)
-    if (short) return add(short[1] ?? target.repo, Number(short[2]), comment)
     const ref = resolve(url)
     if (ref) add(ref.repo.owner + '/' + ref.repo.name, Number(ref.number), comment)
   }
   function read(value: string, comment?: string) {
-    if (!value.includes('#') && !value.toLowerCase().includes('github.com/')) return
+    if (!/#|GH-|github\.com\//i.test(value)) return
     if (value.length > 64 * 1024) {
       partial = true
       return
@@ -58,7 +56,9 @@ export function references(
     function visit(children: RootContent[]) {
       for (const node of children) {
         if (node.type === 'text') {
-          for (const match of node.value.matchAll(refs)) {
+          // CJK punctuation can separate references and bare URLs without spaces.
+          const prose = node.value.replace(/[，。！？；：、（）【】「」『』《》“”‘’]/g, ' ')
+          for (const match of prose.matchAll(refs)) {
             if (match[1]) link(match[1].replace(/[.,:;!?]+$/, ''), comment)
             else add(match[2] ?? target.repo, Number(match[3]), comment)
           }
