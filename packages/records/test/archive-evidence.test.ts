@@ -136,6 +136,9 @@ test('reject stale mappings, unverified merges and nonportable fields without br
   await assert.rejects(move({ ...basis, merge: { delivery, mergeCommit: corrected } }))
   await assert.rejects(move({ ...basis, merge: { delivery: delivery + '1', mergeCommit } }))
   await assert.rejects(move(Object.assign({ permission: true }, basis)))
+  await assert.rejects(
+    move({ ...basis, conditions: [{ ...basis.conditions![0], evidence: 'missing' }] }),
+  )
 })
 test('compare with the actual tested tree under the original conditions, keeping current policy separate', async () => {
   const text = await move(basis)
@@ -159,6 +162,20 @@ test('compare with the actual tested tree under the original conditions, keeping
       corrected,
       new Map([[tested, tree]]),
     )[0]
+  }
+  for (const incomplete of [
+    text.replace('## Compare', '## Deleted'),
+    text.replace('Run the date tests.', ''),
+    text + '\n## Compare!',
+    text.replace('"evidence": "compare"', '"evidence": "nonexistent"'),
+    text.replace('"evidence": "compare"', '"evidence": "archive-evidence"'),
+    text.replace(/,\s*"evidence": "compare"/, ''),
+    text.replace('"assessment": "met"', '"assessment": "pending"'),
+  ]) {
+    const comparison = compare(incomplete, { current: ['tree'] })
+    assert.equal(comparison.caseId, 'day')
+    assert.equal(comparison.status, 'unknown')
+    assert.equal(comparison.current?.status, 'match')
   }
   const changed = compare(text, { current: ['tree', 'runtime'], runtime: 'changed' })
   assert.equal(changed.status, 'match')

@@ -324,6 +324,11 @@ it('writes only the verified reuse from the Calendar example and preserves its a
       .replace('covers=month', 'covers=day,month')
       .replace('`passed` `covers=day,month`', '`failed` `covers=day,month`'),
     sample.replace('## Compare', '## Missing'),
+    sample.replace('## Compare', '## Compare\n\n## Compare!'),
+    sample.replace(/The assessor compared.+/, ''),
+    sample.replace('"evidence": "compare"', '"evidence": "missing"'),
+    sample.replace(', "evidence": "compare"', ''),
+    sample.replace('(#compare)', '(#unrelated)'),
     sample.replace('## Reuse evidence', '## No evidence'),
   ])
     expect(await run(changed)).toBeUndefined()

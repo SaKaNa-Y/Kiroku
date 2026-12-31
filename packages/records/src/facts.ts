@@ -117,6 +117,7 @@ export interface RecordFacts extends Omit<RecordInput, 'text'> {
   nextActions: (Field & { when?: string; build?: string | null })[]
   reuses: Reuse[]
   /** Optional, inert Markdown evidence. Resolve only through a unique archive link. */
+  evidenceSections?: string[]
   archiveEvidence?: string
   reuseEvidence?: string
   revisionComparison?: string

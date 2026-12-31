@@ -40,6 +40,16 @@ const use = z.strictObject({
 const archive = z.strictObject({ record: z.string(), reused: z.array(use) })
 type Used = z.infer<typeof use>
 
+// On read, keep the identity of a proven use even if its criteria were lost.
+// A writer must still validate the complete criteria before saving them.
+const history = z.strictObject({
+  record: z.string(),
+  reused: z.array(z.strictObject({ ...use.shape, conditions: z.optional(z.unknown()) })),
+})
+function supported(record: RecordFacts, rules: NonNullable<ReuseBasis['conditions']>) {
+  return rules.every((rule) => record.evidenceSections?.includes(rule.evidence))
+}
+
 // Optional facts from an assessor. These describe this pair of revisions only.
 // They never establish permission, select a policy or supply archive eligibility.
 const observed = z.strictObject({
@@ -85,6 +95,8 @@ export function archiveUses(
     if (!reuse || !target) continue
     const details = basis.parse(evidence.reuseBasis?.get(reuse.line) ?? { target: target.build })
     if (details.target !== target.build) throw new Error('Stale reuse target.')
+    if (details.conditions && !supported(record, details.conditions))
+      throw new Error('Missing reuse evidence.')
     if (details.merge) {
       const { delivery, mergeCommit } = details.merge
       const status = evidence.verified.get(delivery)
@@ -195,10 +207,13 @@ export function integratedReuse(
       merge.mergeCommit !== mergeCommit ||
       conditions?.length !== 1 ||
       conditions[0].kind !== 'tree' ||
-      !record.headings.some((h) => h.text.toLowerCase() === conditions[0].evidence) ||
+      !supported(record, conditions) ||
       !record.reuses.some(
         (r) =>
-          r.at.line === match.line && r.inline && r.links.some((l) => l.url === '#reuse-evidence'),
+          r.at.line === match.line &&
+          r.inline &&
+          r.links.some((l) => l.url === '#reuse-evidence') &&
+          r.links.some((l) => l.url === '#' + conditions[0].evidence),
       )
     )
       return
@@ -217,7 +232,7 @@ export function archivedUses(record: RecordFacts) {
     record.archive.links.filter((l) => l.url === '#archive-evidence').length !== 1
   )
     return
-  const saved = parse(record.archiveEvidence, archive)
+  const saved = parse(record.archiveEvidence, history)
   if (
     !saved ||
     saved.record !== record.uuid ||
@@ -225,7 +240,13 @@ export function archivedUses(record: RecordFacts) {
     !distinct(saved.reused.map((r) => r.decisionId + '/' + r.caseId))
   )
     return
-  const rows = saved.reused.map((r) => original(record, r))
+  const rows = saved.reused.map((r) => {
+    const rules = conditions.safeParse(r.conditions)
+    return original(record, {
+      ...r,
+      conditions: rules.success && supported(record, rules.data) ? rules.data : undefined,
+    })
+  })
   if (rows.every((r) => !!r)) return rows
 }
 

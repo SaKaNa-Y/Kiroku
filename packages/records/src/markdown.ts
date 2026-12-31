@@ -154,27 +154,41 @@ export function readMarkdown(text: string, includeImages = false) {
       blocks.push({ type: 'paragraph', ...item(node) })
     }
   }
-  // Only a JSON block immediately below a unique, top-level section is evidence.
-  function sectionData(title: string) {
-    const slug = title.toLowerCase().replaceAll(' ', '-')
-    const headings = root.children.filter(
-      (node) =>
-        node.type === 'heading' &&
-        toString(node)
-          .toLowerCase()
-          .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
-          .replaceAll(' ', '-') === slug,
-    )
-    const [heading] = headings
-    if (
-      headings.length !== 1 ||
-      heading.type !== 'heading' ||
-      heading.depth !== 2 ||
-      toString(heading) !== title
-    )
-      return
-    const block = root.children[root.children.indexOf(heading) + 1]
-    if (block?.type === 'code' && block.lang === 'json') return block.value
+  // A missing, empty or ambiguous section cannot support a comparison.
+  function sections() {
+    const unique = new Map<string, number | null>()
+    for (const [index, heading] of root.children.entries()) {
+      if (heading.type !== 'heading') continue
+      const slug = toString(heading)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+        .replaceAll(' ', '-')
+      unique.set(slug, heading.depth === 2 && !unique.has(slug) ? index : null)
+    }
+    const evidence: string[] = []
+    const metadata = new Set([
+      'current-summary',
+      'archive-evidence',
+      'reuse-evidence',
+      'revision-comparison',
+    ])
+    for (const [slug, index] of unique) {
+      if (index == null || metadata.has(slug)) continue
+      const block = root.children[index + 1]
+      if (
+        block &&
+        (block.type === 'paragraph' || block.type === 'list' || block.type === 'code') &&
+        toString(block, { includeHtml: false }).trim()
+      )
+        evidence.push(slug)
+    }
+    function data(title: string) {
+      const index = unique.get(title.toLowerCase().replaceAll(' ', '-'))
+      if (index == null || toString(root.children[index]) !== title) return
+      const block = root.children[index + 1]
+      if (block?.type === 'code' && block.lang === 'json') return block.value
+    }
+    return { evidence, data }
   }
-  return { blocks, links, sectionData }
+  return { blocks, links, sections }
 }
