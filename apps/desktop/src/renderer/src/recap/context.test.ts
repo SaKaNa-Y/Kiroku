@@ -9,6 +9,7 @@ it('matches only a resolved predecessor in the same scope', () => {
     day: '2026-01-01',
     choice: 'selected',
     line: 12,
+    end: 154,
     text: 'Earlier',
     effective: false,
     scope: 'map',

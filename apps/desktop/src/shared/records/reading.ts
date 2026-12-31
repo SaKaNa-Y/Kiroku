@@ -87,15 +87,23 @@ function localSections(record: RecordFacts, delivery?: Citation, task?: Citation
   }
 }
 
-function agreedCases(record: RecordFacts) {
+function agreedCases(record: RecordFacts, previous?: Map<number, VerificationCase>) {
+  // Only a resolved replacement identifies an earlier decision. A conflict
+  // alone cannot turn one of the competing choices into a former rule.
+  const replaced = previous && new Set(record.decisions.map((d) => d.predecessor?.start))
   const cases = new Map<number, VerificationCase>()
   const invalid = new Set(record.diagnostics.map((issue) => issue.at.start))
   for (const decision of record.decisions) {
-    if (!decision.effective || decision.choice !== 'selected' || invalid.has(decision.at.start))
-      continue
+    if (decision.choice !== 'selected' || invalid.has(decision.at.start)) continue
+    const rows = decision.effective
+      ? cases
+      : replaced?.has(decision.at.start)
+        ? previous
+        : undefined
+    if (!rows) continue
     if (decision.cases.some((entry) => !entry.id || invalid.has(entry.at.start))) continue
     for (const entry of decision.cases) {
-      cases.set(entry.at.start, {
+      rows.set(entry.at.start, {
         ...prose(entry),
         decisionId: decision.id,
         id: entry.id!,
@@ -168,7 +176,9 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
       if (kind === 'comparison' && !/\.(md|markdown)$/i.test(citation.name)) return []
       return [citation.citationId]
     })
-  const cases = agreedCases(record)
+  const previous = new Map<number, VerificationCase>()
+  const previousBuilds = new Map<string, Build>()
+  const cases = agreedCases(record, previous)
   const { current, identify } = targets(record)
   const builds = new Map<string, Build>()
   if (current) builds.set(current.id, current)
@@ -181,9 +191,10 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
       const judgments = dispositions(result, ids)
       const reviewHold = judgments.some(reviewHeld)
       for (const occurrence of result.resolvedCases) {
-        const row = cases.get(occurrence.start)
+        const currentCase = cases.get(occurrence.start)
+        const row = currentCase ?? previous.get(occurrence.start)
         if (!row) continue
-        if (identified) builds.set(identified.id, identified)
+        if (identified) (currentCase ? builds : previousBuilds).set(identified.id, identified)
         row.reviewHold ||= reviewHold && (!current || current.id === identified?.id)
         row.attempts.push({
           line: result.at.line,
@@ -204,6 +215,7 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
     }
   }
   projectReuse(record, cases, builds, ids)
+  if (previous.size) projectReuse(record, previous, previousBuilds, ids)
   const implementation: Reading['implementation'] = record.deliveries.map((entry) => ({
     ...prose(entry),
     role: entry.role,
@@ -216,6 +228,9 @@ export function projectReading(record: RecordFacts, citations: EvidenceCitation[
     implementation,
     cases: [...cases.values()],
     builds: [...builds.values()],
+    previous: previous.size
+      ? { cases: [...previous.values()], builds: [...previousBuilds.values()] }
+      : undefined,
     currentBuild: current?.id,
   }
 }
@@ -246,9 +261,9 @@ function projectReuse(
   for (const reuse of record.reuses) {
     if (invalidGroups.has(reuse.group.at.start)) continue
     const target = 'local:' + reuse.build
-    builds.set(target, { id: target, label: reuse.build })
     const row = rows.get(reuse.decisionId + '=' + reuse.caseId)
     if (!row) continue
+    builds.set(target, { id: target, label: reuse.build })
     function gap(reason: 'identity' | 'scope' | 'comparison') {
       ;(row!.reuseGaps ??= []).push({ target, reason })
     }
