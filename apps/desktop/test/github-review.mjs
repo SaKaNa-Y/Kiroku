@@ -137,6 +137,7 @@ export async function prepareReview(context, withChecks = false) {
             repository: {
               nameWithOwner: 'demo/transit',
               viewerPermission: 'WRITE',
+              isArchived: false,
               pullRequest: pr,
             },
           },
@@ -218,6 +219,41 @@ export async function prepareReview(context, withChecks = false) {
 }
 
 export function registerReview(fixture) {
+  test(
+    'hides other conversations in the same repository on an unscoped review denial',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareReview(context)
+      const row = (number) => page.locator('.work-row').filter({ hasText: '#' + number })
+      await context.app.evaluate(() => {
+        const previous = globalThis.fetch
+        const gate = Promise.withResolvers()
+        const entered = Promise.withResolvers()
+        globalThis.releaseDenial = gate.resolve
+        globalThis.readingReview = entered.promise
+        globalThis.fetch = async (url, init) => {
+          if (init?.body && JSON.parse(init.body).query?.startsWith('query KirokuReview')) {
+            entered.resolve()
+            await gate.promise
+            return new Response('Forbidden', { status: 403 })
+          }
+          return previous(url, init)
+        }
+      })
+      await page.getByRole('button', { name: 'Review discussions' }).click()
+      await context.app.evaluate(() => globalThis.readingReview)
+      await row(32).click()
+      const body = page.getByText('Add a regression case for the next departure.')
+      await body.waitFor()
+      await context.app.evaluate(() => globalThis.releaseDenial())
+      await row(81).waitFor({ state: 'detached' })
+      await row(32).waitFor({ state: 'detached' })
+      assert.equal(await body.count(), 0)
+      assert.equal(await row(104).count(), 1)
+    },
+  )
+
   test(
     'distinguishes opposite discussions on the same numbered line before resolving',
     { timeout: 30000 },

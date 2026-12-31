@@ -113,7 +113,12 @@ function reviewFixture() {
     },
   }
   const viewer = { databaseId: 72, login: 'mika' }
-  const repo = { nameWithOwner: open.repo, viewerPermission: 'READ', pullRequest: pr }
+  const repo = {
+    nameWithOwner: open.repo,
+    viewerPermission: 'READ',
+    isArchived: false,
+    pullRequest: pr,
+  }
   return { pr, thread, viewer, repo, pending }
 }
 
@@ -546,6 +551,66 @@ it('separates a sent reply from a denied resolution and allows retrying only the
   ])
 })
 
+it('lets a maintainer comment on a locked PR without enabling reviews or restricted replies', async () => {
+  const { load, save, preview, run, write, pr, repo, thread } = await fixture()
+  pr.locked = true
+  repo.viewerPermission = 'WRITE'
+  thread.viewerCanReply = false
+  const comment = { body: 'Please follow up here.', revision: { head, base } }
+  const line = draft()
+  const view = await save(await load(), {
+    comment,
+    replies: [{ ...comment, thread: thread.id }],
+    lines: [line],
+  })
+  const { snapshot, generation } = view
+  for (const action of [
+    { kind: 'reply', thread: thread.id },
+    { kind: 'pending', selected: [line.id] },
+    { kind: 'submit', verdict: 'APPROVE', selected: [] },
+  ] satisfies ReviewAction[]) {
+    expect(await run({ kind: 'preview', snapshot, generation, action })).toEqual({
+      kind: 'error',
+      reason: 'denied',
+    })
+  }
+  write.mockResolvedValueOnce({
+    data: {
+      result: {
+        subject: { id: open.id },
+        commentEdge: { node: { id: 'C2', body: comment.body, viewerDidAuthor: true } },
+      },
+    },
+  })
+  expect(await (await preview(view, { kind: 'comment' }))()).toMatchObject({ kind: 'sent' })
+  expect(write).toHaveBeenCalledExactlyOnceWith(
+    'POST',
+    '/graphql',
+    expect.objectContaining({
+      query: expect.stringContaining('addComment('),
+    }),
+    expect.any(Function),
+  )
+})
+
+it('rechecks locked conversation access before sending a reply', async () => {
+  const { load, save, preview, write, pr, repo, thread } = await fixture()
+  pr.locked = true
+  repo.viewerPermission = 'MAINTAIN'
+  const reply = { thread: thread.id, body: 'Seven minutes.', revision: { head, base } }
+  const confirm = await preview(await save(await load(), { replies: [reply] }), {
+    kind: 'reply',
+    thread: thread.id,
+  })
+  repo.viewerPermission = 'READ'
+  expect(await confirm()).toEqual({ kind: 'error', reason: 'denied' })
+  expect(await load()).toMatchObject({ canComment: false, local: { replies: [reply] } })
+  repo.viewerPermission = 'ADMIN'
+  repo.isArchived = true
+  expect(await load()).toMatchObject({ canComment: false, write: false })
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('protects private drafts for Inbox, separates accounts and removes only the selected account after sign-out', async () => {
   const { session, viewer, load, save, write } = await fixture()
   const check = () => hasReviewDraft(session, open.repo.toUpperCase(), open.number)
@@ -786,7 +851,7 @@ it('pins the first published comment’s original commit on outdated discussions
   expect(write).not.toHaveBeenCalled()
 })
 
-it.each(['response', 'repository', 'pull'] as const)(
+it.each(['response', 'request', 'repository', 'pull'] as const)(
   'revokes a preview snapshot on an explicit %s metadata denial',
   async (kind) => {
     const { load, save, run, graphql, session, write } = await fixture()
@@ -795,6 +860,8 @@ it.each(['response', 'repository', 'pull'] as const)(
       comment: { body: 'Private', revision: { head, base } },
     })
     if (kind === 'response') graphql.mockRejectedValueOnce(new GitHubFailure(404))
+    else if (kind === 'request')
+      session.graphql = async () => ({ errors: [{ type: 'FORBIDDEN', message: 'Unavailable' }] })
     else
       session.graphql = async () => ({
         errors: [{ type: 'NOT_FOUND', message: 'Unavailable' }],
@@ -805,7 +872,7 @@ it.each(['response', 'repository', 'pull'] as const)(
       reason: 'denied',
     })
     expect(session.denied).toHaveBeenCalledExactlyOnceWith(
-      kind === 'repository' ? { repo: open.repo } : { repo: open.repo, number: open.number },
+      kind === 'pull' ? { repo: open.repo, number: open.number } : { repo: open.repo },
     )
     expect(
       await run({ kind: 'preview', snapshot, generation, action: { kind: 'comment' } }),
@@ -813,6 +880,14 @@ it.each(['response', 'repository', 'pull'] as const)(
     expect(write).not.toHaveBeenCalled()
   },
 )
+
+it('scopes a file-list denial to the PR after the repository was confirmed', async () => {
+  const { run, read, session } = await fixture()
+  session.denied = vi.fn()
+  read.mockRejectedValueOnce(new GitHubFailure(404))
+  expect(await run(open)).toMatchObject({ kind: 'error', reason: 'denied', revoked: true })
+  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo: open.repo, number: open.number })
+})
 
 it('keeps the current PR available when only the selected comparison is missing', async () => {
   const { load, run, read, session, write } = await fixture()
@@ -850,7 +925,7 @@ it('hides an inaccessible review after a failed check while preserving the unres
   expect(await run(checked)).toMatchObject({ kind: 'error', reason: 'denied' })
   expect(await run(checked)).toEqual({ kind: 'error', reason: 'stale' })
   expect((await load()).uncertain).toEqual(action)
-  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo: open.repo, number: open.number })
+  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo: open.repo })
   expect(write).toHaveBeenCalledTimes(1)
 })
 

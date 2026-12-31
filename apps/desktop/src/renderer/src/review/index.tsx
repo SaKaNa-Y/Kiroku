@@ -275,7 +275,8 @@ function Review({ item, account, onFocusChange, observeHead }: Props) {
           }
         />
       )}
-      {data && !data.write && <div className="rv-note">{t('prReview.readOnly')}</div>}
+      {data && !data.canComment && <div className="rv-note">{t('prReview.readOnly')}</div>}
+      {data?.canComment && !data.write && <div className="rv-note">{t('prReview.locked')}</div>}
       {data?.uncertain && (
         <div className="rv-note">
           {t('prReview.check')}

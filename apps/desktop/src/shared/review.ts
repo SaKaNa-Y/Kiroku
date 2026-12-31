@@ -125,6 +125,7 @@ interface PendingReview {
 }
 export interface ReviewRemote extends Revision {
   baseName: string
+  canComment: boolean
   write: boolean
   mine: boolean
   open: boolean

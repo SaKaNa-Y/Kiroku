@@ -69,6 +69,7 @@
     "protected": "Encrypted drafts on this device",
     "public": "Anyone with access to this PR can see this action.",
     "readOnly": "Review is read-only. Check access on GitHub.",
+    "locked": "This conversation is locked. You can comment, but you cannot submit a review here.",
     "refresh": "Refresh review",
     "remote": "Pending on GitHub ({{count}})",
     "removeDraft": "Discard local draft",

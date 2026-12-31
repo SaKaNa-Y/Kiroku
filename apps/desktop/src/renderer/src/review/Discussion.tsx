@@ -81,7 +81,7 @@ export function Conversation({
     }
   }
   const allow =
-    data.write &&
+    data.canComment &&
     !data.partial &&
     data.storage &&
     !data.uncertain &&
