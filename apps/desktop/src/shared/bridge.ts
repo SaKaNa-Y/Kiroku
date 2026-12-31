@@ -34,7 +34,9 @@ export type GitHubCliHint =
 export type WorkScope = { repo: string; number?: number }
 
 export interface GitHubApi {
-  onGitHubAccessDenied(listener: (version: string, denied: WorkScope) => void): () => void
+  onGitHubAccessDenied(
+    listener: (version: string, denied: WorkScope, started?: number) => void,
+  ): () => void
   openTokenForm(input: { type: 'classic' | 'fine-grained' }): Promise<Result<null, CommonError>>
   githubAccounts(input: AccountRequest): Promise<Result<AccountResult, CommonError>>
   githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>

@@ -4,6 +4,7 @@ import type { PullFacts } from '@kiroku/github-sync/work'
 
 export const relatedInput = z.strictObject({
   version: z.uuidv4(),
+  started: z.int().check(z.positive()),
   request: z.strictObject({
     id: z.string().check(z.regex(/^[\w+/=-]{1,256}$/)),
     repo: z.string().check(z.maxLength(256), z.regex(/^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/)),

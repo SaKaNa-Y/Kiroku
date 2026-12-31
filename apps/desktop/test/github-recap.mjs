@@ -131,6 +131,21 @@ export function registerRecap(fixture) {
       await button('Forward one visit').click()
       await record.getByText(/Use seven minutes because/).waitFor()
       await button('Original comment').click()
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').click()
+      await page
+        .locator('.related')
+        .getByRole('button', { name: /Allow enough time to walk/ })
+        .click()
+      await record.getByText(/Use seven minutes because/).waitFor()
+      const guide = join(ctx.home, 'Transit', 'planner', 'findings', '008-walk', 'record.md')
+      const original = await readFile(guide, 'utf8')
+      await writeFile(guide, original.replace('/pull/81', '/pull/82'))
+      await page.getByText(/This linked record is unavailable/).waitFor()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+      await writeFile(guide, original)
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').waitFor()
       await button('Read with context').click()
       const recap = page.locator('.work-reader section .recap')
       await recap.getByText(/Use seven minutes because/).waitFor()
@@ -210,6 +225,23 @@ export function registerRecap(fixture) {
       await button('Read with context').click()
       await recap.getByRole('button', { name: 'Summary' }).waitFor()
       assert.equal(await recap.locator('.recap-record').count(), 0)
+      await app.evaluate(({ BrowserWindow }) => {
+        const { ipc } = BrowserWindow.getAllWindows()[0].webContents
+        ipc.removeHandler('kiroku:get-record')
+        ipc.handle('kiroku:get-record', () => ({
+          status: 'error',
+          error: { code: 'ACCESS_DENIED' },
+        }))
+      })
+      await button('Related work from this comment').click()
+      await page.getByText('Linked records (2)').click()
+      await page
+        .locator('.related')
+        .getByRole('button', { name: /Leave time to walk/ })
+        .click()
+      await page.getByText(/This linked record is unavailable/).waitFor()
+      await page.locator('[data-comment="IC_reply"][data-selected="true"]').waitFor()
+      assert.equal(await button('Forward one visit').count(), 0)
     },
   )
 }

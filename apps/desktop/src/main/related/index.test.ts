@@ -196,7 +196,9 @@ it('bounds work on untrusted prose, skips code and restricts links to GitHub', (
     { ...target, repo: 'demo/..' },
     { ...target, number: 2147483648 },
   ]) {
-    expect(relatedInput.safeParse({ version: randomUUID(), request }).success).toBe(false)
+    expect(relatedInput.safeParse({ version: randomUUID(), started: 1, request }).success).toBe(
+      false,
+    )
   }
 })
 

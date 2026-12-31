@@ -1,6 +1,6 @@
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { CollectionView, RecordDetail } from '../../../shared/bridge'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Source } from './Source'
 import { Decisions } from './Decisions'
@@ -62,9 +62,11 @@ export function LinkedRecord({
   link,
   item,
   full,
+  onUnavailable,
 }: {
   view: CollectionView
   link: Linked
+  onUnavailable?: () => void
   item: WorkItem
   full: boolean
 }) {
@@ -73,12 +75,19 @@ export function LinkedRecord({
   const { recordRef } = link
   const { viewId } = view
   const [detail, setDetail] = useState<RecordDetail | null>()
+  const unavailable = useEffectEvent(() => onUnavailable?.())
   useEffect(() => {
     let mounted = true
+    function failed() {
+      if (!mounted) return
+      setDetail(null)
+      unavailable()
+    }
     void window.kiroku.getRecord({ viewId, recordRef }).then((reply) => {
-      if (mounted)
-        setDetail(reply.status === 'ok' && reply.data.recordRef === recordRef ? reply.data : null)
-    })
+      if (!mounted) return
+      if (reply.status === 'ok' && reply.data.recordRef === recordRef) setDetail(reply.data)
+      else failed()
+    }, failed)
     return () => {
       mounted = false
     }

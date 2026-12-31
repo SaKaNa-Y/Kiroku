@@ -296,7 +296,7 @@
     "openWork": "Open in Kiroku"
   },
   "workLinks": {
-    "recordMissing": "This record is no longer linked in the open collection.",
+    "recordMissing": "This linked record is unavailable. You’re back in the conversation.",
     "title": "Related work",
     "from": "Related work from this comment",
     "back": "Back one visit",

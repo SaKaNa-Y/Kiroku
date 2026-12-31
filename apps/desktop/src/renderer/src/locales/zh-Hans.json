@@ -296,7 +296,7 @@
     "openWork": "在 Kiroku 中打开"
   },
   "workLinks": {
-    "recordMissing": "当前记录集中已找不到这条关联记录。",
+    "recordMissing": "无法读取这条关联记录，已返回原对话。",
     "title": "关联工作",
     "from": "从这条评论查看关联工作",
     "back": "后退一步",

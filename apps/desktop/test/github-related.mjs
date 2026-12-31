@@ -89,6 +89,77 @@ export async function prepareRelated(context) {
 
 export function registerRelated(fixture) {
   test(
+    'a delayed related query cannot cancel a later refresh or a new selection',
+    { timeout: 30000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareRelated(context)
+      const { app } = context
+      const reader = page.locator('.work-reader')
+      const title = reader.locator('h2')
+      async function delay(alias) {
+        await app.evaluate((_, alias) => {
+          const fetch = globalThis.fetch
+          const blocked = Promise.withResolvers()
+          globalThis.blocked = blocked.promise
+          const selected = Promise.withResolvers()
+          globalThis.selected = selected.promise
+          globalThis.fetch = async (url, init) => {
+            const { query, variables } = JSON.parse(init.body)
+            if (query.includes(alias ? 'KirokuMentions' : 'KirokuRelated')) {
+              blocked.resolve()
+              return new Promise((resolve) => {
+                globalThis.release = () =>
+                  resolve(
+                    alias
+                      ? Response.json({
+                          data: { viewer: { databaseId: 42 }, r0: { issueOrPullRequest: null } },
+                        })
+                      : new Response(null, { status: 403 }),
+                  )
+              })
+            }
+            if (alias && variables.number === 104) {
+              selected.resolve()
+              await new Promise((resolve) => {
+                globalThis.resumeSelection = resolve
+              })
+            }
+            if (variables.number === 104 || (!alias && variables.number === 81))
+              globalThis.fetch = fetch
+            return fetch(url, init)
+          }
+        }, alias)
+        await reader.getByRole('button', { name: 'Related work', exact: true }).click()
+        await app.evaluate(() => globalThis.blocked)
+      }
+      async function release() {
+        await page.evaluate(() => {
+          window.revoked = new Promise((resolve) => {
+            const off = window.kiroku.onGitHubAccessDenied(() => {
+              off()
+              resolve()
+            })
+          })
+        })
+        await app.evaluate(() => globalThis.release())
+        await page.evaluate(() => window.revoked)
+      }
+      await delay(false)
+      await reader.getByRole('button', { name: 'Refresh conversation' }).click()
+      await reader.locator('.related-content').waitFor({ state: 'detached' })
+      await release()
+      await title.filter({ hasText: 'Recalculate night transfers' }).waitFor()
+      await delay(true)
+      await page.locator('.work-row').filter({ hasText: '#104' }).click()
+      await app.evaluate(() => globalThis.selected)
+      await release()
+      await app.evaluate(() => globalThis.resumeSelection())
+      await title.filter({ hasText: 'Support exceptions' }).waitFor()
+    },
+  )
+
+  test(
     'a late denial in another repository preserves the return path to a comment',
     { timeout: 30000 },
     async (t) => {

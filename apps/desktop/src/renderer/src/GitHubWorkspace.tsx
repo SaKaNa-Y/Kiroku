@@ -343,16 +343,20 @@ function Reader({
   useEffect(() => {
     if (!initial?.anchor) title.current?.focus({ preventScroll: true })
   }, [thread?.item.id, initial])
+  const record =
+    visit?.record &&
+    collection &&
+    thread &&
+    related(collection, thread.item).find((link) => link.selection === visit.record)
+  useLayoutEffect(() => {
+    if (visit?.record && !record) session.recordUnavailable(visit.record)
+  }, [visit, record, session])
   if (!thread) return null
   const row = session.list?.rows.find((row) => row.item.id === thread.item.id) ?? {
     item: session.recent.find((entry) => entry.id === thread.item.id) ?? thread.item,
     roles: [],
   }
   const { item } = row
-  const record =
-    visit?.record &&
-    collection &&
-    related(collection, item).find((link) => link.selection === visit.record)
   const linked = collection?.recordLinks?.some(
     (link) =>
       link.repo.toLowerCase() === item.repo.toLowerCase() &&
@@ -400,13 +404,14 @@ function Reader({
               key={collection.viewId + record.recordRef}
               view={collection}
               link={record}
+              onUnavailable={() => session.recordUnavailable(record.selection)}
               item={item}
               full
             />
           </div>
         ) : (
           <>
-            {visit?.record && <p role="status">{t('workLinks.recordMissing')}</p>}
+            {visits.missingRecord && <p role="status">{t('workLinks.recordMissing')}</p>}
             <small>
               {item.author && '@' + item.author + ' · '}
               {t('work.updated', { date: stamp(item.updatedAt) })}

@@ -1,5 +1,12 @@
 import type { Level } from '../recap/context'
 
+// Readers in the same frame share an order, including embedded readers.
+// The main process uses its own permission checks for every request.
+let sequence = 0
+export function nextRead() {
+  return ++sequence
+}
+
 // A visit stores a position, never the title, body or prior authorization.
 interface Position {
   top: number
@@ -9,6 +16,7 @@ interface Position {
 export interface Visits {
   items: { id: string; record?: string; position?: Position }[]
   index: number
+  missingRecord?: boolean
 }
 export interface Move {
   record?: string
@@ -16,6 +24,12 @@ export interface Move {
   to: number | 'link'
 }
 export const initialVisits: Visits = { items: [], index: 0 }
+
+export function dropRecord(old: Visits, selection: string): Visits {
+  const { index, items } = old
+  if (!index || items[index]?.record !== selection) return old
+  return { items: items.filter((_, i) => i !== index), index: index - 1, missingRecord: true }
+}
 
 export function arrive(old: Visits, id: string, move?: Move): Visits {
   if (!move || !old.items.length) {

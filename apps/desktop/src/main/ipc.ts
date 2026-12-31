@@ -135,7 +135,7 @@ export function registerImports(
     githubFrame?.controller.abort()
     githubFrame = undefined
   }
-  async function session(frame: WebFrameMain, version: string, gesture = false) {
+  async function session(frame: WebFrameMain, version: string, gesture = false, started?: number) {
     const current = () =>
       !contents.isDestroyed() &&
       !frame.detached &&
@@ -150,7 +150,7 @@ export function registerImports(
       result.denied = (scope) => {
         denyReview(result.lifetime, scope)
         void denyChecks(result.lifetime, scope)
-        if (result.current()) frame.send(channels.githubAccessDenied, version, scope)
+        if (result.current()) frame.send(channels.githubAccessDenied, version, scope, started)
       }
     return result
   }
@@ -190,9 +190,9 @@ export function registerImports(
     const data = await runReview(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
-  handle('githubRelated', relatedInput, async ({ version, request }, frame) => {
+  handle('githubRelated', relatedInput, async ({ version, request, started }, frame) => {
     // After the user changes layers, the stack reader refreshes its read-only metadata.
-    const active = await session(frame, version)
+    const active = await session(frame, version, false, started)
     if (!active) return fail('ACCESS_DENIED')
     const data = await runRelated(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')

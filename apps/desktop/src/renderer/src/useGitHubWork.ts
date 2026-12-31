@@ -1,5 +1,5 @@
 import type { RelatedControl } from './related'
-import { arrive, initialVisits, type Move } from './related/visits'
+import { nextRead, arrive, dropRecord, initialVisits, type Move } from './related/visits'
 import type { ChecksOverview } from '../../shared/checks'
 import type { WorkScope } from '../../shared/bridge'
 import type { WorkItem, WorkRequest, WorkResult } from '@kiroku/github-sync/work'
@@ -59,7 +59,10 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   const [error, setError] = useState<WorkError>()
   const [pending, setPending] = useState<WorkRequest>()
   const sequence = useRef(0)
-  const invalidate = useCallback(() => ++sequence.current, [])
+  const invalidate = useCallback(() => {
+    sequence.current = nextRead()
+    return sequence.current
+  }, [])
   useLayoutEffect(() => {
     function lock() {
       invalidate()
@@ -98,7 +101,7 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
 
   function hideDenied(ticket: number, denied?: WorkScope, resume?: string) {
     const thread = visible.current
-    if (thread && thread.confirmed <= ticket) links.current?.deny(denied)
+    if (thread && thread.confirmed <= ticket) links.current?.deny(ticket, denied)
     const keep = ({ item, confirmed }: Observation) => {
       if (confirmed > ticket) return true
       if (!denied) return !!resume && item.id !== resume
@@ -125,10 +128,15 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
   }
 
   useLayoutEffect(() =>
-    window.kiroku.onGitHubAccessDenied((owner, scope) => {
+    window.kiroku.onGitHubAccessDenied((owner, scope, started) => {
       if (owner !== version) return
-      // Discard in-flight pages. A reply started before this denial cannot
-      // restore private text, even when it arrives after the user navigates.
+      // A new selection or refresh supersedes an older related lookup. The
+      // denial still removes older summaries and bodies within its scope.
+      if (started !== undefined && started < sequence.current) {
+        hideDenied(started, scope)
+        return
+      }
+      // An earlier page cannot restore a revoked title.
       const ticket = invalidate()
       setPending(undefined)
       hideDenied(ticket, scope)
@@ -290,6 +298,9 @@ export function useGitHubWork({ version, sessionOnly }: Account) {
     open,
     visits,
     links,
+    recordUnavailable(selection: string) {
+      setVisits((previous) => dropRecord(previous, selection))
+    },
     visitLocal(id: string, move: Move) {
       setVisits((previous) => arrive(previous, id, move))
     },

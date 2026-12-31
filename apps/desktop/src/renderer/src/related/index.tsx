@@ -6,7 +6,7 @@ import { omitDenied } from '../../../shared/related'
 import type { CollectionView, WorkScope } from '../../../shared/bridge'
 import { related } from '../recap/context'
 import { useCheckLabels } from '../GitHubWorkStatus'
-import type { Visits } from './visits'
+import { nextRead, type Visits } from './visits'
 import './related.css'
 
 export function History({
@@ -122,7 +122,7 @@ function Links({
         </button>
         <div>
           {entry.checks && (
-            <small>
+            <small data-checks={entry.checks}>
               {t('workState.checks')} · {checks[entry.checks]}
             </small>
           )}
@@ -194,7 +194,7 @@ function Links({
 
 export interface RelatedControl {
   reveal(): void
-  deny(scope?: WorkScope): void
+  deny(ticket: number, scope?: WorkScope): void
 }
 export function Related({
   ref,
@@ -227,9 +227,10 @@ export function Related({
   const seq = useRef(0)
   const region = useRef<HTMLDivElement>(null)
   const records = collection ? related(collection, item) : []
-  function deny(scope?: WorkScope) {
+  function deny(ticket: number, scope?: WorkScope) {
+    if (ticket < seq.current) return
     if (!scope) {
-      seq.current++
+      seq.current = nextRead()
       wait(false)
       put(undefined)
       show(false)
@@ -241,12 +242,14 @@ export function Related({
   async function refresh() {
     if (loading) return
     denied.current = []
-    const ticket = ++seq.current
+    const ticket = nextRead()
+    seq.current = ticket
     wait(true)
     put(undefined)
     const { id, repo, number, pull } = item
     const response = await window.kiroku.githubRelated({
       version,
+      started: ticket,
       request: { id, repo, number, pull: !!pull },
     })
     if (ticket !== seq.current) return
