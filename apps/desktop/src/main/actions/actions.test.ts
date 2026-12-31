@@ -214,6 +214,7 @@ function fixture() {
     write,
     denied: vi.fn(),
     directory: '/fictional',
+    verifyLog: vi.fn(),
     stream: async () => {
       throw Error('Unexpected stream')
     },

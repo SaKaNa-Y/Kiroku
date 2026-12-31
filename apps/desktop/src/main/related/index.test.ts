@@ -70,6 +70,7 @@ function fixture() {
     current: () => true,
     denied: vi.fn(),
     read: vi.fn(),
+    verifyLog: vi.fn(),
     stream: vi.fn(),
     write: vi.fn(),
     graphql: vi

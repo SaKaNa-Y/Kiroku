@@ -1385,6 +1385,10 @@ it('follows one trusted log redirect without forwarding the token or accepting a
   expect(String(download[0])).toBe(location)
   expect(download[1]?.redirect).toBe('manual')
   expect(new Headers(download[1]?.headers).has('authorization')).toBe(false)
+  api.mockClear()
+  api.mockResolvedValueOnce(redirect(location))
+  await work.verifyLog(path)
+  expect(api.mock.calls.map(([url]) => String(url))).toEqual(['https://api.github.com' + path])
   for (const bad of [
     'http://example.blob.core.windows.net/log',
     'https://example.blob.core.windows.net.invalid/log',
@@ -1438,6 +1442,97 @@ it('does not replay an uncertain write or return its error details', async () =>
   expect(String(failure)).not.toContain('secret')
   expect(api.mock.calls.filter(([url]) => String(url).endsWith(path))).toHaveLength(1)
 })
+
+it.each([
+  ['checks', '/graphql'],
+  ['log', '/repos/demo/route/actions/jobs/721/steps/1/logs'],
+  ['write', '/notifications/threads/71'],
+])(
+  'recovers the bound CLI login without replaying a rejected %s request',
+  async (operation, path) => {
+    const { accounts, version, api, install, dir } = await cliFixture()
+    const owner = new AbortController()
+    accounts.onSessionEnded(() => owner.abort())
+    accounts.onRotated = vi.fn()
+    const work = (await accounts.session(version, owner.signal, () => true))!
+    api.mockClear()
+    const original = api.getMockImplementation()!
+    api.mockImplementation(async (url, init) => {
+      if (String(url).endsWith('/user')) return original(url, init)
+      await install('replacement')
+      return new Response(null, { status: 401 })
+    })
+    const read =
+      operation === 'checks'
+        ? work.graphql('query PullChecks { viewer { login } }', {})
+        : operation === 'log'
+          ? work.stream(path)
+          : work.write('PATCH', path)
+    await expect(read).rejects.toMatchObject({
+      status: operation === 'write' ? 0 : 401,
+      dispatched: true,
+    })
+    expect(owner.signal.aborted).toBe(true)
+    expect(accounts.onRotated).toHaveBeenCalledExactlyOnceWith(version)
+    expect(api.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(
+      operation === 'write' ? ['/user', path, '/user'] : [path, '/user'],
+    )
+    for (const client of [accounts, new Accounts(dir)])
+      expect(await client.run({ action: 'list' })).toMatchObject({
+        accounts: [{ version, state: 'connected' }],
+      })
+
+    api.mockImplementation(original)
+    expect(await accounts.readWork(version, { kind: 'overview' })).toMatchObject({
+      kind: 'overview',
+    })
+    expect(new Headers(api.mock.calls.at(-1)?.[1]?.headers).get('authorization')).toMatch(
+      / replacement$/,
+    )
+  },
+)
+
+it.each([
+  ['unchanged token', 1, 'repo'],
+  ['different identity', 2, 'repo'],
+  ['different scopes', 1, 'repo, user'],
+  ['unknown scopes', 1, ''],
+  ['REST limit', 1, 'repo'],
+] as const)(
+  'pauses when a rejected step request cannot recover the CLI binding: %s',
+  async (failure, id, scopes) => {
+    const { accounts, version, api, install, dir } = await cliFixture()
+    const work = (await accounts.session(version, new AbortController().signal, () => true))!
+    if (failure !== 'unchanged token') await install('replacement')
+    api.mockClear()
+    api.mockResolvedValueOnce(
+      new Response(null, {
+        status: 401,
+        headers: failure === 'REST limit' ? { 'retry-after': '90' } : {},
+      }),
+    )
+    api.mockResolvedValueOnce(
+      Response.json({ id, login: 'work' }, { headers: scopes ? { 'x-oauth-scopes': scopes } : {} }),
+    )
+    await expect(
+      work.stream('/repos/demo/route/actions/jobs/721/steps/1/logs'),
+    ).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(api).toHaveBeenCalledTimes(
+      failure === 'REST limit' || failure === 'unchanged token' ? 1 : 2,
+    )
+    expect(await new Accounts(dir).run({ action: 'list' })).toMatchObject({
+      accounts: [
+        {
+          state: 'paused',
+          status: 'rejected',
+          ...(failure === 'REST limit' ? { retryAt: Date.now() + 90_000 } : {}),
+        },
+      ],
+    })
+  },
+)
 
 it('shares REST throttling, keeps GraphQL independent and pauses after rejection', async () => {
   const { accounts, version, api, limit } = await cliFixture()

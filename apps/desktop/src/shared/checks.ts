@@ -30,6 +30,7 @@ export const checksInput = z.strictObject({
       browse: z.optional(z.boolean()),
     }),
     z.strictObject({ kind: z.literal('open'), ...run, view: id, job: positive, step: positive }),
+    z.strictObject({ kind: z.literal('verify'), ...step }),
     z.strictObject({ kind: z.literal('advance'), ...step, approve: z.optional(z.boolean()) }),
     z.strictObject({
       kind: z.literal('rows'),
