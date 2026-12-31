@@ -67,6 +67,12 @@ const pending = new Map<string, Promise<void>>()
 // Keep the previous selection for an in-process credential change. This
 // reference can explain a choice but can never authorize a request.
 const sessionChoices = new Map<string, Local['automation']['grants']>()
+// A failed revocation stays effective across frames. Retry it on clean exit
+// before stamping any absence. Never use this map to authorize a write.
+const stops = new Map<
+  string,
+  { version: string; paused: boolean; ids: Set<string>; read: boolean }
+>()
 export async function serial<T>(
   directory: string,
   account: Account,
@@ -95,6 +101,13 @@ async function stored(path: string, storage: TokenStorage | undefined, accountId
   const plain = await unlock(storage, await readFile(path, 'utf8'))
   const local = file.parse(JSON.parse(plain.token))
   if (local.accountId !== accountId) throw new Error('Mismatched Inbox store')
+  const stop = stops.get(path)
+  if (stop?.version === local.version) {
+    local.automation.grants = local.automation.grants.filter((grant) => stop.ids.has(grant.id))
+    local.automation.paused ||= stop.paused
+    if (!stop.read) local.permissions = disabled
+    delete local.automation.quitAt
+  }
   return local
 }
 
@@ -138,13 +151,27 @@ export async function load(
   return local
 }
 
-export async function save(path: string, storage: TokenStorage, next: Local, sessionOnly = false) {
+export async function save(
+  path: string,
+  storage: TokenStorage,
+  next: Local,
+  sessionOnly = false,
+  stopping = false,
+) {
+  if (stopping)
+    stops.set(path, {
+      version: next.version,
+      read: next.permissions.read,
+      paused: next.automation.paused,
+      ids: new Set(next.automation.grants.map(({ id }) => id)),
+    })
   const data = file.parse(sessionOnly ? { ...next, permissions: disabled } : next)
   const choices = data.automation.grants.filter((entry) => !entry.remember)
   data.automation.grants = data.automation.grants.filter((entry) => entry.remember && !sessionOnly)
   const ciphertext = await protect(storage, JSON.stringify(data))
   if (ciphertext.length > 16 * 1024 * 1024) throw new Error('Inbox store is full')
   await writeFileAtomic(path, ciphertext, { mode: 0o600 })
+  stops.delete(path)
   if (choices.length) sessionChoices.set(path, choices)
   else sessionChoices.delete(path)
 }
@@ -153,10 +180,18 @@ export async function save(path: string, storage: TokenStorage, next: Local, ses
 // boundary, a later start cannot distinguish an absence from an old backlog.
 export function markInboxExit(directory: string, storage: TokenStorage, account: Account) {
   return serial(directory, account, async (path) => {
-    const data = await stored(path, storage, account.id)
-    if (data?.version !== account.version || !data.automation.grants.some((g) => g.remember)) return
-    data.automation.quitAt = Date.now()
-    await save(path, storage, data)
+    try {
+      const data = await stored(path, storage, account.id)
+      if (data?.version !== account.version) return true
+      if (stops.has(path)) await save(path, storage, data)
+      else if (data.automation.grants.some((g) => g.remember)) {
+        data.automation.quitAt = Date.now()
+        await save(path, storage, data)
+      }
+      return true
+    } catch {
+      return !stops.has(path)
+    }
   })
 }
 

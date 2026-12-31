@@ -137,7 +137,7 @@ export function InboxScope({
             </header>
             {mode && !asleep && (
               <Inbox
-                key={JSON.stringify([owner?.version, revision, offline])}
+                key={JSON.stringify([owner?.version, offline])}
                 account={offline ? undefined : owner}
                 client={client}
                 pausePolling={pause}

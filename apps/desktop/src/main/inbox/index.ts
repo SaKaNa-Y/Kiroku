@@ -252,12 +252,12 @@ class Inbox {
     }
   }
 
-  private async update(session: GitHubSession, next: Local) {
+  private async update(session: GitHubSession, next: Local, stopping = false) {
     const { directory, storage, account } = session
     if (storage && this.persistent)
       await serial(directory, account, async (path) => {
         if (!current(session)) return
-        await save(path, storage, next, account.sessionOnly)
+        await save(path, storage, next, account.sessionOnly, stopping)
       })
     if (current(session)) this.local = next
   }
@@ -275,7 +275,7 @@ class Inbox {
       const permissions =
         setting === 'read' && !enabled ? disabled : { ...local.permissions, [setting]: enabled }
       if (!permissions.read) local.automation = noGrants(local.automation.paused)
-      await this.update(session, { ...local, permissions })
+      await this.update(session, { ...local, permissions }, !permissions.read)
       if (!permissions.read) this.reset()
       return 'ok'
     }
@@ -318,7 +318,7 @@ class Inbox {
     if (request.kind === 'rules') {
       local.automation = noGrants(local.automation.paused)
       this.rules.clear()
-      await this.update(session, { ...local, rules: request.settings })
+      await this.update(session, { ...local, rules: request.settings }, true)
       for (const item of this.items.values()) delete item.signals
       return 'ok'
     }
@@ -338,9 +338,9 @@ class Inbox {
         const result = this.rules.control(session, request, next, active, ticket)
         if (result === 'ok' && request.kind !== 'preview') {
           // Even if the vault becomes unavailable, stop revoked work now.
-          if (request.kind === 'revoke' || (request.kind === 'pause' && request.paused))
-            local.automation = next.automation
-          await this.update(session, next)
+          const stopping = request.kind === 'revoke' || (request.kind === 'pause' && request.paused)
+          if (stopping) local.automation = next.automation
+          await this.update(session, next, stopping)
         }
         return result
       }
@@ -376,7 +376,12 @@ class Inbox {
         const key = done ? 'done' : 'active'
         try {
           const before = this.deniedAt
-          const result = await page(session, this[key], done, more, automatic)
+          // An ETag identifies page one, but the cached list can include
+          // older pages loaded after an incomplete refresh. Get a new first
+          // page before considering any activity from a previous session.
+          const previousPage =
+            !done && !more && this.rules.returning() ? { ...this[key], etag: undefined } : this[key]
+          const result = await page(session, previousPage, done, more, automatic)
           if (!current(session) || !result) return 'stale'
           this[key] = result.next
           for (const incoming of result.items) {
@@ -389,7 +394,9 @@ class Inbox {
             this.accept(incoming)
             if (
               !done &&
-              (!previous || Date.parse(incoming.updatedAt) > Date.parse(previous.updatedAt))
+              (this.rules.returning() ||
+                !previous ||
+                Date.parse(incoming.updatedAt) > Date.parse(previous.updatedAt))
             )
               fresh.push(incoming)
           }
@@ -413,8 +420,7 @@ class Inbox {
         !this.done.partial
       ) {
         const returning = this.rules.beginRefresh(session, ticket)
-        const candidates = returning ? [...this.items.values()] : fresh
-        const active = candidates.filter(
+        const active = fresh.filter(
           (item) =>
             !item.done &&
             this.items.get(item.id) === item &&
@@ -437,8 +443,9 @@ class Inbox {
           active.filter((item) => !item.signals),
           local,
           ticket,
+          returning ? Math.max(0, 12 - active.filter((item) => item.signals).length) : 8,
         )
-        if (returning) this.rules.summarize(local, active)
+        if (returning) this.rules.summarize(active)
       }
       return outcome
     }
@@ -678,7 +685,7 @@ class Inbox {
     )
       return this.send(session, item, action)
     if (action !== 'done') return 'stale'
-    if (item.activity && this.rules.inSummary(item.activity)) {
+    if (this.rules.inSummary(item, local)) {
       const raw = await this.latest(session, item.id)
       const latest = raw && typeof raw === 'object' ? parseThread(raw, false) : undefined
       if (

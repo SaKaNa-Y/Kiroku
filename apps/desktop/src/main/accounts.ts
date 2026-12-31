@@ -152,10 +152,8 @@ export class Accounts {
 
   async finishInbox() {
     const account = this.rows[0]?.info
-    if (account?.method === 'classic' && !account.sessionOnly && this.storage)
-      await markInboxExit(this.profile, this.storage, account).catch(() => {
-        // A missing clean exit disables automatic processing of the gap.
-      })
+    if (!account || account.sessionOnly || !this.storage) return true
+    return markInboxExit(this.profile, this.storage, account)
   }
 
   async drain() {

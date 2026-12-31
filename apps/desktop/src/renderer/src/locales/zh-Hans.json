@@ -499,7 +499,7 @@
     "grantChanged": "无法确认凭证与上次一致，以下规则已停止自动处理。请逐条预览，重新授权后仅处理新动态。",
     "reviewNeedsRead": "先允许读取通知，再检查自动标为完成的授权。",
     "forgetChoice": "忘记上次选择",
-    "returned": "退出期间 · {{value}} 条匹配通知",
+    "returned": "退出期间 · 已确认 {{value}} 条匹配通知",
     "returnReadOnly": "要标为完成，请先允许手动操作。",
     "doneSelected": "在 GitHub 上将所选通知标为完成（{{value}}）",
     "dismissReturn": "收起并忽略汇总",

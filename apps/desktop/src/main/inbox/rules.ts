@@ -112,22 +112,29 @@ export class RuleAccess {
     )
   }
 
-  summarize(local: Local, items: InboxThread[]) {
-    for (const item of items) {
-      if (!item.activity || item.done || item.unknown || item.ruleAction) continue
-      const { winner, blocked } = decision(item, local)
-      const grant = local.automation.grants.find(({ id }) => id === winner?.id)
-      if (!blocked && grant && this.duringAbsence(item, grant.id, grant.since))
-        this.review.add(item.activity)
-    }
+  summarize(items: InboxThread[]) {
+    // Only a first-page activity can join the summary. Further inspections
+    // can establish a match, but cannot extend the automatic write window.
+    for (const item of items) if (item.activity) this.review.add(item.activity)
   }
 
   dismissReturn() {
     this.review.clear()
   }
 
-  inSummary(activity: string) {
-    return this.review.has(activity)
+  inSummary(item: InboxThread, local: Local) {
+    if (
+      !item.activity ||
+      !this.review.has(item.activity) ||
+      item.cached ||
+      item.done ||
+      item.unknown ||
+      item.ruleAction
+    )
+      return false
+    const { winner, blocked } = decision(item, local)
+    const grant = local.automation.grants.find(({ id }) => id === winner?.id)
+    return !blocked && !!grant && this.duringAbsence(item, grant.id, grant.since)
   }
 
   clear() {
@@ -147,15 +154,7 @@ export class RuleAccess {
       handleAway: grants.filter((grant) => grant.away).map(({ id }) => id),
       reviewGrants: review.map(({ id, remember, away }) => ({ id, remember, away })),
       returnReview: threads.flatMap((item) =>
-        item.activity &&
-        this.review.has(item.activity) &&
-        !item.cached &&
-        !item.done &&
-        !item.unknown &&
-        !item.ruleAction &&
-        !decision(item, local).blocked
-          ? [item.activity]
-          : [],
+        item.activity && this.inSummary(item, local) ? [item.activity] : [],
       ),
     }
   }
@@ -229,13 +228,19 @@ export class RuleAccess {
     return 'ok'
   }
 
-  async inspect(session: GitHubSession, items: InboxThread[], local: Local, ticket: number) {
+  async inspect(
+    session: GitHubSession,
+    items: InboxThread[],
+    local: Local,
+    ticket: number,
+    limit = 8,
+  ) {
     // A few independent subject reads at a time, only after opting in. On the
     // next request prioritize unverified and then least recent facts.
     const candidates = items
       .filter((item) => candidate(item, local.rules))
       .sort((a, b) => (a.signals?.at ?? 0) - (b.signals?.at ?? 0))
-    for (const item of candidates.slice(0, 8)) {
+    for (const item of candidates.slice(0, limit)) {
       if (!this.current(session, ticket)) break
       item.signals = await inspectThread(session, item, local.rules)
     }
@@ -287,8 +292,11 @@ export class RuleAccess {
         !local.reminders.some(({ id }) => id === item.id) &&
         candidate(item, local.rules),
     )
-    for (const item of candidates.slice(0, 4)) {
-      if (!allowed()) return
+    // Share the normal four plus eight inspection slots on return.
+    // Non-matches must not spend a write slot.
+    let writes = 0
+    for (const item of candidates.slice(0, returning ? 12 : 4)) {
+      if (!allowed() || writes >= 4) return
       item.signals = await inspectThread(session, item, local.rules)
       const { winner, blocked, matches } = decision(item, local)
       if (!winner || blocked || !eligible(winner.id, item)) continue
@@ -312,6 +320,7 @@ export class RuleAccess {
         continue
       // GitHub has no revision condition for DELETE. Never queue a retry,
       // including after a transport error or a pause followed by resume.
+      writes++
       const outcome = await send(item, allowed)
       item.ruleAction = { id: winner.id, matches: matches.map((entry) => entry.id), outcome }
       if (outcome !== 'ok') return

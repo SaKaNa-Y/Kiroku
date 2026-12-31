@@ -499,7 +499,7 @@
     "grantChanged": "Kiroku cannot confirm the previous credential. The rules below stopped. Review each rule to allow new activity.",
     "reviewNeedsRead": "To review automatic Done access, first allow notification reads.",
     "forgetChoice": "Forget previous choice",
-    "returned": "While you were away · {{value}} matches",
+    "returned": "While you were away · {{value}} confirmed matches",
     "returnReadOnly": "To mark a notification Done, allow manual actions first.",
     "doneSelected": "Mark selected Done on GitHub ({{value}})",
     "dismissReturn": "Dismiss summary",
