@@ -32,6 +32,12 @@ function restrict(files: string[], patterns: string[]) {
 export default defineConfig({
   define: codeLanguages,
   test: {
+    coverage: {
+      provider: 'v8',
+      include: ['apps/desktop/src/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts'],
+      reporter: ['text-summary', 'html'],
+    },
     projects: [
       {
         extends: true,
