@@ -172,6 +172,8 @@ it('starts an explicit reread at line one while retry keeps the last chosen posi
   expect(focusLine({ ...complete, errors: [] }, retryLine(true, 24, 15))).toBe(1)
   expect(focusLine(complete, retryLine(false, 24, 15))).toBe(24)
   expect(focusLine(complete, retryLine(false, undefined, 15))).toBe(15)
+  expect(focusLine(complete, retryLine(false, undefined))).toBe(15)
+  expect(focusLine({ ...complete, errors: [] }, retryLine(false, undefined))).toBe(23)
 })
 
 it('pages inside an explicit group around the selected error and starts adjacent pages at the actual clipped edges', () => {

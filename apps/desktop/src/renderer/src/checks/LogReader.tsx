@@ -327,7 +327,7 @@ export function LogReader({
     const mark = { ...position(), rows }
     void perform({ kind: 'retry', view, fromStart }).then((started) => {
       if (!started) return
-      setLine((choice) => retryLine(fromStart, choice, mark.line))
+      setLine((choice) => retryLine(fromStart, choice, mark.rows.length ? mark.line : undefined))
       if (fromStart) {
         // Only compare against a fresh body. An older response can still
         // be visible while the new request is opening.

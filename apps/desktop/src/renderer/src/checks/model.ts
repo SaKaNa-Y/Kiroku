@@ -31,7 +31,7 @@ export function focusLine(data: Progress, selection?: number) {
   )
 }
 
-export function retryLine(fromStart: boolean, choice: number | undefined, previous: number) {
+export function retryLine(fromStart: boolean, choice: number | undefined, previous?: number) {
   return fromStart ? 1 : (choice ?? previous)
 }
 
