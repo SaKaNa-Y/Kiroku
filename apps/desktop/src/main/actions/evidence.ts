@@ -128,7 +128,7 @@ const selections = {
     name: 'Merge',
     repo: 'mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed',
     pull:
-      'isDraft mergeStateStatus mergeable reviewDecision reviewRequests(first:1){totalCount} isInMergeQueue isMergeQueueEnabled mergeQueueEntry { id } ' +
+      'isDraft mergeStateStatus mergeable canBeRebased reviewDecision reviewRequests(first:1){totalCount} isInMergeQueue isMergeQueueEnabled mergeQueueEntry { id } ' +
       'autoMergeRequest(includeStack:true) { enabledAt } stack { id } stackEntry { id } ' +
       'baseRef { ' +
       refFields +

@@ -126,6 +126,7 @@ function fixture() {
     stack: null as object | null,
     stackEntry: null as object | null,
     mergeable: 'MERGEABLE',
+    canBeRebased: true,
     mergeStateStatus: 'CLEAN',
     reviewRequests: { totalCount: 0 },
     reviewDecision: 'APPROVED' as string | null,
@@ -186,16 +187,18 @@ function fixture() {
     if (path === '/repos/demo/transit/actions/runs/428/attempts/2/jobs?per_page=100&page=1')
       return { total_count: jobs.length, jobs: structuredClone(jobs) }
     if (path === '/repos/mika/transit/branches/fix%2Ftravel') return structuredClone(info)
-    if (
-      path === '/repos/mika/transit/rules/branches/fix%2Ftravel' ||
-      path === '/repos/demo/transit/rules/branches/main'
-    )
-      return structuredClone(rules)
+    if (path === '/repos/mika/transit/rules/branches/fix%2Ftravel') return structuredClone(rules)
+    const url = new URL(path, 'https://api.github.com')
+    if (url.pathname === '/repos/demo/transit/rules/branches/main') {
+      const page = Number(url.searchParams.get('page') ?? 1)
+      return structuredClone(rules.slice((page - 1) * 30, page * 30))
+    }
     throw Error('Unexpected read')
   })
   const write = vi.fn<GitHubSession['write']>(async () => {
     throw Error('Unexpected write')
   })
+  const headers = new Headers()
   const session: GitHubSession = {
     account: {
       id: 15,
@@ -210,6 +213,7 @@ function fixture() {
     lifetime: owner.signal,
     current: () => !owner.signal.aborted,
     read,
+    readPage: async (path) => ({ data: await read(path), headers }),
     graphql,
     write,
     denied: vi.fn(),
@@ -259,6 +263,7 @@ function fixture() {
     info,
     branch,
     rules,
+    headers,
     session,
     read,
     graphql,
@@ -554,6 +559,46 @@ it('offers only the intersection of supported repository, protection and active 
   expect(plan).toMatchObject({ methods: ['REBASE'] })
   expect(await confirm('SQUASH')).toEqual({ kind: 'error', reason: 'stale' })
   expect(await confirm('REBASE')).toEqual({ kind: 'error', reason: 'stale' })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('offers rebase only while the PR itself can be rebased', async () => {
+  const { repository, pr, graphql, prepare, write } = fixture()
+  repository.rebaseMergeAllowed = true
+  pr.canBeRebased = false
+  expect((await prepare(merge)).plan).toMatchObject({ methods: ['MERGE', 'SQUASH'] })
+  expect(graphql.mock.calls[0][0]).toContain('canBeRebased')
+  pr.canBeRebased = true
+  const { plan, confirm } = await prepare(merge)
+  expect(plan).toMatchObject({ methods: ['MERGE', 'SQUASH', 'REBASE'] })
+  pr.canBeRebased = false
+  expect(await confirm('REBASE')).toEqual({ kind: 'error', reason: 'stale' })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('applies later rule pages and rechecks them before merging', async () => {
+  const { rules, prepare, write } = fixture()
+  const unrestricted = { type: 'deletion' }
+  rules.push(...Array(30).fill(unrestricted), {
+    type: 'pull_request',
+    parameters: { allowed_merge_methods: ['squash'] },
+  })
+  expect((await prepare(merge)).plan).toMatchObject({ methods: ['SQUASH'] })
+  rules[30] = unrestricted
+  const { plan, confirm } = await prepare(merge)
+  expect(plan).toMatchObject({ methods: ['MERGE', 'SQUASH'] })
+  rules[30] = { type: 'required_linear_history' }
+  expect(await confirm('MERGE')).toEqual({ kind: 'error', reason: 'stale' })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('stops on endless rule pages without following an external URL', async () => {
+  const { read, headers, call, write } = fixture()
+  headers.set('link', '<https://example.org/outside>; rel="next"')
+  expect(await call(merge)).toMatchObject({ kind: 'error' })
+  expect(read.mock.calls.length).toBeLessThanOrEqual(10)
+  for (const [path] of read.mock.calls)
+    expect(path).toMatch(/^\/repos\/demo\/transit\/rules\/branches\/main(\?|$)/)
   expect(write).not.toHaveBeenCalled()
 })
 

@@ -34,9 +34,11 @@ export function validBranchName(name: string) {
 
 // GitHub accepts a branch with slashes or Unicode as one encoded parameter.
 // Keep this exception confined to the two read-only branch policy endpoints.
-function branchPolicy(path: string) {
-  const encoded = /^\/repos\/[\w-]+\/[\w.-]+\/(?:rules\/)?branches\/([^/]+)$/.exec(path)?.[1]
+function branchPolicy(path: string, search?: string) {
+  const match = /^\/repos\/[\w-]+\/[\w.-]+\/(rules\/)?branches\/([^/]+)$/.exec(path)
+  const encoded = match?.[2]
   if (!encoded) return false
+  if (search && (!match[1] || !/^page=[1-9]\d*$/.test(search))) return false
   try {
     const name = decodeURIComponent(encoded)
     return encodeURIComponent(name) === encoded && validBranchName(name)
@@ -51,7 +53,7 @@ export function exchange(token: string, request: WorkExchange) {
   const { method, signal, path, body, mutation, etag } = request
   const [endpoint, search] = path.split('?', 2)
   if (
-    (!routes[method].test(endpoint) && !(method === 'GET' && !search && branchPolicy(endpoint))) ||
+    (!routes[method].test(endpoint) && !(method === 'GET' && branchPolicy(endpoint, search))) ||
     endpoint.split('/').some((part) => part === '.' || part === '..') ||
     (path.includes('?') &&
       (method !== 'GET' ||

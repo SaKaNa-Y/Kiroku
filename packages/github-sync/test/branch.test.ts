@@ -40,5 +40,10 @@ test('accepts a branch as a single encoded policy parameter only on GitHub repos
   }
   assert.throws(() => read(root + '/branches/%zz'), TypeError)
   assert.throws(() => read(root + '/actions/runs/' + branch), TypeError)
-  assert.equal(sent, 2)
+  const rules = root + '/rules/branches/' + branch
+  await read(rules + '?page=2')
+  assert.equal(calls.at(-1), 'https://api.github.com' + rules + '?page=2')
+  assert.throws(() => read(rules + '?page=2&ref=other'), TypeError)
+  assert.throws(() => read(root + '/branches/' + branch + '?page=2'), TypeError)
+  assert.equal(sent, 3)
 })

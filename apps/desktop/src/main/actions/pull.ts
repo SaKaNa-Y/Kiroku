@@ -23,6 +23,7 @@ const mergeSettings = z.object({
   pullRequest: z.object({
     isDraft: z.boolean(),
     mergeable: z.string(),
+    canBeRebased: z.nullish(z.boolean()),
     mergeStateStatus: z.string(),
     reviewDecision: z.nullable(z.string()),
     reviewRequests: total,
@@ -61,6 +62,23 @@ const rule = z.object({
 })
 const rulesPath = (repo: string, name: string) =>
   '/repos/' + repo + '/rules/branches/' + encodeURIComponent(name)
+
+async function mergeRules(session: GitHubSession, path: string) {
+  if (!session.readPage) throw new ActionError('unavailable')
+  const rules: z.infer<typeof rule>[] = []
+  // Build every page from the verified branch. Never follow a URL from Link.
+  // A full default page can also mean the pagination header went missing.
+  for (let page = 1; page <= 10; page++) {
+    const { data, headers } = await session.readPage(
+      page === 1 ? path : path + '?page=' + page,
+      session.current,
+    )
+    const batch = z.array(rule).parse(data)
+    rules.push(...batch)
+    if (batch.length < 30 && !/\brel="next"/i.test(headers.get('link') ?? '')) return rules
+  }
+  throw new ActionError('unavailable')
+}
 
 export async function inspectMerge(session: GitHubSession, pull: ObservedPull): Promise<Evidence> {
   const { pr, destination, repoId, sourceId, role } = pull
@@ -118,8 +136,8 @@ export async function inspectMerge(session: GitHubSession, pull: ObservedPull): 
   if (settings.mergeCommitAllowed && !base.branchProtectionRule?.requiresLinearHistory)
     methods.push('MERGE')
   if (settings.squashMergeAllowed) methods.push('SQUASH')
-  if (settings.rebaseMergeAllowed) methods.push('REBASE')
-  const active = z.array(rule).parse(await session.read(rulesPath(destination.repo, base.name)))
+  if (settings.rebaseMergeAllowed && ready.canBeRebased) methods.push('REBASE')
+  const active = await mergeRules(session, rulesPath(destination.repo, base.name))
   for (const entry of active) {
     if (entry.type === 'merge_queue') throw new ActionError('automatic')
     if (entry.type === 'required_linear_history' && methods.includes('MERGE'))

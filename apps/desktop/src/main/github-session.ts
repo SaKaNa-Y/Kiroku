@@ -19,6 +19,8 @@ export interface GitHubSession {
   lifetime: AbortSignal
   current(): boolean
   read(path: string, permitted?: () => boolean): Promise<unknown>
+  /** Keep response headers in the main process for reads that require fresh evidence. */
+  readPage?(path: string, permitted?: () => boolean): Promise<{ data: unknown; headers: Headers }>
   graphql(
     query: string,
     variables: Record<string, unknown>,
@@ -224,6 +226,10 @@ export function githubSession(options: SessionOptions): GitHubSession {
     current,
     read: async (path, permitted) =>
       (await json({ path, method: 'GET', mutation: false }, permitted)).data,
+    async readPage(path, permitted) {
+      const { data, response } = await json({ path, method: 'GET', mutation: false }, permitted)
+      return { data, headers: response.headers }
+    },
     graphql: async (query, variables, permitted) =>
       (
         await json(

@@ -63,6 +63,7 @@ export async function prepareActions(context, mode = 'merge') {
       stackEntry: null,
       mergeStateStatus: 'CLEAN',
       mergeable: 'MERGEABLE',
+      canBeRebased: true,
       reviewDecision: 'APPROVED',
       reviewRequests: empty,
       viewerCanDeleteHeadRef: true,
