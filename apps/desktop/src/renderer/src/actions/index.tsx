@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { nextRead } from '../related/visits'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
 import type { Job, RunRef } from '../../../shared/checks'
@@ -24,6 +25,7 @@ function Failure({ reason }: { reason: ActionFailure }) {
           {
             stale: t('prActions.stale'),
             denied: t('prActions.denied'),
+            attemptDenied: t('ciReader.denied'),
             unavailable: t('prActions.unavailable'),
             uncertain: t('prActions.uncertain'),
             limited: t('prActions.limited'),
@@ -152,7 +154,12 @@ export function Confirmation({ plan, login, cancel, confirm }: ConfirmationProps
   )
 }
 
-function Action({ account, start, onRefresh }: Common & { start: ActionStart }) {
+function Action({
+  account,
+  start,
+  onRefresh,
+  onAttemptDenied,
+}: Common & { start: ActionStart; onAttemptDenied?: () => void }) {
   const { t } = useTranslation()
   const [result, setResult] = useState<ActionsOutput>()
   const [busy, setBusy] = useState(false)
@@ -195,8 +202,14 @@ function Action({ account, start, onRefresh }: Common & { start: ActionStart }) 
       reason: request.kind === 'confirm' ? 'uncertain' : 'unavailable',
     }
     try {
-      const response = await window.kiroku.githubActions({ version: account.version, request })
-      if (sequence.current === current) setResult(response.status === 'ok' ? response.data : error)
+      const response = await window.kiroku.githubActions({
+        version: account.version,
+        started: nextRead(),
+        request,
+      })
+      const data = response.status === 'ok' ? response.data : error
+      if (data.kind === 'error' && data.reason === 'attemptDenied') onAttemptDenied?.()
+      if (sequence.current === current) setResult(data)
     } catch {
       if (sequence.current === current) setResult(error)
     } finally {
@@ -288,7 +301,8 @@ export function RerunAction({
   jobs,
   account,
   onRefresh,
-}: Common & { reader: string; run: RunRef; jobs: Job[] }) {
+  onAttemptDenied,
+}: Common & { reader: string; run: RunRef; jobs: Job[]; onAttemptDenied: () => void }) {
   if (
     account.state !== 'connected' ||
     !jobs.some((job) => job.state === 'failed') ||
@@ -299,6 +313,7 @@ export function RerunAction({
   return (
     <Action
       key={JSON.stringify([account.version, start, run.sha])}
+      onAttemptDenied={onAttemptDenied}
       account={account}
       start={start}
       onRefresh={onRefresh}

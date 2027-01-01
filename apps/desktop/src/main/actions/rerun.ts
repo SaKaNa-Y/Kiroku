@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import * as z from 'zod/mini'
 import type { ActionStart } from '../../shared/actions'
 import type { GitHubSession } from '../github-session'
-import { verifiedRun } from '../checks'
+import { revokeDeniedAttempt, verifiedRun } from '../checks'
 import { attempt } from '../checks/metadata'
 import {
   ActionError,
@@ -60,7 +60,13 @@ export async function inspectRerun(
   if (run.attempt > 50) throw new ActionError('blocked')
   if (!session.readPage || session.account.method === 'fine-grained')
     throw new ActionError('denied')
-  const fresh = await attempt(session, destination, run)
+  // Only a failed read of this run can revoke its logs. A missing write
+  // permission or a rejected POST still leaves the reader usable.
+  async function readFailed(error: unknown): Promise<never> {
+    if (await revokeDeniedAttempt(session, run, error)) throw new ActionError('attemptDenied')
+    throw error
+  }
+  const fresh = await attempt(session, destination, run).catch(readFailed)
   if (
     fresh.partial ||
     fresh.state !== 'failed' ||
@@ -73,10 +79,9 @@ export async function inspectRerun(
 
   // This endpoint has no expected-attempt input. Read the latest attempt last
   // and never convert a failed log download or a historical job into a rerun.
-  const { data, headers } = await session.readPage(
-    '/repos/' + destination.repo + '/actions/runs/' + run.id,
-    session.current,
-  )
+  const { data, headers } = await session
+    .readPage('/repos/' + destination.repo + '/actions/runs/' + run.id, session.current)
+    .catch(readFailed)
   // A repository writer can use a read-only token. Check the current credential
   // on both reads. GitHub's accepted permissions describe the endpoint, not the token.
   const scopes = headers.get('x-oauth-scopes')

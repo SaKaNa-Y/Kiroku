@@ -209,8 +209,8 @@ export function registerImports(
     const data = await runInbox(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
-  handle('githubActions', actionsInput, async ({ version, request }, frame) => {
-    const active = await session(frame, version, request.kind !== 'cancel')
+  handle('githubActions', actionsInput, async ({ version, request, started }, frame) => {
+    const active = await session(frame, version, request.kind !== 'cancel', started)
     if (!active) return fail('ACCESS_DENIED')
     const data = await runActions(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')

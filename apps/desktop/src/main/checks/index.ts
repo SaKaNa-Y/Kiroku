@@ -271,6 +271,13 @@ export async function denyChecks(
   }
   await Promise.all(waits)
 }
+export async function revokeDeniedAttempt(session: GitHubSession, run: RunRef, error: unknown) {
+  if (!accessChanged(error)) return false
+  const scope = scopes.get(session.lifetime)
+  if (scope?.version === session.account.version) await scope.revoke(run)
+  return true
+}
+
 export function verifiedRun(
   session: GitHubSession,
   reader: string,
@@ -350,7 +357,7 @@ async function dispatch(
         if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
         return data
       } catch (error) {
-        if (accessChanged(error)) await scope.revoke(run)
+        await revokeDeniedAttempt(session, run, error)
         throw error
       } finally {
         if (reader.loading.get(key) === ticket) reader.loading.delete(key)

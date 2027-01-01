@@ -6,7 +6,7 @@ import {
   type ActionStart,
   type MergeMethod,
 } from '../../shared/actions'
-import { runChecks } from '../checks'
+import { runChecks, verifiedRun } from '../checks'
 import { githubSession, GitHubFailure, type GitHubSession } from '../github-session'
 import { revokeActions, runActions } from './index'
 
@@ -227,7 +227,7 @@ function fixture(attempt = 2) {
     },
   }
   function call(request: ActionRequest) {
-    const input = actionsInput.parse({ version: session.account.version, request })
+    const input = actionsInput.parse({ version: session.account.version, started: 1, request })
     return runActions(session, input.request)
   }
   function markMerged() {
@@ -281,7 +281,7 @@ function fixture(attempt = 2) {
 
 it('binds the action to a ticket and refuses arbitrary targets, refs or operations', () => {
   const valid = (request: unknown) =>
-    actionsInput.safeParse({ version: randomUUID(), request }).success
+    actionsInput.safeParse({ version: randomUUID(), started: 1, request }).success
   expect(valid(merge)).toBe(true)
   for (const invalid of [
     { ...cleanup, repo: 'demo/..' },
@@ -720,6 +720,27 @@ it.each([
     expect(write).not.toHaveBeenCalled()
   },
 )
+
+it.each([
+  ['attempt', 403],
+  ['jobs', 404],
+  ['latest', 403],
+  ['attempt', 429],
+] as const)('handles a %s read returning %i during a rerun preview', async (resource, status) => {
+  const { session, reader, openRun, read, call, rerun, write } = fixture()
+  await openRun()
+  const original = read.getMockImplementation()!
+  if (resource !== 'attempt') read.mockImplementationOnce(original)
+  if (resource === 'latest') read.mockImplementationOnce(original)
+  read.mockRejectedValueOnce(new GitHubFailure(status))
+  expect(await call(rerun)).toEqual({
+    kind: 'error',
+    reason: status === 429 ? 'limited' : 'attemptDenied',
+  })
+  expect(!!verifiedRun(session, reader, 428, 2)).toBe(status === 429)
+  expect(session.denied).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
 
 it('stops if the credential loses its repo scope after the preview', async () => {
   const { session, headers, openRun, prepare, rerun, write } = fixture()

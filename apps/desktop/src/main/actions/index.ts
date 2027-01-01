@@ -206,7 +206,7 @@ export async function runActions(
     }
   } catch (error) {
     if (error instanceof AccessDenied) {
-      revokeActions(session.lifetime, error.scope)
+      revokeActions(session.lifetime, error.scope, session.readOrder)
       if (session.current()) session.denied?.(error.scope)
     }
     if (error instanceof ActionError) return { kind: 'error', reason: error.reason }

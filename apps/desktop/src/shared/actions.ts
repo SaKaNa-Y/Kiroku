@@ -12,6 +12,7 @@ const pull = {
 const method = z.enum(['MERGE', 'SQUASH', 'REBASE'])
 export const actionsInput = z.strictObject({
   version: z.uuidv4(),
+  started: positive,
   request: z.discriminatedUnion('kind', [
     z.strictObject({
       kind: z.literal('rerun'),
@@ -56,6 +57,7 @@ export type ActionPlan = Destination &
 export type ActionFailure =
   | 'stale'
   | 'denied'
+  | 'attemptDenied'
   | 'unavailable'
   | 'limited'
   | 'uncertain'

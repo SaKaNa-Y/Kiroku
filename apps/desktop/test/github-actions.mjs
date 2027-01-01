@@ -160,6 +160,65 @@ export async function prepareActions(context, mode = 'merge') {
 }
 
 export function registerActions(fixture) {
+  test('a denied attempt read during rerun removes its open log and jobs', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareActions(context, 'rerun')
+    const button = (name) => page.getByRole('button', { name, exact: true })
+    await button('View log').click()
+    await page.getByText('End of step confirmed', { exact: true }).waitFor()
+    const log = page.locator('.ci-log')
+    await log.getByText('Received 5 minutes').waitFor()
+    await button('Review failed jobs').click()
+    const submit = page.locator('.pa-confirm .pa-submit')
+    await submit.waitFor()
+    await context.app.evaluate(() => {
+      const original = globalThis.fetch
+      globalThis.fetch = async (url, init) =>
+        new URL(url).pathname.endsWith('/runs/428/attempts/2')
+          ? new Response(null, { status: 403 })
+          : original(url, init)
+    })
+    await submit.click()
+    await submit.waitFor({ state: 'detached' })
+    await log.waitFor({ state: 'detached', timeout: 3000 })
+    assert.equal(await button('View log').count(), 0)
+    assert.equal(await button('Review failed jobs').count(), 0)
+    assert.ok(await page.locator('.ci-head [data-state="failed"]').isVisible())
+    assert.deepEqual(await context.app.evaluate(() => globalThis.actionWrites), [])
+  })
+
+  test('a delayed merge denial preserves a more recent read of another PR', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareActions(context)
+    const row = (number) => page.locator('.work-row').filter({ hasText: '#' + number })
+    await row(32).waitFor()
+    await row(27).waitFor()
+    await context.app.evaluate(() => {
+      const original = globalThis.fetch
+      const started = Promise.withResolvers()
+      const pending = Promise.withResolvers()
+      globalThis.actionStarted = started.promise
+      globalThis.denyPreview = () => pending.resolve(new Response(null, { status: 403 }))
+      globalThis.fetch = async (url, init) => {
+        if (!init?.body || !JSON.parse(init.body).query?.startsWith('query ActionMerge'))
+          return original(url, init)
+        globalThis.fetch = original
+        started.resolve()
+        return pending.promise
+      }
+    })
+    await page.getByRole('button', { name: 'Check merge options' }).click()
+    await context.app.evaluate(() => globalThis.actionStarted)
+    await row(32).click()
+    const newer = page.locator('.work-reader h2').filter({ hasText: 'Show the last departure' })
+    await newer.waitFor()
+    await context.app.evaluate(() => globalThis.denyPreview())
+    await row(27).waitFor({ state: 'detached' })
+    assert.ok(await newer.isVisible())
+    assert.ok(await row(104).isVisible())
+    assert.deepEqual(await context.app.evaluate(() => globalThis.actionWrites), [])
+  })
+
   test('keeps the job list open without sending a rerun when the credential loses access', async (t) => {
     const context = await fixture(t)
     const page = await prepareActions(context, 'rerun')

@@ -461,12 +461,10 @@ export function Reader({
                   <ChecksPanel
                     key={'checks-' + session.checks.key}
                     onOpen={session.checks.opened}
-                    renderRun={({ reader, run, jobs }) => (
+                    renderRun={(props) => (
                       <RerunAction
+                        {...props}
                         account={account}
-                        reader={reader}
-                        run={run}
-                        jobs={jobs}
                         onRefresh={() => void session.load({ kind: 'read', target: item.url })}
                       />
                     )}
