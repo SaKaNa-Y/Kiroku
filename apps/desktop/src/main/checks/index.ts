@@ -55,6 +55,7 @@ interface OpenStep {
 class Reader {
   readonly target: Target
   readonly revisions = new Set<string>()
+  currentOverview?: ChecksOverview
   readonly snapshots = new Map<string, ChecksOverview>()
   readonly runs = new Map<number, RunRef>()
   readonly attempts = new Map<string, Attempt>()
@@ -148,9 +149,10 @@ class Scope {
     await Promise.all(closes)
   }
 
-  async revoke(run: RunRef, selected?: OpenStep) {
+  async revoke(run: RunRef, selected?: OpenStep, order?: number) {
     const closes = []
     for (const reader of this.readers.values()) {
+      if (order !== undefined && reader.openedAt > order) continue
       if (!selected) {
         reader.loading.delete(run.id + '/' + run.attempt)
         reader.attempts.delete(run.id + '/' + run.attempt)
@@ -270,11 +272,20 @@ export async function denyChecks(
   }
   await Promise.all(waits)
 }
+export async function revokeDeniedAttempt(session: GitHubSession, run: RunRef, error: unknown) {
+  if (!accessChanged(error)) return false
+  const scope = scopes.get(session.lifetime)
+  if (scope?.version === session.account.version)
+    await scope.revoke(run, undefined, session.readOrder)
+  return true
+}
+
 export function verifiedRun(
   session: GitHubSession,
   reader: string,
   runId: number,
   attempt: number,
+  forRerun = false,
 ) {
   const scope = scopes.get(session.lifetime)
   if (
@@ -287,6 +298,22 @@ export function verifiedRun(
   const active = scope.readers.get(reader)
   const data = active?.attempts.get(runId + '/' + attempt)
   if (!active || !data) return
+  // Keep historical reads available, but revoke rerun eligibility as soon
+  // as this reader observes a different head, a newer attempt or lost jobs.
+  if (forRerun) {
+    const current = active.currentOverview
+    if (
+      !current ||
+      data.partial ||
+      data.state !== 'failed' ||
+      current.sha !== data.run.sha ||
+      active.runs.get(runId)?.attempt !== attempt ||
+      !current.checks.some(
+        ({ run, state }) => run?.id === runId && run.attempt === attempt && state === 'failed',
+      )
+    )
+      return
+  }
   // The caller must check the latest GitHub state again before any write.
   return { ...active.target, run: data.run, jobs: data.jobs }
 }
@@ -309,6 +336,7 @@ async function dispatch(
       const generation = revision ? undefined : ++reader.generation
       const data = await overview(session, target, revision)
       if (generation !== undefined && generation !== reader.generation) throw new GitHubFailure(409)
+      if (generation !== undefined) reader.currentOverview = data
       reader.remember(data)
       return data
     }
@@ -331,7 +359,7 @@ async function dispatch(
         if (reader.attempts.size > 12) reader.attempts.delete(reader.attempts.keys().next().value!)
         return data
       } catch (error) {
-        if (accessChanged(error)) await scope.revoke(run)
+        await revokeDeniedAttempt(session, run, error)
         throw error
       } finally {
         if (reader.loading.get(key) === ticket) reader.loading.delete(key)

@@ -4,6 +4,8 @@ import type { Accounts } from './accounts'
 import { accountRequest } from '../shared/accounts'
 import { denyChecks, runChecks } from './checks'
 import { denyReview, hasReviewDraft, runReview } from './review'
+import { actionsInput } from '../shared/actions'
+import { runActions, revokeActions } from './actions'
 import { inboxInput } from '../shared/inbox'
 import { denyInbox, runInbox } from './inbox'
 import { relatedInput } from '../shared/related'
@@ -157,6 +159,7 @@ export function registerImports(
     result.denied = (scope) => {
       const linkOrder = started === undefined ? undefined : order
       denyInbox(result.lifetime, scope)
+      revokeActions(result.lifetime, scope, linkOrder)
       denyReview(result.lifetime, scope, linkOrder)
       void denyChecks(result.lifetime, scope, linkOrder)
       if (result.current()) frame.send(channels.githubAccessDenied, version, scope, started)
@@ -206,6 +209,12 @@ export function registerImports(
     const data = await runInbox(active, request)
     return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
   })
+  handle('githubActions', actionsInput, async ({ version, request, started }, frame) => {
+    const active = await session(frame, version, request.kind !== 'cancel', started)
+    if (!active) return fail('ACCESS_DENIED')
+    const data = await runActions(active, request)
+    return active.current() ? { status: 'ok' as const, data } : fail('ACCESS_DENIED')
+  })
   handle('githubReview', reviewInput, async ({ version, request }, frame) => {
     const active = await session(
       frame,
@@ -252,6 +261,7 @@ export function registerImports(
       denyInbox(githubFrame.controller.signal, data.denied)
       // Other readers drop old summaries without superseding a newer read.
       if (current()) frame.send(channels.githubAccessDenied, version, data.denied, started)
+      revokeActions(githubFrame.controller.signal, data.denied, order)
       denyReview(githubFrame.controller.signal, data.denied, order)
       await denyChecks(githubFrame.controller.signal, data.denied, order)
     }

@@ -68,7 +68,12 @@ type Props = {
   evidenceVersion: number
   suspended: boolean
   observeHead(id: string, ticket: number): (head: ChecksOverview) => void
-  renderRun?: (input: { reader: string; run: RunRef; jobs: Job[] }) => ReactNode
+  renderRun?: (input: {
+    reader: string
+    run: RunRef
+    jobs: Job[]
+    onAttemptDenied: () => void
+  }) => ReactNode
 }
 
 export function ChecksSettings({ account }: { account: Account }) {
@@ -348,6 +353,17 @@ function ConnectedReader({
     else if (response.kind === 'error') setIssue(response.reason)
   }
 
+  const clearAttempt = useCallback((run: RunRef, attempt: number, reason: Issue) => {
+    setIssue(reason)
+    setAttempts((map) => {
+      const next = { ...map }
+      delete next[run.id + '/' + attempt]
+      return next
+    })
+    if (reason === 'access')
+      setTabs((tabs) => tabs.filter((tab) => tab.run.id !== run.id || tab.run.attempt !== attempt))
+  }, [])
+
   const loadAttempt = useCallback(
     async (run: RunRef, attempt: number) => {
       const key = run.id + '/' + attempt
@@ -356,23 +372,14 @@ function ConnectedReader({
       const response = await call({ kind: 'attempt', run: run.id, attempt })
       loading.current.delete(key)
       if (response.kind === 'error') {
-        setIssue(response.reason)
-        setAttempts((map) => {
-          const next = { ...map }
-          delete next[key]
-          return next
-        })
-        if (response.reason === 'access')
-          setTabs((tabs) =>
-            tabs.filter((tab) => tab.run.id !== run.id || tab.run.attempt !== attempt),
-          )
+        clearAttempt(run, attempt, response.reason)
         return
       }
       if (response.kind !== 'attempt') return
       setAttempts((map) => ({ ...map, [key]: response }))
       return response
     },
-    [call],
+    [call, clearAttempt],
   )
 
   const result = older ?? head
@@ -685,7 +692,13 @@ function ConnectedReader({
                             })}
                           </strong>
                           <span data-state={loaded.state}>{status[loaded.state]}</span>
-                          {renderRun?.({ reader, run: loaded.run, jobs: loaded.jobs })}
+                          {renderRun?.({
+                            reader,
+                            run: loaded.run,
+                            jobs: loaded.jobs,
+                            onAttemptDenied: () =>
+                              clearAttempt(loaded.run, loaded.run.attempt, 'access'),
+                          })}
                         </div>
                         {loaded.partial && <p>{t('ciReader.partial')}</p>}
                         <Jobs

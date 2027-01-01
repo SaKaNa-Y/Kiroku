@@ -19,6 +19,8 @@ export interface GitHubSession {
   lifetime: AbortSignal
   current(): boolean
   read(path: string, permitted?: () => boolean): Promise<unknown>
+  /** Keep response headers in the main process for reads that require fresh evidence. */
+  readPage?(path: string, permitted?: () => boolean): Promise<{ data: unknown; headers: Headers }>
   graphql(
     query: string,
     variables: Record<string, unknown>,
@@ -198,6 +200,8 @@ export function githubSession(options: SessionOptions): GitHubSession {
     const data = await decode(response).catch(() => {
       throw new GitHubFailure(0, true)
     })
+    if (request.mutation && request.path.endsWith('/rerun-failed-jobs') && response.status !== 201)
+      throw new GitHubFailure(0, true)
     if (request.mutation && request.path.startsWith('/notifications/threads/')) {
       const expected = request.method === 'PATCH' ? 205 : 204
       if (response.status !== expected || data !== null) throw new GitHubFailure(0, true)
@@ -222,6 +226,10 @@ export function githubSession(options: SessionOptions): GitHubSession {
     current,
     read: async (path, permitted) =>
       (await json({ path, method: 'GET', mutation: false }, permitted)).data,
+    async readPage(path, permitted) {
+      const { data, response } = await json({ path, method: 'GET', mutation: false }, permitted)
+      return { data, headers: response.headers }
+    },
     graphql: async (query, variables, permitted) =>
       (
         await json(

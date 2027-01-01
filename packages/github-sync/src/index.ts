@@ -22,6 +22,7 @@ export {
 } from '#src/gh'
 export { repositoryVisibility } from '#src/visibility'
 export { readGitHubWork, isWorkThrottled, workSourceDigest } from '#src/work'
+export { validBranchName } from '#src/work-transport'
 export { createGitHubSync } from '#src/client'
 
 export interface RequestProvider {

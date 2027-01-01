@@ -9,6 +9,7 @@ import type { AccountRequest, AccountResult } from './accounts'
 import type { ChecksInput, ChecksOutput } from './checks'
 import type { ReviewInput, ReviewOutput } from './review'
 import type { InboxInput, InboxOutput } from './inbox'
+import type { ActionsInput, ActionsOutput } from './actions'
 import type { RelatedInput, RelatedOutput } from './related'
 import type { WorkInput, WorkOutput } from './github-work'
 import type { DiagnosticsBridge } from './diagnostics'
@@ -43,6 +44,7 @@ export interface GitHubApi {
   githubChecks(input: ChecksInput): Promise<Result<ChecksOutput, CommonError>>
   githubReview(input: ReviewInput): Promise<Result<ReviewOutput, CommonError>>
   githubInbox(input: InboxInput): Promise<Result<InboxOutput, CommonError>>
+  githubActions(input: ActionsInput): Promise<Result<ActionsOutput, CommonError>>
   githubRelated(input: RelatedInput): Promise<Result<RelatedOutput, CommonError>>
   githubWork(input: WorkInput): Promise<Result<WorkOutput, CommonError>>
   onGitHubSessionEnded(listener: (version: string) => void): () => void
@@ -129,6 +131,7 @@ export const channels = {
   githubChecks: 'kiroku:github-checks',
   githubReview: 'kiroku:github-review',
   githubInbox: 'kiroku:github-inbox',
+  githubActions: 'kiroku:github-actions',
   githubRelated: 'kiroku:github-related',
   githubWork: 'kiroku:github-work',
   githubAccessDenied: 'kiroku:github-access-denied',
@@ -181,6 +184,7 @@ export interface Requests extends ReaderApi {
   githubChecks: GitHubApi['githubChecks']
   githubReview: GitHubApi['githubReview']
   githubInbox: GitHubApi['githubInbox']
+  githubActions: GitHubApi['githubActions']
   githubRelated: GitHubApi['githubRelated']
   githubWork: GitHubApi['githubWork']
   openTokenForm: GitHubApi['openTokenForm']

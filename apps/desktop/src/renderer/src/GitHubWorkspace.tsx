@@ -1,6 +1,7 @@
 import type { CollectionView } from '../../shared/bridge'
 import { related, type Level } from './recap/context'
 import { Related, History } from './related'
+import { PullActions, RerunAction } from './actions'
 import { ReviewPanel } from './review'
 import { ChecksPanel } from './checks'
 import { Recap, LinkedRecord } from './recap/Recap'
@@ -448,11 +449,25 @@ export function Reader({
                     onSubmitted={() => session.reviewSubmitted(item.id)}
                   />
                 )}
+                {account && !reviewing && !session.pending && !session.offline && (
+                  <PullActions
+                    item={item}
+                    account={account}
+                    onRefresh={() => void session.load({ kind: 'read', target: item.url })}
+                  />
+                )}
                 {thread.headMoved && <p role="status">{t('ciReader.headMoved')}</p>}
                 {account && (
                   <ChecksPanel
                     key={'checks-' + session.checks.key}
                     onOpen={session.checks.opened}
+                    renderRun={(props) => (
+                      <RerunAction
+                        {...props}
+                        account={account}
+                        onRefresh={() => void session.load({ kind: 'read', target: item.url })}
+                      />
+                    )}
                     suspended={reviewing}
                     account={account}
                     item={item}

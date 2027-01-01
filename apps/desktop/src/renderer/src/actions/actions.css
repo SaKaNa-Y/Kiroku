@@ -1,0 +1,79 @@
+.pr-action {
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  margin-block: 6px;
+}
+.pr-action[data-open='true'] {
+  flex-basis: 100%;
+}
+.pr-action button {
+  color: var(--fg);
+  cursor: pointer;
+  font: inherit;
+}
+.pr-action .pa-launch {
+  border: 1px solid var(--line);
+}
+.pa-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  user-select: text;
+}
+.pa-confirm h4,
+.pa-confirm ul {
+  margin: 0;
+}
+.pa-confirm ul {
+  overflow: auto;
+  max-height: 160px;
+  padding-inline-start: 20px;
+}
+.pa-confirm bdi {
+  font-weight: 600;
+}
+.pa-confirm code {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+}
+.pa-warning {
+  color: light-dark(#784312, #ffd49b);
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  padding: 8px 10px;
+  border-inline-start: 3px solid;
+}
+.pa-confirm label,
+.pa-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pa-confirm select {
+  appearance: auto;
+  max-width: 100%;
+  color: var(--fg);
+  background: var(--base);
+  font: inherit;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.pr-action .pa-submit,
+.pr-action .pa-submit:enabled:hover {
+  color: var(--base);
+  background: var(--fg);
+}
+.pr-action .pa-submit[data-delete='true'] {
+  color: white;
+  background: #a32f2f;
+}
+.pr-action .pa-submit:enabled:hover {
+  opacity: 0.85;
+}

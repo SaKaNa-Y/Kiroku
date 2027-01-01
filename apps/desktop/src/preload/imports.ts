@@ -36,6 +36,7 @@ export function importBridge(
     githubChecks: (...args) => invoke('githubChecks', ...args),
     githubReview: (...args) => invoke('githubReview', ...args),
     githubInbox: (...args) => invoke('githubInbox', ...args),
+    githubActions: (...args) => invoke('githubActions', ...args),
     githubRelated: (...args) => invoke('githubRelated', ...args),
     githubWork: (...args) => invoke('githubWork', ...args),
     onGitHubAccessDenied(listener) {
