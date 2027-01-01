@@ -14,6 +14,7 @@ import {
   refresh,
   storageKey,
   update,
+  unavailableReminder,
   writeHistory,
   type History,
   resolve,
@@ -130,9 +131,17 @@ export function useRecordInbox(
   ) {
     const visible = snapshot.history.events.filter((event) => resolve(snapshot.targets, event))
     const related = relatedNotices(visible)
-    for (const notice of visible) {
+    for (const notice of snapshot.history.events) {
       const resolved = resolve(snapshot.targets, notice)
-      if (!resolved) continue
+      if (!resolved) {
+        const reminder = unavailableReminder(
+          notice,
+          t('triage.records'),
+          t('recordInbox.unavailable'),
+        )
+        if (reminder) notices.push(reminder)
+        continue
+      }
       const { target, fact } = resolved
       const { record, project } = target
       const link = notice.link ? fact?.link : undefined
@@ -170,8 +179,11 @@ export function useRecordInbox(
   }
 
   function change(id: string, action: LocalAction | 'displayed', until?: number, morning?: string) {
-    const { current } = find(id) ?? {}
-    if (!current) return false
+    const current = live.current
+    if (!current || current.view !== view || current.account !== version) return false
+    if (action === 'clear') {
+      if (!current.history.events.some((item) => item.id === id && item.remindAt)) return false
+    } else if (!find(id)) return false
     const history = update(current.history, id, action, Date.now(), until, morning)
     if (!history || !writeHistory(storageKey(collection), history)) return false
     // A bulk action can issue several writes before React renders again.

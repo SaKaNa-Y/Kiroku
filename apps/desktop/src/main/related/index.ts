@@ -1,4 +1,5 @@
 import type { WorkScope } from '../../shared/bridge'
+import { workSourceDigest } from '@kiroku/github-sync'
 import { omitDenied, within } from '../../shared/related'
 import * as z from 'zod/mini'
 import type { RelatedInput, RelatedOutput, RelatedLink, RelatedGroup } from '../../shared/related'
@@ -141,6 +142,11 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
     }) ?? []
   const body = typeof row.body === 'string' && !failed('body') ? row.body : ''
   const { found, partial } = references(target, body, readable)
+  function outgoing(comment?: string) {
+    const matches = comment ? readable.filter(({ id }) => id === comment) : []
+    const text = comment ? (matches.length === 1 ? matches[0].body : undefined) : body
+    return { comment, digest: workSourceDigest(text) }
+  }
   const group: RelatedGroup = {
     kind: 'links',
     links: [],
@@ -198,7 +204,7 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
   const missing = []
   for (const [key, citation] of found) {
     const prior = seen.get(key)
-    if (prior) prior.outgoing = { comment: citation.comment }
+    if (prior) prior.outgoing = outgoing(citation.comment)
     else missing.push(citation)
   }
   if (missing.length && !result.limited) {
@@ -216,7 +222,7 @@ async function load(session: GitHubSession, target: Target): Promise<RelatedOutp
         denied.push({ repo: ref.repo, number: ref.number })
         continue
       }
-      add(entry, { outgoing: { comment: ref.comment } })
+      add(entry, { outgoing: outgoing(ref.comment) })
     }
     // A later repository denial also invalidates its earlier direct links
     // and successful siblings, independent of the order of aliases.

@@ -301,6 +301,7 @@
     "noCurrent": "此范围内没有已确认生效的决策"
   },
   "recordInbox": {
+    "unavailable": "这条通知暂时无法查看。",
     "previous": "查看上一条通知",
     "latestNotice": "查看最新通知",
     "read": "已读",
@@ -492,7 +493,7 @@
     "cannotAuthorize": "当前连接不支持自动处理。",
     "authorize": "预览授权",
     "revoke": "撤销授权",
-    "grantNotice": "当前已匹配的 {{value}} 条仅供手动处理。是否允许这条规则在 Kiroku 位于前台时，将新增匹配项在 GitHub 标为已处理？其他客户端也会受到影响。GitHub 无法撤销，处理期间仍可能出现新动态。",
+    "grantNotice": "授予此权限后，当前有 {{value}} 条通知符合自动处理的全部规则。已有动态仍由你手动处理。是否允许这条规则在 Kiroku 位于前台时，将新增匹配项在 GitHub 标为已处理？其他客户端也会受到影响。GitHub 无法撤销，处理期间仍可能出现新动态。",
     "confirmGrant": "允许这条规则处理新动态",
     "pause": "暂停自动处理",
     "resume": "恢复自动处理",
@@ -559,6 +560,7 @@
     "addresses": "关联 Issue",
     "incoming": "提及当前条目",
     "outgoing": "当前条目提及",
+    "refreshSource": "当前条目提及。请刷新会话查看引用位置。",
     "citations": "提及（{{total}}）",
     "source": "查看引用位置",
     "records": "关联记录（{{total}}）",

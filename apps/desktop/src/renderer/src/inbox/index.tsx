@@ -16,7 +16,7 @@ import {
 import { perform, plan, type Plan, type Report } from './actions'
 import { Bulk, Prompt, Result } from './Controls'
 import { Details, type Opened } from './Details'
-import { Navigation, ScopeSelector } from './Navigation'
+import { Navigation, ScopeSelector, useScopeLabels } from './Navigation'
 import { layout } from './review'
 import { Explanation, Rules, RuleStatus } from './Rules'
 import {
@@ -81,6 +81,7 @@ function Queue({
   hasDraft,
 }: InboxProps) {
   const { t, i18n } = useTranslation()
+  const scopeLabels = useScopeLabels()
   const [tick, setNow] = useState(Date.now)
   const [filter, setFilter] = useState<Filter>(() => ({
     source: !account
@@ -110,6 +111,8 @@ function Queue({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const { feed, load, send, problem, loading, pending } = client
+  // A wake must not reopen a previously visible conversation on its own.
+  if (client.asleep && opened) setOpened(undefined)
   const all = entries(feed, records)
   const currentKeys = new Set(all.map(entryKey))
   const picked = currentPicks(previousPicks, currentKeys)
@@ -546,7 +549,7 @@ function Queue({
   function open(row: Row, entry: Entry) {
     select(row)
     if (entry.source === 'records') {
-      records?.open(entry.item.id)
+      if (!entry.item.unavailable) records?.open(entry.item.id)
       return
     }
     const ticket = navigation.current
@@ -661,6 +664,7 @@ function Queue({
       : (section.rows[0].repo ?? t('triage.noRepo'))
   }
 
+  const selectedGroup = scope !== undefined && sections.find((section) => section.key === scope)
   const status =
     problem === 'denied'
       ? t('triage.denied')
@@ -785,7 +789,15 @@ function Queue({
             task={prompt}
             run={(task) => void run(task)}
             cancel={() => setPrompt(undefined)}
-            scope={[t(`triage.${filter.source}`), filter.query, scope].filter(Boolean).join(' · ')}
+            scope={[
+              t(`triage.${filter.source}`),
+              filter.view === 'all' ? t('triage.allItems') : t(`triage.${filter.view}`),
+              filter.source !== 'records' && scopeLabels[filter.scope],
+              filter.query,
+              selectedGroup && heading(selectedGroup),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           />
         ) : (
           !busy &&

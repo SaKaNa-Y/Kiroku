@@ -9,7 +9,7 @@ import {
   type InboxInput,
   type RuleSettings,
 } from '../../shared/inbox'
-import { GitHubFailure, type GitHubSession } from '../github-session'
+import { githubSession, GitHubFailure, type GitHubSession } from '../github-session'
 import { denyInbox, inboxSignOut, runInbox } from './index'
 
 const version = 'b39b5ab1-b5fc-48da-acff-95de87b971ac'
@@ -42,9 +42,11 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'kiroku-inbox-'))
   onTestFinished(() => rm(directory, { recursive: true, force: true }))
   const server = { active: [thread()], done: [] as ReturnType<typeof thread>[] }
-  const get = vi.fn(async (path: string): Promise<unknown> =>
-    path.includes('is_done=true') ? server.done : server.active,
-  )
+  const get = vi.fn(async (path: string): Promise<unknown> => {
+    if (path.startsWith('/notifications/threads/'))
+      return server.active.find((entry) => path === '/notifications/threads/' + entry.id)
+    return path.includes('is_done=true') ? server.done : server.active
+  })
   const write = vi.fn<GitHubSession['write']>().mockResolvedValue(null)
   const vault = new Map<string, string>()
   const storage = {
@@ -74,6 +76,7 @@ async function fixture() {
     lifetime: lifetime.signal,
     signal: new AbortController().signal,
     current: () => true,
+    foreground: () => true,
     storage,
     read: get,
     write,
@@ -114,7 +117,7 @@ it('limits the bridge to exact actions and confirmed unsubscribes', () => {
 })
 
 it('requires account read permission, issues no writes on load, and keeps the two write controls independent', async () => {
-  const { get, run, enable, write } = await fixture()
+  const { get, run, enable, write, server } = await fixture()
   expect((await run(first)).outcome).toBe('denied')
   expect((await run(manual)).outcome).toBe('denied')
   expect(get).not.toHaveBeenCalled()
@@ -136,6 +139,7 @@ it('requires account read permission, issues no writes on load, and keeps the tw
   await run(automatic)
   expect((await run(done)).outcome).toBe('denied')
   expect((await run(display)).snapshot?.threads[0].unread).toBe(false)
+  server.active[0].unread = false
   await run(display)
   expect(write.mock.calls).toEqual([
     ['PATCH', '/notifications/threads/7501', undefined, expect.any(Function)],
@@ -190,6 +194,137 @@ it('preserves unknown subjects, paginates account-wide data, and keeps the last 
   const failed = await run(first)
   expect(failed.outcome).toBe('limited')
   expect(failed.snapshot).toMatchObject({ partial: true, lastComplete: more.lastComplete })
+})
+
+it.each([false, true])(
+  'retries a failed next page without losing coverage (Done %s)',
+  async (done) => {
+    const { run, server, enable, get } = await fixture()
+    const list = done ? 'done' : 'active'
+    const more = { kind: 'more', done } as const
+    server[list] = Array.from({ length: 50 }, (_, i) => thread(String(i + 1)))
+    await enable()
+    get.mockRejectedValueOnce(new GitHubFailure(503))
+    const failed = await run(more)
+    expect(failed.outcome).toBe('failed')
+    expect(failed.snapshot?.more[list]).toBe(true)
+    server[list] = [thread('51')]
+    const retried = await run(more)
+    expect(retried.snapshot?.more[list]).toBe(false)
+    expect(retried.snapshot?.threads.filter((item) => item.done === done)).toHaveLength(51)
+    expect(retried.snapshot?.donePartial).toBe(false)
+    expect(retried.snapshot?.partial).toBe(false)
+    if (!done) expect(retried.snapshot?.lastComplete?.count).toBe(51)
+  },
+)
+
+it('retains incomplete coverage for a malformed earlier page after a successful retry', async () => {
+  const { run, server, enable, get } = await fixture()
+  server.active = Array.from({ length: 50 }, (_, i) => thread(String(i)))
+  await enable()
+  const more = { kind: 'more', done: false } as const
+  get.mockRejectedValueOnce(new GitHubFailure(503))
+  await run(more)
+  server.active = [thread('51')]
+  const retried = await run(more)
+  expect(retried.snapshot?.partial).toBe(true)
+  expect(retried.snapshot?.lastComplete).toBeUndefined()
+})
+
+it('lets the reader clear a denied reminder without exposing the conversation or contacting GitHub', async () => {
+  const { run, enable, lifetime, get, write, server } = await fixture()
+  await enable()
+  const until = Date.now() + 60_000
+  await run({ kind: 'snooze', ...key, until })
+  denyInbox(lifetime.signal, { repo: 'example/calendar', number: 58 })
+  server.active = []
+  const denied = (await run(first)).snapshot!
+  expect(denied.threads).toEqual([])
+  expect(denied.unavailableReminders).toEqual([{ id: key.id, remindAt: until }])
+  expect(JSON.stringify(denied)).not.toContain('example/calendar')
+  expect(JSON.stringify(denied)).not.toContain('Clock drift')
+  get.mockClear()
+  const clear = { kind: 'clearUnavailable', id: key.id, until } as const
+  expect((await run({ ...clear, until: until - 1 })).outcome).toBe('stale')
+  expect((await run(clear)).snapshot?.unavailableReminders).toEqual([])
+  expect(get).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps the reminder clearable when only the saved destination recovers', async () => {
+  const { run, enable, lifetime, get, write, server } = await fixture()
+  await enable()
+  const until = Date.now() + 60_000
+  await run({ ...done, action: 'save' })
+  await run({ kind: 'snooze', ...key, until })
+  denyInbox(lifetime.signal, { repo: 'example/calendar', number: 58 })
+  server.active = []
+  await run(first)
+  get.mockResolvedValueOnce({
+    html_url: 'https://github.com/example/calendar/pull/58',
+    number: 58,
+    title: 'Recovered',
+    updated_at: updatedAt,
+  })
+  const saved = (await run({ kind: 'bookmarks', id: key.id })).snapshot!
+  expect(saved.threads).toMatchObject([{ saved: true, detached: true, title: 'Recovered' }])
+  expect(saved.unavailableReminders).toEqual([{ id: key.id, remindAt: until }])
+  get.mockClear()
+  const clear = await run({ kind: 'clearUnavailable', id: key.id, until })
+  expect(clear.snapshot?.unavailableReminders).toEqual([])
+  expect(clear.snapshot?.threads[0].saved).toBe(true)
+  expect(get).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('restores an unbookmarked reminder only after a fresh destination check outlives any denial', async () => {
+  const { run, enable, get, lifetime, write, server } = await fixture()
+  await enable()
+  const until = Date.now() + 60_000
+  await run({ kind: 'snooze', ...key, until })
+  const deny = () => denyInbox(lifetime.signal, { repo: 'example/calendar', number: 58 })
+  deny()
+  const verified = {
+    html_url: 'https://github.com/example/calendar/pull/58',
+    number: 58,
+    title: 'Verified title',
+    updated_at: updatedAt,
+  }
+  let revoked = true
+  get.mockImplementation(async (path) => {
+    if (path === '/repos/example/calendar/pulls/58') {
+      if (revoked) deny()
+      return verified
+    }
+    return path.includes('is_done=true') ? server.done : server.active
+  })
+  const blocked = (await run(first)).snapshot!
+  expect(blocked.threads).toEqual([])
+  expect(blocked.unavailableReminders).toEqual([{ id: key.id, remindAt: until }])
+  expect(JSON.stringify(blocked)).not.toContain(verified.title)
+  revoked = false
+  const restored = (await run(first)).snapshot!
+  expect(restored.threads).toMatchObject([
+    { id: key.id, saved: false, unread: true, title: verified.title, remindAt: until },
+  ])
+  expect(restored.unavailableReminders).toEqual([])
+  expect(restored.partial).toBe(false)
+
+  // A second denial removes the exception. Hold back the Done page until
+  // the exact destination can be verified again.
+  deny()
+  server.done = server.active
+  server.active = []
+  revoked = true
+  expect((await run(first)).snapshot?.unavailableReminders).toHaveLength(1)
+  revoked = false
+  const handled = (await run(first)).snapshot!
+  expect(handled.threads).toMatchObject([{ id: key.id, done: true }])
+  expect(handled.unavailableReminders).toEqual([])
+  server.active = [{ ...thread(), updated_at: '2026-02-04T11:20:00Z' }]
+  server.done = []
+  expect((await run(first)).snapshot?.threads[0].remindAt).toBeUndefined()
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('keeps an unread reminder through later activity and absence, then clears only that thread on positive Done', async () => {
@@ -571,6 +706,53 @@ it('checks the exact displayed comment and rejects a stale display event within 
   expect(write).not.toHaveBeenCalled()
 })
 
+it('skips a new mention that arrives while the first batch write is in progress', async () => {
+  const { run, enable, server, write } = await fixture()
+  server.active.push(thread('7502'))
+  const targets = (await enable()).snapshot!.threads.map(({ activity, id, updatedAt }) => ({
+    id,
+    updatedAt,
+    activity,
+  }))
+  await run(manual)
+  const { ticket } = await run({ kind: 'batch', action: 'done', targets, confirmed: true })
+  expect(ticket).toBeTruthy()
+  write.mockImplementationOnce(async () => {
+    server.active[1].reason = 'mention'
+    server.active[1].updated_at = '2026-02-03T11:25:00Z'
+    return null
+  })
+  expect((await run({ ...done, ticket })).outcome).toBe('ok')
+  const skipped = await run({ ...done, ...targets[1], ticket })
+  expect(skipped.outcome).toBe('stale')
+  expect(skipped.snapshot?.threads.find((t) => t.id === '7502')).toMatchObject({
+    reason: 'mention',
+    unread: true,
+    done: false,
+  })
+  expect(write.mock.calls.map(([, path]) => path)).toEqual(['/notifications/threads/7501'])
+})
+
+it('requires a fresh matching thread for manual read, Done and unsubscribe', async () => {
+  const { run, enable, get, write, server } = await fixture()
+  await enable()
+  await run(manual)
+  get.mockRejectedValueOnce(new GitHubFailure(503))
+  expect((await run(done)).outcome).toBe('stale')
+  get.mockResolvedValueOnce({ ...thread(), id: '7502' })
+  expect((await run({ ...done, action: 'read' })).outcome).toBe('stale')
+  const unsubscribe = { kind: 'unsubscribe', ...key, confirmed: true } as const
+  server.active[0].subject.latest_comment_url =
+    'https://api.github.com/repos/example/calendar/issues/comments/91'
+  expect((await run(unsubscribe)).outcome).toBe('stale')
+  expect(write).not.toHaveBeenCalled()
+  expect((await run(unsubscribe)).outcome).toBe('ok')
+  expect(write.mock.calls[0].slice(0, 2)).toEqual([
+    'DELETE',
+    '/notifications/threads/7501/subscription',
+  ])
+})
+
 it('limits a confirmed batch to each requested activity and verb once while in the foreground', async () => {
   const { run, enable, server, session, write } = await fixture()
   server.active.push(thread('7502'), thread('7503'))
@@ -660,12 +842,13 @@ async function ruleFixture() {
   session.read = inspect
   await f.enable()
   await run({ kind: 'rules', settings: recommended })
-  async function grant() {
-    const reply = await run(preview)
-    expect(reply.preview?.id).toBe('cancelled')
+  async function grant(id = 'cancelled', expectedCount?: number) {
+    const reply = await run({ ...preview, id })
+    expect(reply.preview?.id).toBe(id)
+    if (expectedCount !== undefined) expect(reply.preview?.count).toBe(expectedCount)
     const approve = {
       kind: 'authorize',
-      id: 'cancelled',
+      id,
       preview: reply.preview!.token,
       confirmed: true,
     } as const
@@ -679,6 +862,129 @@ async function ruleFixture() {
   }
   return { ...f, grant, inspect, draft, foreground, build, ci, advance, time }
 }
+
+it('previews the grant that unlocks a shared match and requires activity after both grants', async () => {
+  const { run, grant, advance, write, build } = await ruleFixture()
+  const second = '03346f9a-306d-43b8-9050-06592a7d9dad'
+  const rule = { enabled: true, effect: 'fold', category: 'cancelled' } as const
+  const custom = [
+    { ...rule, id: version, repo: 'example/calendar' },
+    { ...rule, id: second, workflow: build.workflow_id },
+  ]
+  await run({ kind: 'rules', settings: { ...recommended, custom } })
+  await run({ kind: 'inspect' })
+  await grant(version, 0)
+  // The server already has a new cancellation before the last required grant.
+  advance()
+  await grant(second, 1)
+  await run(poll)
+  expect(write).not.toHaveBeenCalled()
+  advance()
+  const result = await run(poll)
+  expect(result.snapshot?.threads[0].ruleAction).toEqual({
+    id: version,
+    matches: ['cancelled', version, second],
+    outcome: 'ok',
+  })
+  expect(write).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a notification visible after a failed final read and never retries that activity', async () => {
+  const { run, grant, advance, inspect, build, write, time } = await ruleFixture()
+  await grant()
+  advance()
+  inspect.mockResolvedValueOnce(build).mockRejectedValueOnce(new GitHubFailure(503, true))
+  const item = (await run(poll)).snapshot!.threads[0]
+  expect(classify(item, recommended, Date.now()).blocked).toBe('uncertain')
+  time.mockReturnValue(Date.now() + 120_000)
+  await run(poll)
+  expect(write).not.toHaveBeenCalled()
+  expect(inspect).toHaveBeenCalledTimes(2)
+})
+
+it.each(['unchanged page', '304', 'pause', 'changed activity', 'failed first write'])(
+  'rechecks only untouched activity beyond the first four candidates after %s',
+  async (next) => {
+    const { run, grant, advance, inspect, write, build, session, server, ci, time } =
+      await ruleFixture()
+    await grant()
+    advance()
+    for (const id of ['7502', '7503', '7504', '7505']) server.active.push({ ...ci, id })
+    inspect.mockImplementation(async (path) =>
+      path.startsWith('/notifications/threads/')
+        ? server.active.find(({ id }) => path.endsWith('/' + id))
+        : build,
+    )
+    session.poll = async (path, etag) =>
+      next === '304' && etag
+        ? { unchanged: true }
+        : { data: path.includes('is_done=true') ? server.done : server.active, etag: 'current' }
+    if (next === 'failed first write') write.mockRejectedValueOnce(new GitHubFailure(0, true))
+    await run(poll)
+    expect(write).toHaveBeenCalledTimes(next === 'failed first write' ? 1 : 4)
+    if (next === 'unchanged page') await run(manual)
+    if (next === 'pause') {
+      await run({ kind: 'pause', paused: true })
+      await run({ kind: 'pause', paused: false })
+    }
+    if (next === 'changed activity') server.active[4].subject = { ...ci.subject, title: 'Updated' }
+    time.mockReturnValue(Date.now() + 120_000)
+    await run(poll)
+    if (next === 'pause' || next === 'changed activity') {
+      expect(write).toHaveBeenCalledTimes(4)
+    } else {
+      expect(write.mock.calls.map(([, path]) => path)).toEqual(
+        server.active.map(({ id }) => '/notifications/threads/' + id),
+      )
+    }
+  },
+)
+
+it('stops automatic inspection between metadata reads and between candidates on focus loss', async () => {
+  const { run, advance, inspect, foreground, build, ci, server } = await ruleFixture()
+  await run({ kind: 'rules', settings: { ...recommended, preset: 'maintainer' } })
+  advance()
+  server.active.push({ ...ci, id: '7502' })
+  inspect.mockImplementationOnce(async () => {
+    foreground.mockReturnValue(false)
+    return { ...build, head_branch: 'main' }
+  })
+  const item = (await run(poll)).snapshot!.threads[0]
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(inspect.mock.calls[0][1]?.()).toBe(false)
+  expect(item.signals?.uncertain).toBe(true)
+})
+
+it.each(['REST', 'GraphQL'])(
+  'checks focus at dispatch of a %s rule read after credential verification',
+  async (transport) => {
+    const { run, advance, session, foreground, server, ci } = await ruleFixture()
+    advance()
+    if (transport === 'GraphQL') server.active = [{ ...thread(), updated_at: ci.updated_at }]
+    const denied = vi.fn()
+    const dispatched = vi.fn()
+    const client = githubSession({
+      ...session,
+      blocked: () => false,
+      limit: vi.fn(),
+      retireRejected: vi.fn(),
+      async exchange(request) {
+        foreground.mockReturnValue(false)
+        request.dispatch()
+        dispatched()
+        return new Response()
+      },
+    })
+    session.denied = denied
+    session.read = client.read
+    session.graphql = client.graphql
+    const item = (await run(poll)).snapshot!.threads[0]
+    expect(foreground()).toBe(false)
+    expect(dispatched).not.toHaveBeenCalled()
+    expect(denied).not.toHaveBeenCalled()
+    expect(item.signals?.uncertain).toBe(true)
+  },
+)
 
 it('requires an exact run and preview token independently of manual permission, then handles only later foreground activity', async () => {
   const { run, write, grant, advance, ci } = await ruleFixture()
@@ -811,7 +1117,8 @@ it('never sends automatic Done for ambiguous identity, a failure, a draft, a rem
   await run(poll)
   advance()
   draft.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-  await run(poll)
+  const protectedItem = (await run(poll)).snapshot!.threads[0]
+  expect(classify(protectedItem, recommended, Date.now()).blocked).toBe('draft')
   advance()
   draft.mockResolvedValue(false)
   foreground.mockReturnValue(false)
@@ -846,7 +1153,7 @@ it('a late human request or pause while checking a run cancels unsent work and r
     .mockResolvedValueOnce({ ...server.active[0], reason: 'mention' })
   await run(poll)
   expect(session.poll).toHaveBeenCalledTimes(4)
-  expect(inspect).toHaveBeenLastCalledWith('/notifications/threads/7501')
+  expect(inspect).toHaveBeenLastCalledWith('/notifications/threads/7501', expect.any(Function))
   let start!: () => void, finish!: () => void
   const started = new Promise<void>((resolve) => {
     start = resolve

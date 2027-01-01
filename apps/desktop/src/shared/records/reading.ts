@@ -34,22 +34,44 @@ function reviewHeld(entry: Attempt['dispositions'][number]) {
   return entry.stage === 'review' && entry.action === 'hold'
 }
 
-export function hasReviewHold(record: RecordFacts) {
+// Use the same active decisions and build for Home and the Inbox. A tool
+// failure can stop review even when it does not cover a verification case.
+export function* reviewResults(record: RecordFacts) {
   const cases = agreedCases(record)
   const { current: target, identify } = targets(record)
   const current = new Set(
     record.decisions.filter((decision) => decision.effective).map((decision) => decision.id),
   )
-  return record.checks.some((check) => {
+  for (const check of record.checks) {
     const decision = check.group?.decisionId
-    if (!check.group?.phase || (decision && !current.has(decision))) return false
-    if (target && identify(check)?.id !== target.id) return false
-    return check.results.some(
-      (result) =>
-        (result.tool || result.resolvedCases.some((at) => cases.has(at.start))) &&
-        dispositions(result).some(reviewHeld),
-    )
-  })
+    const phase = check.group?.phase
+    if (!phase || (decision && !current.has(decision))) continue
+    const build = identify(check)?.id
+    if (target && build !== target.id) continue
+    for (const result of check.results) {
+      if (result.status !== 'failed' && result.status !== 'blocked') continue
+      const review = dispositions(result).find((d) => d.stage === 'review')
+      const key = [decision, build, phase, result.conditions, result.id ?? check.links[0]?.url]
+      if (result.tool)
+        yield {
+          key: ['tool', result.tool, ...key],
+          line: check.at.line,
+          result,
+          review,
+          text: result.tool,
+        }
+      for (const at of result.resolvedCases) {
+        const row = cases.get(at.start)
+        if (row)
+          yield { key: ['case', row.id, ...key], line: row.line, result, review, text: row.text }
+      }
+    }
+  }
+}
+
+export function hasReviewHold(record: RecordFacts) {
+  for (const { review } of reviewResults(record)) if (review?.action === 'hold') return true
+  return false
 }
 
 function revision(target: Citation): Build | undefined {

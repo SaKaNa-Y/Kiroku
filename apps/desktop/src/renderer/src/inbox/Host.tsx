@@ -65,14 +65,7 @@ export function InboxScope({
       window.removeEventListener('focus', check)
     }
   }, [])
-  const scope = JSON.stringify([
-    collection?.viewId,
-    mode,
-    owner?.version,
-    revision,
-    asleep,
-    offline,
-  ])
+  const scope = JSON.stringify([collection?.viewId, mode, owner?.version, revision, offline])
   const [previous, setPrevious] = useState(scope)
   if (previous !== scope) {
     setPrevious(scope)
@@ -134,7 +127,9 @@ export function InboxScope({
               </Dialog.Title>
               {offline && owner && <small>{t('gh.offline')}</small>}
             </header>
-            {mode && !asleep && (
+            {/* Keep the local queue and focus across sleep. useFeed retires the
+                GitHub snapshot until the current account can be checked again. */}
+            {mode && (!asleep || !!records) && (
               <Inbox
                 key={JSON.stringify([owner?.version, revision, offline])}
                 account={offline ? undefined : owner}
@@ -144,7 +139,7 @@ export function InboxScope({
                 initialView={mode === 'inbox' ? undefined : mode}
                 initialSource={mode === 'rules' ? 'github' : undefined}
                 renderReader={
-                  owner && !offline
+                  owner && !offline && !asleep
                     ? (item, displayed, unavailable) => (
                         <Conversation
                           account={owner}

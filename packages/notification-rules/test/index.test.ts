@@ -39,14 +39,18 @@ test('the two presets differ and none of their rules infer a missing outcome fro
     const old = { ...run, exactRun: undefined, conclusion: undefined, activity: 1 }
     assert.notEqual(check(category, old), 'match')
   }
-  assert.equal(check('approval', { ...run, reason: 'approval_requested' }), 'insufficient')
-  assert.equal(
-    check('approval', { ...run, reason: 'approval_requested', approvalResolved: true }),
-    'match',
-  )
   assert.equal(check('release', { ...pull, type: 'Release', olderRelease: true }), 'match')
   assert.equal(check('push', { ...pull, pushWithoutComment: true }), 'match')
   assert.equal(check('report', { ...pull, bot: true }), 'insufficient')
+})
+
+test('a resolved approval must belong to the exact run', () => {
+  const request = { ...run, reason: 'approval_requested' }
+  const resolved = { ...request, approvalResolved: true }
+  assert.equal(check('approval', request), 'insufficient')
+  assert.equal(check('approval', resolved), 'match')
+  assert.equal(check('approval', { ...resolved, exactRun: undefined }), 'insufficient')
+  assert.equal(check('approval', { ...resolved, exactRun: false }), 'none')
 })
 
 test('requires the verified routine report sender and type, independent of PR authorship', () => {
@@ -65,6 +69,8 @@ test('requires the verified routine report sender and type, independent of PR au
   assert.equal(check('report', { ...report, reportType: 'new-issue' }), 'none')
   assert.equal(check('report', { ...report, routineReport: false }), 'none')
   assert.equal(check('report', report), 'match')
+  assert.equal(check('report', run), 'none')
+  assert.equal(check('report', { ...report, type: 'Issue' }), 'none')
   const { evidence } = evaluate({ id: 'report', category: 'report' }, report, now)
   assert.ok(
     evidence.some((entry) => entry.field === 'reportSender' && entry.value === report.reportSender),
@@ -92,6 +98,14 @@ test('only read, resolved conversations without later activity qualify', () => {
   assert.equal(check('closed', { ...pull, unread: true }), 'none')
   assert.equal(check('closed', { ...pull, activityAfterClose: true }), 'none')
   assert.equal(check('closed', { ...pull, activityAfterClose: undefined }), 'insufficient')
+})
+
+test('a custom closed rule requires both the notification type and the reason', () => {
+  const rule: Rule = { id: 'issues', category: 'closed', type: 'Issue', reason: 'subscribed' }
+  const issue = { ...pull, type: 'Issue' }
+  assert.equal(evaluate(rule, issue, now).result, 'match')
+  assert.equal(evaluate(rule, { ...issue, reason: 'comment' }, now).result, 'none')
+  assert.equal(evaluate(rule, pull, now).result, 'none')
 })
 
 test('bot authorship alone never implies a routine update', () => {

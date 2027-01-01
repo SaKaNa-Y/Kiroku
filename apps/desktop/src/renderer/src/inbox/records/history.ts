@@ -1,6 +1,6 @@
 import * as z from 'zod/mini'
 import { reminderTime } from '../../../../shared/inbox'
-import type { LocalAction } from '../model'
+import type { LocalAction, RecordNotice } from '../model'
 import type { Destination } from './facts'
 
 const instant = z.int().check(z.minimum(0), z.maximum(8640000000000000))
@@ -37,6 +37,27 @@ export function resolve(targets: Map<string, Destination>, notice: Notice) {
   if (notice.requiresSync && !fact?.observed) return
   if (notice.link && (!fact?.state || fact.link?.url !== notice.link)) return
   return { target, fact }
+}
+
+// A reader can clear their own reminder while the destination is unavailable.
+// Never reuse the private title, PR identifier, grouping or saved link.
+export function unavailableReminder(
+  notice: Notice,
+  title: string,
+  description: string,
+): RecordNotice | undefined {
+  if (!notice.remindAt || notice.detached || notice.expires) return
+  return {
+    id: notice.id,
+    title,
+    description,
+    unavailable: true,
+    updatedAt: new Date(notice.at).toISOString(),
+    unread: notice.unread,
+    done: false,
+    remindAt: notice.remindAt,
+    morning: notice.morning,
+  }
 }
 
 // Link only retained, currently accessible observations of this exact

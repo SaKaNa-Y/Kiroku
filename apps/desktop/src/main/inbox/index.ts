@@ -56,7 +56,19 @@ class Inbox {
     targets: Map<string, string>
   }
   private deniedAt = 0
+  private deniedOffset = 0
   private restored = new Set<string>()
+  private missingActive = new Set<string>()
+
+  private discard(id: string) {
+    const item = this.items.get(id)
+    // Retain only proof that this credential saw the active thread, so
+    // the reader can clear a local reminder without its private title.
+    if (item && !item.done && !item.detached) this.missingActive.add(id)
+    this.items.delete(id)
+    this.unavailable.add(id)
+    this.lastComplete = undefined
+  }
 
   deny(scope: WorkScope) {
     this.batch = undefined
@@ -77,11 +89,7 @@ class Inbox {
         : (existing ?? new Set()).add(scope.number),
     )
     this.rules.interrupt()
-    for (const item of this.items.values()) {
-      if (!this.hidden(item)) continue
-      this.items.delete(item.id)
-      this.unavailable.add(item.id)
-    }
+    for (const item of this.items.values()) if (this.hidden(item)) this.discard(item.id)
     this.lastComplete = undefined
   }
 
@@ -342,8 +350,13 @@ class Inbox {
         const key = done ? 'done' : 'active'
         try {
           const before = this.deniedAt
+          const revision = this.revision
           const result = await page(session, this[key], done, more, automatic)
-          if (!current(session) || !result) return 'stale'
+          if (!current(session) || !result || revision !== this.revision) return 'stale'
+          if (!automatic && before === this.deniedAt && this.denied.size) {
+            await this.recheckDenied(session, result.items, before, revision)
+            if (!current(session) || revision !== this.revision) return 'stale'
+          }
           this[key] = result.next
           for (const incoming of result.items) {
             if (this.hidden(incoming)) {
@@ -364,7 +377,9 @@ class Inbox {
           outcome = failure(error)
           const next = Math.max(this.active.pollAt ?? 0, this.done.pollAt ?? 0, Date.now() + 60_000)
           if (outcome === 'denied') this.reset()
-          this[key].partial = true
+          // A failed extension retains its next page. Leave partial for gaps
+          // in previously received data so a successful retry can finish.
+          if (!more) this[key].partial = true
           this[key].pollAt = next
           break
         }
@@ -378,7 +393,8 @@ class Inbox {
         !this.active.partial &&
         !this.done.partial
       ) {
-        const active = fresh.filter(
+        const deferred = automatic ? this.rules.takeDeferred(this.items) : []
+        const active = [...deferred, ...fresh].filter(
           (item) =>
             this.items.get(item.id) === item &&
             this.active.ids.has(item.id) &&
@@ -391,7 +407,7 @@ class Inbox {
             active,
             local,
             ticket,
-            (id) => this.latest(session, id),
+            (id, allowed) => this.latest(session, id, allowed),
             (item, allowed) => this.send(session, item, 'done', allowed),
           )
         await this.rules.inspect(
@@ -399,6 +415,7 @@ class Inbox {
           active.filter((item) => !item.signals),
           local,
           ticket,
+          automatic,
         )
       }
       return outcome
@@ -422,7 +439,35 @@ class Inbox {
   // been seen again. A failed visit can hide its title without clearing it.
   private unavailableReminder(id: string) {
     const item = this.items.get(id)
-    return this.unavailable.has(id) && !!item && !item.done && !item.detached && !this.hidden(item)
+    // A recovered bookmark proves access to the PR, not the thread's state.
+    if (!item || item.detached) return this.missingActive.has(id)
+    return this.unavailable.has(id) && !item.done && !this.hidden(item)
+  }
+
+  // A fresh list establishes the thread state, but cannot by itself undo
+  // a denial on its destination. Bound checks per page on manual refresh.
+  private async recheckDenied(
+    session: GitHubSession,
+    items: InboxThread[],
+    before: number,
+    revision: number,
+  ) {
+    const allowed = () => current(session) && this.deniedAt === before && this.revision === revision
+    const pending = items.filter((item) => item.target && this.hidden(item))
+    const start = pending.length > 10 && this.deniedOffset < pending.length ? this.deniedOffset : 0
+    if (pending.length > 10) this.deniedOffset = start + 10
+    for (const item of pending.slice(start, start + 10)) {
+      if (!allowed()) return
+      try {
+        const link = await restoreBookmark(session, item, allowed)
+        if (!allowed()) return
+        if (!link?.number || link.target !== item.target) continue
+        this.restored.add(link.repo.toLowerCase() + '#' + link.number)
+        item.title = link.title
+      } catch (error) {
+        if (error instanceof GitHubFailure && [401, 429].includes(error.status)) throw error
+      }
+    }
   }
 
   private canRetry(bookmark: Local['bookmarks'][number]) {
@@ -485,6 +530,7 @@ class Inbox {
     this.rules = new RuleAccess()
     this.history = new EarlierComments()
     this.unavailable.clear()
+    this.missingActive.clear()
     this.cleanupPending = false
     this.items.clear()
     this.active = emptyPage()
@@ -518,17 +564,17 @@ class Inbox {
     }
     if (old && sameActivity(incoming, old)) incoming.signals = old.signals
     if (old?.unknown === 'unsubscribe') incoming.unknown = 'unsubscribe'
+    this.missingActive.delete(incoming.id)
     this.items.set(incoming.id, incoming)
   }
 
-  private async latest(session: GitHubSession, id: string) {
+  private async latest(session: GitHubSession, id: string, permitted?: () => boolean) {
     try {
-      return await session.read('/notifications/threads/' + id)
+      return await session.read('/notifications/threads/' + id, permitted)
     } catch (error) {
+      if (permitted?.() === false && error instanceof GitHubFailure && !error.dispatched) return
       if (error instanceof GitHubFailure && [401, 403, 404].includes(error.status)) {
-        this.unavailable.add(id)
-        this.lastComplete = undefined
-        this.items.delete(id)
+        this.discard(id)
       }
       return undefined
     }
@@ -603,44 +649,38 @@ class Inbox {
     }
     if (revision !== this.revision) return 'stale'
     if (displayed && (!local.permissions.automatic || !item.unread)) return 'ok'
-    if (!current(session) || !this.active.ids.has(id)) return 'stale'
-    // Dismissing a local reminder needs only a successful display. A remote
-    // read additionally needs fresh evidence for the exact displayed activity.
-    if (displayed && session.poll) {
-      if (!session.foreground?.()) return 'stale'
-      const latest = await this.latest(session, id)
-      if (
-        !current(session) ||
-        revision !== this.revision ||
-        this.hidden(item) ||
-        !latest ||
-        typeof latest !== 'object'
-      )
-        return 'stale'
-      const fresh = parseThread(latest, 'is_done' in latest && latest.is_done === true)
-      if (!fresh || fresh.id !== id || this.hidden(fresh)) return 'stale'
-      if (!sameActivity(item, fresh) || ('is_done' in latest && latest.is_done !== false)) {
-        this.accept(fresh)
-        return 'stale'
-      }
-      if (!session.foreground()) return 'stale'
-    }
     if (!displayed && !local.permissions.manual) return 'denied'
     if (item.unknown) return 'unknown'
-    if (displayed || action === 'read') {
-      if (!item.unread) return 'ok'
-      return this.send(session, item, 'read', displayed ? session.foreground : undefined)
-    }
+    const write = displayed ? 'read' : action
+    if (write !== 'read' && write !== 'done' && write !== 'unsubscribe') return 'stale'
+    if (write === 'read' && !item.unread) return 'ok'
     if (
-      action === 'unsubscribe' &&
-      request.kind === 'unsubscribe' &&
-      request.confirmed &&
-      !item.unsubscribed
+      write === 'unsubscribe' &&
+      (request.kind !== 'unsubscribe' || !request.confirmed || item.unsubscribed)
     )
-      return this.send(session, item, action)
-    if (action !== 'done') return 'stale'
-    const outcome = await this.send(session, item, action)
-    if (outcome === 'ok' && reminder) await this.cleanReminders(session, local)
+      return 'stale'
+
+    // A batch freezes the selection, but new activity can arrive between
+    // writes. Verify each thread immediately before its own request.
+    const permitted = () =>
+      current(session) &&
+      revision === this.revision &&
+      session.foreground?.() === true &&
+      this.items.get(id) === item &&
+      this.active.ids.has(id) &&
+      !this.unavailable.has(id) &&
+      !this.hidden(item)
+    if (!permitted()) return 'stale'
+    const latest = await this.latest(session, id, permitted)
+    if (!permitted() || !latest || typeof latest !== 'object') return 'stale'
+    const fresh = parseThread(latest, 'is_done' in latest && latest.is_done === true)
+    if (!fresh || fresh.id !== id || this.hidden(fresh)) return 'stale'
+    if (!sameActivity(item, fresh) || ('is_done' in latest && latest.is_done !== false)) {
+      this.accept(fresh)
+      return 'stale'
+    }
+    const outcome = await this.send(session, item, write, permitted)
+    if (write === 'done' && outcome === 'ok' && reminder) await this.cleanReminders(session, local)
     return outcome
   }
 

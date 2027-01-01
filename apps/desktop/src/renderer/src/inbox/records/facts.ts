@@ -71,32 +71,26 @@ function attention({ record, facts }: Destination) {
       latest: answer ? 'decided' : undefined,
     })
   }
-  for (const { id, line, hold, conflictLines, holdLines, continued } of work.checks ?? []) {
-    if (!id) continue
-    // A case can outlive the build its result belonged to. The case label
-    // alone cannot acknowledge that result or clear its reminder.
-    const target = (evidence: number[]) => ({
-      line: evidence.length ? line : undefined,
-      text: texts.get(line),
-      evidence,
-    })
+  for (const { id, line, text, held, continued } of work.holds ?? []) {
+    const evidence = held.length ? held : continued
     facts.set('hold/' + id, {
-      ...target(hold ? holdLines : continued),
       kind: 'hold',
-      state: hold ? 'active' : 'inactive',
-      latest: !hold && continued.length ? 'continued' : undefined,
-    })
-    facts.set('conflict/' + id, {
-      ...target(conflictLines),
-      kind: 'conflict',
-      state: conflictLines.length ? 'active' : 'inactive',
+      line: evidence.length ? line : undefined,
+      text,
+      evidence,
+      state: held.length ? 'active' : 'inactive',
+      latest: !held.length && continued.length ? 'continued' : undefined,
     })
   }
-  // A tool-level hold can apply without any case. In that situation
-  // the overview remains available but cannot acknowledge a passage.
-  if (record.reviewHold && !work.checks?.some((c) => c.hold))
-    facts.set('hold/tool', { kind: 'hold', state: 'active' })
-  else facts.set('hold/tool', { kind: 'hold', state: 'inactive' })
+  for (const { id, line, lines } of work.checks ?? []) {
+    facts.set('conflict/' + id, {
+      kind: 'conflict',
+      line: lines.length ? line : undefined,
+      text: texts.get(line),
+      evidence: lines,
+      state: lines.length ? 'active' : 'inactive',
+    })
+  }
 }
 
 const location = (uuid: string, line: number) => uuid + '/' + line
@@ -149,7 +143,7 @@ export function collect(
       const key = location(uuid, line)
       const links = waits.get(key)?.filter((l) => l.recordRef === record.recordRef) ?? []
       const direct = links.length === 1 ? links[0] : undefined
-      const ready = now || due.has(key)
+      const ready = !work.stops?.length && (now || due.has(key))
       const step = 'step/' + id
       for (const link of links) {
         const state = states.get(key + '/' + link.url)
@@ -165,6 +159,7 @@ export function collect(
       const known = links.every((link) => states.has(key + '/' + link.url))
       target.facts.set(step, {
         kind: 'ready',
+        evidence: work.stops,
         requiresSync: !now && links.length > 0,
         observed: links.length > 0 && known,
         line,

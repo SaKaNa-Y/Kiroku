@@ -35,7 +35,9 @@ export function checkAccess(
     const code = String(type ?? fields(extensions).code)
     if (!['FORBIDDEN', 'NOT_FOUND', 'INSUFFICIENT_SCOPES', 'UNAUTHORIZED'].includes(code)) continue
     if (!Array.isArray(path) || !path.length) {
-      if (data.repository === null) throw new AccessDenied({ repo })
+      // A request rejected before execution has no data. Without a visible
+      // repository we cannot narrow the denial to a single item.
+      if (data.repository == null) throw new AccessDenied({ repo })
       if (code !== 'NOT_FOUND' || missing) denied = true
       continue
     }

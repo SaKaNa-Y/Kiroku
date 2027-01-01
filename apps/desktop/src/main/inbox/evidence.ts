@@ -96,16 +96,17 @@ async function inspect(
   session: GitHubSession,
   item: InboxThread,
   settings: RuleSettings,
+  allowed: () => boolean,
 ): Promise<Signals> {
   const at = Date.now()
   const invalid = { at, facts: {}, uncertain: true }
-  if (!session.hasDraft || !session.current()) return invalid
+  if (!session.hasDraft || !allowed()) return invalid
   const hasDraft = await session.hasDraft(item)
-  if (hasDraft !== false || !session.current()) return { ...invalid, hasDraft }
+  if (hasDraft !== false || !allowed()) return { ...invalid, hasDraft }
   const login = session.account.login.toLowerCase()
   if (item.target && item.number && item.kind === 'PullRequest') {
     const [owner, repo] = item.repo.split('/')
-    const raw = await session.graphql(query, { owner, repo, number: item.number })
+    const raw = await session.graphql(query, { owner, repo, number: item.number }, allowed)
     if (raw && typeof raw === 'object')
       checkAccess(
         raw as Record<string, unknown>,
@@ -130,7 +131,7 @@ async function inspect(
   }
   const base = '/repos/' + item.repo + '/'
   if (item.kind === 'Issue' && item.target && item.number) {
-    const data = issue.parse(await session.read(base + 'issues/' + item.number))
+    const data = issue.parse(await session.read(base + 'issues/' + item.number, allowed))
     if (data.html_url !== item.target) return invalid
     return {
       at,
@@ -148,16 +149,16 @@ async function inspect(
   const path = base + kind + '/' + id
   const url = 'https://api.github.com' + path
   if (kind === 'releases') {
-    const current = release.parse(await session.read(path))
-    if (current.id !== id || current.url !== url || !session.current()) return invalid
-    const latest = release.parse(await session.read(base + 'releases/latest'))
+    const current = release.parse(await session.read(path, allowed))
+    if (current.id !== id || current.url !== url || !allowed()) return invalid
+    const latest = release.parse(await session.read(base + 'releases/latest', allowed))
     const olderRelease =
       latest.url === 'https://api.github.com' + base + 'releases/' + latest.id &&
       current.id !== latest.id &&
       Date.parse(current.published_at) < Date.parse(latest.published_at)
     return { at, hasDraft, facts: { olderRelease } }
   }
-  const run = build.parse(await session.read(path))
+  const run = build.parse(await session.read(path, allowed))
   if (
     run.id !== id ||
     run.url !== url ||
@@ -178,7 +179,7 @@ async function inspect(
   if (
     run.workflow_id &&
     run.head_branch &&
-    session.current() &&
+    allowed() &&
     enabledRules(settings).some((rule) => rule.category === 'superseded')
   ) {
     const path =
@@ -187,7 +188,7 @@ async function inspect(
       run.workflow_id +
       '/runs?per_page=1&branch=' +
       encodeURIComponent(run.head_branch)
-    const result = await session.read(path)
+    const result = await session.read(path, allowed)
     const next = z
       .object({
         workflow_runs: z.array(
@@ -212,14 +213,18 @@ export async function inspectThread(
   session: GitHubSession,
   item: InboxThread,
   settings: RuleSettings,
+  allowed: () => boolean,
 ): Promise<Signals> {
   try {
-    return await inspect(session, item, settings)
+    const signals = await inspect(session, item, settings, allowed)
+    if (!allowed()) signals.uncertain = true
+    return signals
   } catch (error) {
     if (error instanceof AccessDenied) session.denied?.(error.scope)
     else if (
       item.number &&
       error instanceof GitHubFailure &&
+      (error.dispatched || allowed()) &&
       [401, 403, 404].includes(error.status)
     )
       session.denied?.({ repo: item.repo, number: item.number })

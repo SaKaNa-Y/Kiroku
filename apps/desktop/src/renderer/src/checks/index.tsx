@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { nextRead } from '../related/visits'
 import type { WorkItem } from '@kiroku/github-sync/work'
 import type { Account } from '../../../shared/accounts'
 import type {
@@ -63,6 +64,7 @@ function SourceLines({ source }: { source: Source }) {
 type Props = {
   item: WorkItem
   account: Account
+  onOpen: (ticket: number) => void
   evidenceVersion: number
   suspended: boolean
   observeHead(id: string, ticket: number): (head: ChecksOverview) => void
@@ -182,6 +184,7 @@ function ConnectedReader({
   item,
   account,
   renderRun,
+  onOpen,
   suspended,
   evidenceVersion,
   observeHead,
@@ -255,6 +258,7 @@ function ConnectedReader({
   const refresh = useCallback(async () => {
     if (busy.current) return
     busy.current = true
+    if (!started.current) onOpen(nextRead())
     started.current = target
     const observed = observeHead(id, evidenceVersion)
     setPending(true)
@@ -272,7 +276,7 @@ function ConnectedReader({
     }
     busy.current = false
     setPending(false)
-  }, [call, id, number, repo, evidenceVersion, observeHead, target])
+  }, [call, id, number, repo, evidenceVersion, observeHead, onOpen, target])
 
   useEffect(() => {
     const stop = window.kiroku.onGitHubSessionEnded((value) => {

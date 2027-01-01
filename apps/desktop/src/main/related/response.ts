@@ -39,7 +39,7 @@ export async function parent(session: GitHubSession, target: Target) {
   } catch (error) {
     current(session)
     if (error instanceof GitHubFailure && (error.status === 403 || error.status === 404))
-      throw new AccessDenied({ repo: target.repo, number: target.number })
+      throw new AccessDenied({ repo: target.repo })
     throw error
   }
   current(session)

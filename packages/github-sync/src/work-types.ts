@@ -51,11 +51,19 @@ export interface WorkComment {
   url?: string
   author: string | null
   body: string
+  sourceDigest?: string
   createdAt: string
 }
 
 export type WorkResult =
   | { kind: 'overview'; pages: WorkPage[]; partial: boolean }
-  | { kind: 'thread'; item: WorkItem; body: string; comments: WorkComment[]; partial: boolean }
+  | {
+      kind: 'thread'
+      item: WorkItem
+      body: string
+      sourceDigest?: string
+      comments: WorkComment[]
+      partial: boolean
+    }
   | { kind: 'error'; reason: 'invalid' | 'unavailable' | 'limited' | 'account' }
   | { kind: 'error'; reason: 'inaccessible'; denied?: { repo: string; number?: number } }

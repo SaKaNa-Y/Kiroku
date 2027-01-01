@@ -1,3 +1,4 @@
+import { workSourceDigest } from '@kiroku/github-sync'
 import { randomUUID } from 'node:crypto'
 import { expect, it, vi } from 'vitest'
 import { relatedInput } from '../../shared/related'
@@ -117,14 +118,17 @@ it('omits concurrently denied links and incomplete stacks while keeping other ve
 })
 
 it('merges a verified stack, closing links and both directions of mentions without counting a link twice', async () => {
-  const { session } = fixture()
+  const { session, pullRequest } = fixture()
   const result = await runRelated(session, target)
   if (result.kind !== 'links') throw Error(result.reason)
   expect(result.partial).toBe(false)
   expect(result.stack?.entries.map((x) => x.number)).toEqual([32, 81, 86])
   expect(result.stack?.position).toBe(2)
   expect(result.stack?.entries.map((x) => x.checks)).toEqual(['SUCCESS', 'SUCCESS', 'FAILURE'])
-  expect(result.stack?.entries[0].outgoing).toEqual({ comment: undefined })
+  expect(result.stack?.entries[0].outgoing).toEqual({
+    comment: undefined,
+    digest: workSourceDigest(pullRequest.body),
+  })
   expect(result.links.map((x) => x.number)).toEqual([27, 92, 8])
   expect(result.links[0]).toMatchObject({
     pull: false,
@@ -224,13 +228,20 @@ it('bounds work on untrusted prose, skips code and restricts links to GitHub', (
   }
 })
 
-it.each([403, 404])(
-  'clears only the requested item on HTTP %s reading the parent',
-  async (status) => {
+it.each([403, 404])('clears the repository on HTTP %s reading the parent', async (status) => {
+  const { session } = fixture()
+  session.graphql = vi.fn().mockRejectedValueOnce(new GitHubFailure(status))
+  expect(await runRelated(session, target)).toEqual({ kind: 'error', reason: 'inaccessible' })
+  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo })
+})
+
+it.each(['NOT_FOUND', 'FORBIDDEN'])(
+  'clears the repository on a rejected %s request',
+  async (type) => {
     const { session } = fixture()
-    session.graphql = vi.fn().mockRejectedValueOnce(new GitHubFailure(status))
+    session.graphql = async () => ({ errors: [{ type, message: 'Unavailable' }] })
     expect(await runRelated(session, target)).toEqual({ kind: 'error', reason: 'inaccessible' })
-    expect(session.denied).toHaveBeenCalledWith({ repo, number: 81 })
+    expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo })
   },
 )
 
@@ -514,12 +525,12 @@ it('preserves the parent and clears an explicitly denied alias even without Grap
   expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo: 'sample/guide', number: 8 })
 })
 
-it('keeps a resolved comment as the source, skips oversized prose and ignores remote fragments', () => {
+it('keeps a resolved comment as the source, skips oversized prose and ignores local and remote fragments', () => {
   const { found, partial } = references(target, '[#17](#19) [#20](https://example.org/#18) #42', [
     { id: 'C1', body: '[#3][ref]\n\n[ref]: https://github.com/demo/transit/pull/42/changes' },
     { id: 'C2', body: '#100 ' + 'a'.repeat(65536) },
   ])
   expect(partial).toBe(true)
-  expect([...found.keys()]).toEqual(['demo/transit#42', 'demo/transit#19'])
+  expect([...found.keys()]).toEqual(['demo/transit#42'])
   expect(found.get('demo/transit#42')?.comment).toBe('C1')
 })

@@ -89,10 +89,28 @@ export function registerInbox(fixture) {
         )
       const actions = ['Check shortcut hints.', 'Try an external keyboard.']
       await add(actions)
+      const search = page.locator('.inbox-window input[type="search"]')
+      await search.fill('Return to today')
       const row = page.locator('.triage-open').filter({ hasText: 'Return to today' })
       await row.click()
       const mark = page.getByRole('button', { name: 'Mark 2 as read' })
       await mark.waitFor()
+      await mark.focus()
+      await page.evaluate(() => {
+        window.kiroku.onGitHubPower((asleep) => {
+          requestAnimationFrame(() => {
+            window.lastPowerEvent = asleep
+          })
+        })
+      })
+      for (const sleeping of [true, false]) {
+        await app.evaluate(({ powerMonitor }, value) => {
+          powerMonitor.emit(value ? 'lock-screen' : 'unlock-screen')
+        }, sleeping)
+        await page.waitForFunction((value) => window.lastPowerEvent === value, sleeping)
+      }
+      assert.equal(await search.inputValue(), 'Return to today')
+      assert.equal(await mark.evaluate((node) => node === document.activeElement), true)
       await add([...actions, 'Check another layout.'])
       const arrivals = page.getByRole('button', { name: 'New notices (1)' })
       await arrivals.waitFor()
@@ -107,12 +125,29 @@ export function registerInbox(fixture) {
         const history = JSON.parse(localStorage.getItem(key))
         const item = history.events.at(-1)
         item.remindAt = Date.now() - 1000
+        // Another reminder needs a PR observation no longer available on this device.
+        const link = 'https://github.com/example/private/pull/82'
+        history.events.unshift({
+          ...item,
+          id: crypto.randomUUID(),
+          group: crypto.randomUUID(),
+          anchor: item.anchor + '/' + link,
+          link,
+          kind: 'closed',
+          remindAt: item.remindAt - 1000,
+        })
         localStorage.setItem(key, JSON.stringify(history))
         return item.id
       })
       const next = await restart()
       const restored = await next.firstWindow()
       await restored.locator('.inbox-window .triage-open').first().waitFor({ timeout: 7500 })
+      await restored.getByRole('button', { name: 'Records reminders due (2) · View' }).click()
+      const reader = restored.locator('.triage-reader')
+      await reader.getByText('This notice is temporarily unavailable.').waitFor()
+      assert.doesNotMatch(await reader.textContent(), /private|#82|Return to today|Open record/)
+      await reader.getByRole('button', { name: 'Clear this reminder' }).click()
+      await restored.getByRole('button', { name: 'Records reminders due (1) · View' }).waitFor()
       assert.equal(await restored.locator('.triage-open').count(), 2)
       assert.equal(await restored.locator('.triage-open .triage-dot').count(), 1)
       assert.equal(await restored.locator('.inbox-baseline').count(), 0)
@@ -260,6 +295,109 @@ export function registerInbox(fixture) {
           globalThis.notificationRequests.filter((row) => !row.startsWith('GET')),
         ),
         [],
+      )
+    },
+  )
+
+  test(
+    'shows the active filters before bulk Done after a failed page loads on retry',
+    { timeout: 25000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareInbox(context)
+      await page.getByLabel('Allow manual notification actions').check()
+      await context.app.evaluate(() => {
+        const request = globalThis.fetch
+        let retry = false
+        globalThis.fetch = async (url, init) => {
+          const { pathname, searchParams } = new URL(url)
+          const response = await request(url, init)
+          if (pathname !== '/notifications' || searchParams.get('is_done') !== 'false')
+            return response
+          const rows = await response.json()
+          if (searchParams.get('page') === '1')
+            return Response.json([
+              ...rows,
+              ...Array.from({ length: 45 }, (_, i) => ({ ...rows[0], id: String(6000 + i) })),
+            ])
+          if (!retry) {
+            retry = true
+            return new Response(null, { status: 503 })
+          }
+          return Response.json([
+            { ...rows[1], id: '7000', subject: { ...rows[1].subject, url: null } },
+          ])
+        }
+      })
+      await page.getByRole('button', { name: 'Refresh notifications' }).click()
+      await page.locator('.triage-nav').getByRole('button', { name: 'Unread', exact: true }).click()
+      await page.getByLabel('GitHub filter').selectOption('ci')
+      await page.getByLabel('Search loaded notifications').fill('ci_activity')
+      await page.getByLabel('Select all loaded rows').check()
+      const extend = page.getByRole('button', { name: 'Load and select all matches' })
+      await extend.click()
+      await page.getByText('Some results did not load', { exact: false }).waitFor()
+      await extend.click()
+      await page
+        .locator('.triage-bulk')
+        .getByRole('button', { name: 'Done (2)', exact: true })
+        .click()
+      const panel = page.locator('.triage-panel')
+      await panel.getByText('GitHub · Unread · CI activity · ci_activity').waitFor()
+      await panel.getByRole('button', { name: 'Cancel' }).click()
+      assert.deepEqual(
+        await context.app.evaluate(() =>
+          globalThis.notificationRequests.filter((row) => !row.startsWith('GET')),
+        ),
+        [],
+      )
+    },
+  )
+
+  test(
+    'keeps a new mention in Inbox when it arrives during bulk Done',
+    { timeout: 25000 },
+    async (t) => {
+      const context = await fixture(t)
+      const page = await prepareInbox(context)
+      await page.getByLabel('Allow manual notification actions').check()
+      for (const title of ['Recalculate night transfers', 'Support exceptions']) {
+        await page.locator('.triage-row').filter({ hasText: title }).getByRole('checkbox').check()
+      }
+      await context.app.evaluate(() => {
+        const request = globalThis.fetch
+        globalThis.fetch = async (url, init) => {
+          const response = await request(url, init)
+          if (
+            new URL(url).pathname.startsWith('/notifications/threads/') &&
+            init.method === 'GET' &&
+            globalThis.notificationRequests.some((row) => row.startsWith('DELETE '))
+          ) {
+            const item = await response.json()
+            item.reason = 'mention'
+            item.subject.title = 'New question for the reviewer'
+            item.subject.latest_comment_url = item.subject.latest_comment_url.replace(/\d+$/, '987')
+            return Response.json(item)
+          }
+          return response
+        }
+      })
+      await page
+        .locator('.triage-bulk')
+        .getByRole('button', { name: 'Done (2)', exact: true })
+        .click()
+      const report = page.locator('.triage-panel[role=status]')
+      await report.getByText('1 succeeded, 1 failed, 0 unconfirmed', { exact: false }).waitFor()
+      await page
+        .locator('.triage-row')
+        .filter({ hasText: 'New question for the reviewer' })
+        .waitFor()
+      assert.equal(await report.getByText('Retry failed', { exact: false }).count(), 0)
+      assert.equal(
+        await context.app.evaluate(
+          () => globalThis.notificationRequests.filter((row) => row.startsWith('DELETE ')).length,
+        ),
+        1,
       )
     },
   )
