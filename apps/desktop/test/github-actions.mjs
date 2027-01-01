@@ -155,6 +155,28 @@ export async function prepareActions(context, mode = 'merge') {
 }
 
 export function registerActions(fixture) {
+  test('a rejected merge preview hides older work in the same repository', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareActions(context)
+    const row = (number) => page.locator('.work-row').filter({ hasText: '#' + number })
+    await row(32).waitFor()
+    await row(27).waitFor()
+    await context.app.evaluate(() => {
+      const original = globalThis.fetch
+      globalThis.fetch = async (url, init) => {
+        if (init?.body && JSON.parse(init.body).query?.startsWith('query ActionMerge'))
+          return new Response(null, { status: 403 })
+        return original(url, init)
+      }
+    })
+    await page.getByRole('button', { name: 'Check merge options' }).click()
+    await page.locator('.work-reader').waitFor({ state: 'detached' })
+    assert.equal(await row(32).count(), 0)
+    assert.equal(await row(27).count(), 0)
+    assert.ok(await row(104).isVisible())
+    assert.deepEqual(await context.app.evaluate(() => globalThis.actionWrites), [])
+  })
+
   for (const mode of ['merge', 'cleanup', 'rerun']) {
     test(
       'previews and confirms a single GitHub ' + mode + ' action',

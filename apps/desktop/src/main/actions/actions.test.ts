@@ -979,7 +979,22 @@ it('expires a ticket even when all other information still matches', async () =>
   expect(write).not.toHaveBeenCalled()
 })
 
-it('distinguishes a denied PR read from a source policy refusal in a fork', async () => {
+it.each([403, 404])('revokes the queried repository on an HTTP %s read denial', async (status) => {
+  const { session, graphql, call, write } = fixture()
+  graphql.mockRejectedValueOnce(new GitHubFailure(status))
+  expect(await call(merge)).toEqual({ kind: 'error', reason: 'denied' })
+  expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo })
+
+  graphql
+    .mockImplementationOnce(graphql.getMockImplementation()!)
+    .mockRejectedValueOnce(new GitHubFailure(status))
+  expect(await call(merge)).toEqual({ kind: 'error', reason: 'denied' })
+  expect(session.denied).toHaveBeenLastCalledWith({ repo: fork })
+  expect(session.denied).toHaveBeenCalledTimes(2)
+  expect(write).not.toHaveBeenCalled()
+})
+
+it('keeps a visible fork on a policy refusal and limits a PR denial to that PR', async () => {
   const { session, graphql, call, viewer, source, write } = fixture()
   const original = graphql.getMockImplementation()!
   graphql.mockImplementationOnce(original).mockResolvedValueOnce({
@@ -988,7 +1003,13 @@ it('distinguishes a denied PR read from a source policy refusal in a fork', asyn
   })
   expect(await call(merge)).toEqual({ kind: 'error', reason: 'denied' })
   expect(session.denied).not.toHaveBeenCalled()
-  graphql.mockRejectedValueOnce(new GitHubFailure(404))
+  graphql.mockRejectedValueOnce(new GitHubFailure(429))
+  expect(await call(merge)).toEqual({ kind: 'error', reason: 'limited' })
+  expect(session.denied).not.toHaveBeenCalled()
+  graphql.mockResolvedValueOnce({
+    data: { viewer, repository: { pullRequest: null } },
+    errors: [{ type: 'NOT_FOUND', path: ['repository', 'pullRequest'] }],
+  })
   expect(await call(merge)).toEqual({ kind: 'error', reason: 'denied' })
   expect(session.denied).toHaveBeenCalledExactlyOnceWith({ repo, number: 86 })
   expect(write).not.toHaveBeenCalled()

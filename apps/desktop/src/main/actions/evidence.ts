@@ -84,15 +84,15 @@ export async function query(
   if (!session.current() || session.signal.aborted) throw new ActionError('denied')
   const [owner, name] = target.repo.split('/')
   const raw = z.looseObject({}).parse(
-    await session.graphql(document, { owner, name, ...variables }).catch((error) => {
-      if (
-        !target.source &&
-        error instanceof GitHubFailure &&
-        [401, 403, 404].includes(error.status)
-      )
-        throw new AccessDenied({ repo: target.repo, number: target.number })
-      throw error
-    }),
+    await session
+      .graphql(document, { owner, name, ...variables }, session.current)
+      .catch((error) => {
+        // An HTTP denial cannot establish that the repository is still visible.
+        // This also applies to a source lookup, which has no PR number of its own.
+        if (error instanceof GitHubFailure && (error.status === 403 || error.status === 404))
+          throw new AccessDenied({ repo: target.repo })
+        throw error
+      }),
   )
   try {
     checkAccess(raw, target, session.account.id)
