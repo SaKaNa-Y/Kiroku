@@ -149,9 +149,10 @@ class Scope {
     await Promise.all(closes)
   }
 
-  async revoke(run: RunRef, selected?: OpenStep) {
+  async revoke(run: RunRef, selected?: OpenStep, order?: number) {
     const closes = []
     for (const reader of this.readers.values()) {
+      if (order !== undefined && reader.openedAt > order) continue
       if (!selected) {
         reader.loading.delete(run.id + '/' + run.attempt)
         reader.attempts.delete(run.id + '/' + run.attempt)
@@ -274,7 +275,8 @@ export async function denyChecks(
 export async function revokeDeniedAttempt(session: GitHubSession, run: RunRef, error: unknown) {
   if (!accessChanged(error)) return false
   const scope = scopes.get(session.lifetime)
-  if (scope?.version === session.account.version) await scope.revoke(run)
+  if (scope?.version === session.account.version)
+    await scope.revoke(run, undefined, session.readOrder)
   return true
 }
 

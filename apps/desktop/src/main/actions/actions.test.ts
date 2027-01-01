@@ -742,6 +742,32 @@ it.each([
   expect(write).not.toHaveBeenCalled()
 })
 
+it('keeps the attempt in a reader opened after a rejected rerun preview started', async () => {
+  const { session, reader, openRun, read, call, rerun, write } = fixture()
+  session.readOrder = 1
+  await openRun()
+  const pending = Promise.withResolvers<never>()
+  const started = Promise.withResolvers<void>()
+  read.mockImplementationOnce(() => {
+    started.resolve()
+    return pending.promise
+  })
+  session.readOrder = 2
+  const preview = call(rerun)
+  await started.promise
+  const next = { ...session, readOrder: 3 }
+  const reopened = randomUUID()
+  await runChecks(next, { kind: 'release', reader })
+  await runChecks(next, { kind: 'overview', reader: reopened, repo, number: 86 })
+  const loaded = await runChecks(next, { kind: 'attempt', reader: reopened, run: 428, attempt: 2 })
+  expect(loaded.kind).toBe('attempt')
+  pending.reject(new GitHubFailure(403))
+  expect(await preview).toEqual({ kind: 'error', reason: 'attemptDenied' })
+  session.readOrder = 4
+  expect(await call({ ...rerun, reader: reopened })).toMatchObject({ kind: 'preview' })
+  expect(write).not.toHaveBeenCalled()
+})
+
 it('stops if the credential loses its repo scope after the preview', async () => {
   const { session, headers, openRun, prepare, rerun, write } = fixture()
   session.account.method = 'classic'
