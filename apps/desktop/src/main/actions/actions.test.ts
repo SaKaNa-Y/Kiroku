@@ -19,15 +19,15 @@ const target = { repo, number: 86, id: 'PR_86', head }
 const merge = { kind: 'merge', ...target } as const
 const cleanup = { kind: 'cleanup', ...target } as const
 
-function fixture() {
+function fixture(attempt = 2) {
   const owner = new AbortController()
   const reader = randomUUID()
-  const rerun = { kind: 'rerun', reader, run: 428, attempt: 2 } as const
+  const rerun = { kind: 'rerun', reader, run: 428, attempt } as const
   const ref = 'fix/travel'
   const job = {
     id: 902,
     run_id: 428,
-    run_attempt: 2,
+    run_attempt: attempt,
     head_sha: head,
     run_url: 'https://api.github.com/repos/' + repo + '/actions/runs/428',
     name: 'Tests',
@@ -40,7 +40,7 @@ function fixture() {
   const workflow = {
     id: 428,
     run_number: 94,
-    run_attempt: 2,
+    run_attempt: attempt,
     status: 'completed',
     conclusion: 'failure',
     head_sha: head,
@@ -65,7 +65,7 @@ function fixture() {
       workflowRun: {
         resourcePath: '/demo/transit/actions/runs/428',
         runNumber: 94,
-        runAttempt: 2,
+        runAttempt: attempt,
         workflow: { name: 'CI' },
       },
     },
@@ -181,10 +181,13 @@ function fixture() {
   const read = vi.fn<GitHubSession['read']>(async (path) => {
     if (
       path === '/repos/demo/transit/actions/runs/428' ||
-      path === '/repos/demo/transit/actions/runs/428/attempts/2'
+      path === '/repos/demo/transit/actions/runs/428/attempts/' + attempt
     )
       return structuredClone(workflow)
-    if (path === '/repos/demo/transit/actions/runs/428/attempts/2/jobs?per_page=100&page=1')
+    if (
+      path ===
+      '/repos/demo/transit/actions/runs/428/attempts/' + attempt + '/jobs?per_page=100&page=1'
+    )
       return { total_count: jobs.length, jobs: structuredClone(jobs) }
     if (path === '/repos/mika/transit/branches/fix%2Ftravel') return structuredClone(info)
     if (path === '/repos/mika/transit/rules/branches/fix%2Ftravel') return structuredClone(rules)
@@ -198,7 +201,7 @@ function fixture() {
   const write = vi.fn<GitHubSession['write']>(async () => {
     throw Error('Unexpected write')
   })
-  const headers = new Headers()
+  const headers = new Headers({ 'x-oauth-scopes': 'read:user, repo' })
   const session: GitHubSession = {
     account: {
       id: 15,
@@ -237,9 +240,10 @@ function fixture() {
     expect(await runChecks(session, { kind: 'overview', reader, repo, number: 86 })).toMatchObject({
       kind: 'overview',
     })
-    expect(
-      await runChecks(session, { kind: 'attempt', reader, run: 428, attempt: 2 }),
-    ).toMatchObject({ kind: 'attempt', partial: false })
+    expect(await runChecks(session, { kind: 'attempt', reader, run: 428, attempt })).toMatchObject({
+      kind: 'attempt',
+      partial: false,
+    })
   }
   async function prepare(request: ActionStart) {
     const result = await call(request)
@@ -696,6 +700,48 @@ it.each([
   expect(await confirm()).toMatchObject({ kind: 'error' })
   expect(write).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['cli', 'notifications'],
+  ['classic', 'public_repo, repo:status'],
+  ['fine-grained', ''],
+  ['cli', undefined],
+] as const)(
+  'keeps checks readable without a verified rerun scope (%s, %s)',
+  async (method, scopes) => {
+    const { session, headers, openRun, call, rerun, write } = fixture()
+    session.account.method = method
+    if (scopes === undefined) headers.delete('x-oauth-scopes')
+    else headers.set('x-oauth-scopes', scopes)
+    headers.set('x-accepted-github-permissions', 'actions=write')
+    await openRun()
+    expect(await call(rerun)).toEqual({ kind: 'error', reason: 'denied' })
+    expect(session.denied).not.toHaveBeenCalled()
+    expect(write).not.toHaveBeenCalled()
+  },
+)
+
+it('stops if the credential loses its repo scope after the preview', async () => {
+  const { session, headers, openRun, prepare, rerun, write } = fixture()
+  session.account.method = 'classic'
+  await openRun()
+  const { confirm } = await prepare(rerun)
+  headers.set('x-oauth-scopes', 'notifications')
+  expect(await confirm()).toEqual({ kind: 'error', reason: 'denied' })
+  expect(write).not.toHaveBeenCalled()
+})
+
+it.each([50, 51])(
+  'allows at most 50 reruns after the initial run (attempt %i)',
+  async (attempt) => {
+    const { openRun, call, rerun, write } = fixture(attempt)
+    await openRun()
+    const result = await call(rerun)
+    if (attempt === 50) expect(result.kind).toBe('preview')
+    else expect(result).toEqual({ kind: 'error', reason: 'blocked' })
+    expect(write).not.toHaveBeenCalled()
+  },
+)
 
 it.each(['no-pr', 'other-base', 'two-prs', 'fork-push'] as const)(
   'rejects ambiguous linkage at preview (%s)',

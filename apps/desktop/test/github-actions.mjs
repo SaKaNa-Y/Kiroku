@@ -93,6 +93,7 @@ export async function prepareActions(context, mode = 'merge') {
     }
     const created = new Date(Date.now() - 20000).toISOString()
     globalThis.actionWrites = []
+    globalThis.runScopes = 'repo'
     globalThis.fetch = async (url, init) => {
       const path = new URL(url).pathname
       const { query, variables } = init?.body ? JSON.parse(init.body) : {}
@@ -115,21 +116,24 @@ export async function prepareActions(context, mode = 'merge') {
       if (path === '/repos/noah/transit/branches/' + encodeURIComponent(branch))
         return Response.json({ name: branch, protected: false, commit: { sha: head } })
       if (path === '/repos/demo/transit/actions/runs/428')
-        return Response.json({
-          id: 428,
-          run_attempt: 2,
-          run_number: 94,
-          workflow_id: 25,
-          head_sha: head,
-          head_branch: branch,
-          created_at: created,
-          status: 'completed',
-          conclusion: 'failure',
-          event: 'pull_request',
-          repository: { node_id: repo.id, full_name: repo.nameWithOwner },
-          head_repository: { node_id: source.id, full_name: source.nameWithOwner },
-          pull_requests: [{ number: 81, head: { sha: head }, base: { ref: 'main' } }],
-        })
+        return Response.json(
+          {
+            id: 428,
+            run_attempt: 2,
+            run_number: 94,
+            workflow_id: 25,
+            head_sha: head,
+            head_branch: branch,
+            created_at: created,
+            status: 'completed',
+            conclusion: 'failure',
+            event: 'pull_request',
+            repository: { node_id: repo.id, full_name: repo.nameWithOwner },
+            head_repository: { node_id: source.id, full_name: source.nameWithOwner },
+            pull_requests: [{ number: 81, head: { sha: head }, base: { ref: 'main' } }],
+          },
+          { headers: { 'x-oauth-scopes': globalThis.runScopes } },
+        )
       if (path.endsWith('/rerun-failed-jobs') && init.method === 'POST') {
         globalThis.actionWrites.push(path)
         return Response.json({}, { status: 201 })
@@ -156,6 +160,26 @@ export async function prepareActions(context, mode = 'merge') {
 }
 
 export function registerActions(fixture) {
+  test('keeps the job list open without sending a rerun when the credential loses access', async (t) => {
+    const context = await fixture(t)
+    const page = await prepareActions(context, 'rerun')
+    const launch = page.getByRole('button', { name: 'Review failed jobs' })
+    await launch.click()
+    const submit = page.locator('.pa-confirm .pa-submit')
+    await submit.waitFor()
+    await context.app.evaluate(() => {
+      globalThis.runScopes = 'notifications'
+    })
+    await submit.click()
+    const denied = page.locator('.pr-action [role=alert]').filter({ hasText: 'write permission' })
+    await denied.waitFor()
+    await launch.click()
+    await denied.waitFor()
+    assert.equal(await page.locator('.pa-confirm').count(), 0)
+    assert.ok(await page.getByRole('button', { name: 'View log', exact: true }).first().isVisible())
+    assert.deepEqual(await context.app.evaluate(() => globalThis.actionWrites), [])
+  })
+
   test('a rejected merge preview hides older work in the same repository', async (t) => {
     const context = await fixture(t)
     const page = await prepareActions(context)

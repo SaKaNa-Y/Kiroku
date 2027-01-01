@@ -56,6 +56,10 @@ export async function inspectRerun(
   )
     throw new ActionError('stale')
   const { run, jobs } = verified
+  // The initial run is attempt 1. GitHub permits 50 further attempts.
+  if (run.attempt > 50) throw new ActionError('blocked')
+  if (!session.readPage || session.account.method === 'fine-grained')
+    throw new ActionError('denied')
   const fresh = await attempt(session, destination, run)
   if (
     fresh.partial ||
@@ -69,9 +73,15 @@ export async function inspectRerun(
 
   // This endpoint has no expected-attempt input. Read the latest attempt last
   // and never convert a failed log download or a historical job into a rerun.
-  const latest = latestRun.parse(
-    await session.read('/repos/' + destination.repo + '/actions/runs/' + run.id),
+  const { data, headers } = await session.readPage(
+    '/repos/' + destination.repo + '/actions/runs/' + run.id,
+    session.current,
   )
+  // A repository writer can use a read-only token. Check the current credential
+  // on both reads. GitHub's accepted permissions describe the endpoint, not the token.
+  const scopes = headers.get('x-oauth-scopes')
+  if (!scopes?.split(',').some((scope) => scope.trim() === 'repo')) throw new ActionError('denied')
+  const latest = latestRun.parse(data)
   if (
     latest.id !== run.id ||
     latest.run_number !== run.number ||

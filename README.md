@@ -30,7 +30,9 @@ Select a result, paste a GitHub issue or PR link, or enter `owner/repo#123`. Kir
 
 The overview groups each item once under **My turn**, **Waiting on others** or **Other work**. Use the role buttons to narrow the list. Open a PR to see its review decision, checks for the current commit, merge status and your access. **Ready to merge** describes the latest check. Choose **Check merge options** to see the account, branches, commits and available methods before confirming. If Kiroku cannot verify the conditions, open the PR on GitHub.
 
-On a merged PR, choose **Check remote branch** to review a separate deletion. To rerun failed jobs, open **Jobs and steps** for the failed check and choose **Review failed jobs**. Each action needs its own confirmation. If the result is uncertain, check GitHub before trying again.
+On a merged PR, choose **Check remote branch** to review a separate deletion. Each action needs its own confirmation. If the result is uncertain, check GitHub before trying again.
+
+To rerun failed jobs, open **Jobs and steps** for the failed check and choose **Review failed jobs**. Kiroku checks your repository role and the current token's `repo` scope. For fine-grained tokens or unverified access, open the run on GitHub. You can still read the checks your token allows.
 
 Open an item in the overview and choose **Wait for a reply**. When you reload the item, a newer update appears as **New activity**. A comment or label change can trigger it. Review requests and required changes take priority. Choose **Clear wait** to return to the current GitHub status. Direct links outside the loaded lists have no wait button.
 
